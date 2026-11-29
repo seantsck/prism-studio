@@ -729,46 +729,55 @@ export function ViewChecklist({
                   </span>
                 )}
               </div>
-              {!v.locked && (v.state === "in_set" || v.state === "made") && (v.takes?.length ?? 0) > 0 ? (
+              {(v.state === "in_set" || v.state === "made") && (v.takes?.length ?? 0) > 0 ? (
                 <div
-                  className="mt-1 flex flex-wrap items-center gap-1.5 pl-2 text-[11px] text-muted"
+                  className="mt-1 flex flex-wrap items-end gap-2 pl-2 text-[11px] text-muted"
                   data-testid="reference-view-takes"
                 >
-                  <span>Other takes:</span>
+                  <span className="self-center">Other takes:</span>
                   {v
                     .takes!.filter((t) => t.attemptId !== v.attemptId)
                     .slice(0, 8)
                     .map((t) => {
-                      const use = (
+                      // any take can go into the set, locked or not; "Use & lock" puts it in and locks it (a locked view
+                      // is replaced only by this explicit choice; its old picture stays among the Generations)
+                      const useForm = (lock: boolean, label: string, testId: string, variant?: "primary") => (
                         <ActionForm
                           action={addToReferenceSet}
                           successMessage=""
                           quiet
                           className="inline"
-                          confirmMessage={`Use this take (${t.engine}) as the ${v.label.toLowerCase()}? The one in the set now stays in your pictures.`}
+                          confirmMessage={`${lock ? "Use and lock" : "Use"} this take (${t.engine}) as the ${v.label.toLowerCase()}?${v.id === "front" ? " It also becomes the canonical identity." : ""} The picture in the set now stays in Generations.`}
                         >
                           <input type="hidden" name="projectSlug" value={slug} />
                           <input type="hidden" name="characterId" value={characterId} />
                           <input type="hidden" name="attemptId" value={t.attemptId} />
                           <input type="hidden" name="view" value={v.id} />
                           <input type="hidden" name="confirmReplace" value="1" />
-                          <Button
-                            type="submit"
-                            size="sm"
-                            variant="primary"
-                            data-testid="reference-view-take-use"
-                          >
-                            Use as the {v.label.toLowerCase()}
+                          {v.locked ? <input type="hidden" name="replaceLocked" value="1" /> : null}
+                          {lock ? <input type="hidden" name="lock" value="1" /> : null}
+                          <Button type="submit" size="sm" variant={variant} data-testid={testId}>
+                            {label}
                           </Button>
                         </ActionForm>
                       );
+                      const use = useForm(
+                        false,
+                        `Use as the ${v.label.toLowerCase()}`,
+                        "reference-view-take-use",
+                        "primary",
+                      );
                       return (
-                        <span key={t.attemptId} data-testid="reference-view-take" className="inline-block">
+                        <span
+                          key={t.attemptId}
+                          data-testid="reference-view-take"
+                          className="inline-flex flex-col items-start gap-1"
+                        >
                           {t.url ? (
                             <ZoomImage
                               src={t.url}
                               alt={`${v.label}, ${t.engine}`}
-                              className="h-10 w-auto max-w-[80px] rounded-[2px] border border-line object-contain hover:border-accent"
+                              className="h-16 w-auto max-w-[110px] rounded-[2px] border border-line object-contain hover:border-accent"
                               caption={`${v.label} · another take (${t.engine})`}
                             >
                               {use}
@@ -776,6 +785,7 @@ export function ViewChecklist({
                           ) : (
                             use
                           )}
+                          {useForm(true, "Use & lock", "reference-view-take-use-lock")}
                         </span>
                       );
                     })}

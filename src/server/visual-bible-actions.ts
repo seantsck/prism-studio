@@ -160,6 +160,8 @@ async function addToReferenceSet_impl(form: FormData) {
   // replacing a LOCKED view with a new take, asked for explicitly: the new picture goes in and stays locked (the
   // canonical identity follows a replaced front view, locked or not); the old one stays among the Generations
   const replaceLocked = confirmed && str(form, "replaceLocked") === "1";
+  // "Use & lock": the picture goes in locked (and the canonical identity with it, for the front view)
+  const lockAfter = str(form, "lock") === "1";
   const refs = data.identityRefs.filter((r) => r.characterId === character.id);
   const holds = (r: IdentityRef | undefined) =>
     !!r?.assetId && hasStoredImage(data.assets.find((a) => a.id === r.assetId));
@@ -196,7 +198,7 @@ async function addToReferenceSet_impl(form: FormData) {
       source,
       ...(str(form, "attemptId") ? { attemptId: str(form, "attemptId") } : {}),
     },
-    locked: replaceLocked ? !!slotRef?.locked : false,
+    locked: lockAfter || (replaceLocked ? !!slotRef?.locked : false),
   });
   if (view.canonical && canonicalRef?.assetId !== assetId)
     await repo.upsert(data.project.id, "identityRefs", {
@@ -206,7 +208,7 @@ async function addToReferenceSet_impl(form: FormData) {
       assetId,
       label: "Canonical identity",
       metadata: { visualRole: "canonical", source: "visual_bible" },
-      locked: replaceLocked ? !!canonicalRef?.locked || !!slotRef?.locked : false,
+      locked: lockAfter || (replaceLocked ? !!canonicalRef?.locked || !!slotRef?.locked : false),
     });
   refresh(slug);
 }

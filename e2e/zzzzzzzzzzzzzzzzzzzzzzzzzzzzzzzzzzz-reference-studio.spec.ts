@@ -2062,7 +2062,8 @@ test("ZG: the views are made with the engine picked beside them, and what is add
     timeout: 30_000,
   });
   await expect(step4Front.getByTestId("reference-view-pick")).toHaveCount(0);
-  await expect(step4Front.getByTestId("reference-view-takes")).toHaveCount(0);
+  // its other takes stay listed, each can be used and locked in its place
+  await expect(step4Front.getByTestId("reference-view-takes")).toBeVisible();
   // a locked view with a newer take beside it is replaced in one click: the new take goes in, still locked, and the
   // canonical identity follows it (the old picture leaves the set and the Visual Bible)
   const replace = step4Front.getByTestId("reference-view-use-newer-button");
@@ -2076,6 +2077,16 @@ test("ZG: the views are made with the engine picked beside them, and what is add
     .toBe(after);
   await expect(step4Front.getByTestId("reference-view-lock")).toHaveAttribute("data-locked", "1");
   await expect(page.getByTestId("vb-canonical-image")).toHaveAttribute("src", after!);
+  // "Use & lock" on the other take (the earlier front): in, locked, and the canonical follows
+  page.once("dialog", (d) => void d.accept());
+  await step4Front.getByTestId("reference-view-take-use-lock").first().click();
+  await expect
+    .poll(async () => step4Front.getByTestId("reference-view-picture").getAttribute("src"), {
+      timeout: 30_000,
+    })
+    .toBe(before);
+  await expect(step4Front.getByTestId("reference-view-lock")).toHaveAttribute("data-locked", "1");
+  await expect(page.getByTestId("vb-canonical-image")).toHaveAttribute("src", before!);
 
   // any picture opens large; from there it can become the front view (the canonical)
   const tqRow = page.locator('[data-testid="reference-view"][data-view="three_quarter"]');

@@ -1161,6 +1161,17 @@ describe("a Character's reference set", () => {
       locked: true,
     });
     expect((await data()).assets.some((a) => a.id === photo)).toBe(true);
+    // "Use & lock" on an unlocked view: in, and locked
+    expect(
+      await setViewLocked(
+        form({ projectSlug: "ojousama", characterId: yumeko.id, view: "front", locked: "false" }),
+      ),
+    ).toEqual({ ok: true });
+    expect(await put(yumeko.id, "front", { assetId: photo, confirmReplace: "1", lock: "1" })).toEqual({
+      ok: true,
+    });
+    expect((await refsOf()).find((r) => r.slot === "front")).toMatchObject({ assetId: photo, locked: true });
+    expect(await canonicalOf()).toMatchObject({ assetId: photo, locked: true });
   });
 
   it("a locked view is not made again", async () => {
