@@ -120,7 +120,23 @@ export async function copyIntoProject(
   userId: string | null,
 ): Promise<CharacterCopyPlan> {
   const now = new Date().toISOString();
-  return copyPlanIntoProject(target, planCharacterCopy(source, characterId, target, randomUUID, now), userId);
+  const plan = planCharacterCopy(source, characterId, target, randomUUID, now);
+  if (source.project.purpose !== "library") return copyPlanIntoProject(target, plan, userId);
+  // an Actor of the library: the new Character is PLAYED BY it. Its own reference set starts blank (it is made in its
+  // own style, view by view, from the Actor's); the Actor's pictures are lent to it, each tagged with its view
+  const used = new Set([
+    ...plan.looks.flatMap((l) => l.referenceAssetIds),
+    ...plan.voiceProfiles.flatMap((v) => v.sampleAssetIds),
+  ]);
+  const played: CharacterCopyPlan = {
+    ...plan,
+    character: { ...plan.character, actorId: characterId },
+    identityRefs: [],
+    assets: plan.assets.filter((a) => used.has(a.to.id)),
+  };
+  await copyPlanIntoProject(target, played, userId);
+  await copyActorReferences(target, played.character.id, source, characterId, userId);
+  return played;
 }
 
 /** Writes a copy plan into `target` (pictures first; everything undone if any step fails). */

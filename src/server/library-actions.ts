@@ -67,6 +67,11 @@ async function addFromLibrary_impl(form: FormData) {
   if (str(form, "open") === "1") redirect(`/projects/${slug}/characters/${plan.character.id}`);
   // placeholders (a slot with no stored picture yet) are copied too, but are not pictures
   const pictures = plan.assets.filter((a) => a.from.objectPath).length;
+  if (plan.character.actorId)
+    return {
+      ok: true as const,
+      message: `${plan.character.name} added, played by the actor ${plan.character.name}: their pictures are lent as references, and the character's own views are made on its page.`,
+    };
   return {
     ok: true as const,
     message: `${plan.character.name} added${pictures ? ` with ${pictures} picture${pictures === 1 ? "" : "s"}` : ""}.`,

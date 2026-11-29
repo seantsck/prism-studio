@@ -87,18 +87,25 @@ describe("a character made on its own", () => {
     expect((await loadLibrary()).characters.map((c) => c.name).sort()).toEqual(["Aiko Mori", "Ren"]);
   });
 
-  it("any project adds a copy of it", async () => {
+  it("any project adds a Character played by it, with a blank set of its own", async () => {
     await createStandaloneCharacter(form({ prompt: "A courier named Ren with a scar over one eye." }));
     const ren = (await loadLibrary()).characters.find((c) => c.name === "Ren")!;
     expect(
       await addFromLibrary(form({ projectSlug: "ojousama", characterId: ren.characterId })),
     ).toMatchObject({
       ok: true,
-      message: "Ren added.",
+      message: expect.stringContaining("Ren added, played by the actor Ren"),
     });
-    const copy = (await repo.loadProject("ojousama"))!.characters.find((c) => c.name === "Ren")!;
+    const data = (await repo.loadProject("ojousama"))!;
+    const copy = data.characters.find((c) => c.name === "Ren")!;
     expect(copy.id).not.toBe(ren.characterId);
+    expect(copy.actorId).toBe(ren.characterId);
     expect(copy.physicalDescription).toBe("A courier named Ren with a scar over one eye.");
+    // nothing of the actor sits in its own set: whatever it has is lent by the actor
+    const own = data.identityRefs.filter(
+      (r) => r.characterId === copy.id && !(r.metadata as { fromActor?: unknown }).fromActor,
+    );
+    expect(own).toEqual([]);
   });
 });
 
