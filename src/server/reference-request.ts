@@ -28,7 +28,12 @@ export interface SubjectImageFormRequest {
    */
   sourceAssetIds: string[] | undefined;
   /** Change one image instead of making a new picture. */
-  edit?: { sourceAssetId: string; instruction: string; styleAssetIds?: string[] };
+  edit?: {
+    sourceAssetId: string;
+    instruction: string;
+    styleAssetIds?: string[];
+    castStyle?: Array<{ assetId: string; name: string }>;
+  };
   provider: string;
   modelId: string;
   /** null = the model's first offered format */
@@ -127,7 +132,27 @@ export async function readSubjectImageForm(
       if (presetId !== "wardrobe" && subject.kind === "character") subject = { ...subject, lookId: null };
     }
     const styleAssetIds = [...new Set(all(form, "styleAssetId"))];
-    edit = { sourceAssetId: editSourceId, instruction, ...(styleAssetIds.length ? { styleAssetIds } : {}) };
+    // another character's own picture in the same style, as a style example: it must be one of that character's own
+    // references (never a lent one) in this project
+    const castStyle = [...new Set(all(form, "castStyleAssetId"))].map((id) => {
+      const ref = data.identityRefs.find(
+        (r) =>
+          r.assetId === id &&
+          (subjectRef.kind !== "character" || r.characterId !== subjectRef.characterId) &&
+          !(r.metadata as { fromActor?: unknown; fromCharacter?: unknown }).fromActor &&
+          !(r.metadata as { fromCharacter?: unknown }).fromCharacter,
+      );
+      const owner = ref ? data.characters.find((c) => c.id === ref.characterId && !c.trashedAt) : undefined;
+      if (!owner)
+        throw new UserFacingError("That style example is not another character's picture in this project.");
+      return { assetId: id, name: owner.name };
+    });
+    edit = {
+      sourceAssetId: editSourceId,
+      instruction,
+      ...(styleAssetIds.length ? { styleAssetIds } : {}),
+      ...(castStyle.length ? { castStyle } : {}),
+    };
   }
 
   const typed = str(form, "direction");

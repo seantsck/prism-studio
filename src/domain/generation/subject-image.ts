@@ -213,7 +213,16 @@ export interface SubjectImagePlanOptions {
    * Change ONE stored image (sent first) instead of making a new picture. `styleAssetIds`: pictures of this subject
    * already drawn the way the result should look (a Character redrawn in its art style matches its views made so far).
    */
-  edit?: { sourceAssetId: string; instruction: string; styleAssetIds?: readonly string[] } | null;
+  edit?: {
+    sourceAssetId: string;
+    instruction: string;
+    styleAssetIds?: readonly string[];
+    /**
+     * Another character of the same story already drawn in this style (the Character has no picture of its own in it
+     * yet): sent as an example of the STYLE only, never of the person.
+     */
+    castStyle?: ReadonlyArray<{ assetId: string; name: string }>;
+  } | null;
 }
 
 export const MAX_SUBJECT_DIRECTION_CHARS = 2_000;
@@ -282,13 +291,17 @@ export function buildSubjectImagePlan(
         styleAssetIds: [...new Set(options.edit.styleAssetIds ?? [])].filter(
           (id) => id !== options.edit!.sourceAssetId,
         ),
+        castStyle: (options.edit.castStyle ?? []).filter((c) => c.assetId !== options.edit!.sourceAssetId),
       }
     : null;
   const max = options.maxReferences ?? Number.POSITIVE_INFINITY;
   const sections: PromptPlan["sections"] = [];
   const assetOf = (id: string | null | undefined) => (id ? data.assets.find((a) => a.id === id) : undefined);
   const explicit = input.sourceAssetIds ? [...new Set(input.sourceAssetIds)] : null;
-  for (const id of [...(explicit ?? []), ...(edit ? [edit.sourceAssetId, ...edit.styleAssetIds] : [])])
+  for (const id of [
+    ...(explicit ?? []),
+    ...(edit ? [edit.sourceAssetId, ...edit.styleAssetIds, ...edit.castStyle.map((c) => c.assetId)] : []),
+  ])
     if (!hasStoredImage(assetOf(id)))
       throw new SubjectImageError("That image no longer exists in this project.");
   if (edit && !edit.instruction) throw new SubjectImageError("Describe the edit.");
@@ -334,6 +347,12 @@ export function buildSubjectImagePlan(
       add({ assetId: edit.sourceAssetId, role: "identity", label: "the image to edit" });
       for (const id of edit.styleAssetIds)
         add({ assetId: id, role: "identity", label: `${character.name}, already drawn in this style` });
+      for (const c of edit.castStyle)
+        add({
+          assetId: c.assetId,
+          role: "identity",
+          label: `${c.name}, another character, for the style only`,
+        });
       for (const r of lookRefs) add(r);
     } else if (explicit) {
       // the creator's own choice of images, in their order: what is shown is what is sent
@@ -434,6 +453,16 @@ export function buildSubjectImagePlan(
           title: "Match",
           lines: [
             `The other image${plural(sentStyle)} after the first ${sentStyle === 1 ? "is" : "are"} ${character.name} already drawn in this style: match ${sentStyle === 1 ? "its" : "their"} drawing style, line work, colours, shading and the way the face and hair are drawn, so every picture of ${character.name} looks like the same drawing. Take only the style from ${sentStyle === 1 ? "it" : "them"}; the pose, angle and framing come from the image being edited.`,
+          ],
+        });
+      // another character of the story in this style: the drawing style only, never the person
+      const sentCast = edit.castStyle.filter((c) => sent.some((x) => x.assetId === c.assetId));
+      if (sentCast.length > 0)
+        sections.push({
+          key: "continuity",
+          title: "Match the cast's style",
+          lines: [
+            `${sentCast.map((c) => c.name).join(" and ")} ${sentCast.length === 1 ? "is a different character" : "are different characters"} from the same story, already drawn in this style: match only the drawing style, line work, colours and shading of ${sentCast.length === 1 ? "that image" : "those images"}, so the cast looks drawn by the same hand. Take nothing else from ${sentCast.length === 1 ? "it" : "them"}: not the face, hair, body, clothing or pose. ${character.name} keeps the face and body of the image being edited.`,
           ],
         });
       if (look)
