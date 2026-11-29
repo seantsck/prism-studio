@@ -1,4 +1,5 @@
 import "server-only";
+import { isBorrowed, isFromActor } from "@/domain/character-library";
 import type { ImageSubjectRef, SubjectAttemptView } from "@/data/generation-repository";
 import { catalogModel } from "@/domain/generation/models/catalog";
 import { hasStoredImage } from "@/domain/generation/subject-image";
@@ -123,7 +124,10 @@ function editSources(
   for (const v of attempts)
     for (const o of v.outputs) add(o.asset.id, `Generated #${v.attempt.attemptNumber} (${v.attempt.model})`);
   if (subject.kind === "character") {
-    for (const r of data.identityRefs.filter((x) => x.characterId === subject.characterId))
+    // its own references only: another Character's or an Actor's lent to it stay theirs
+    for (const r of data.identityRefs.filter(
+      (x) => x.characterId === subject.characterId && !isFromActor(x) && !isBorrowed(x),
+    ))
       add(r.assetId, `Reference: ${r.label || r.slot}`);
     for (const l of data.looks.filter((x) => x.characterId === subject.characterId))
       for (const id of l.referenceAssetIds) add(id, `Look "${l.name}"`);

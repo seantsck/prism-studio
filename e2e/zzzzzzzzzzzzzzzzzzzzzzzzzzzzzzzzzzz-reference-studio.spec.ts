@@ -1704,10 +1704,10 @@ test("Z: a character created on its own from the home page is in Your library, n
   await expect(page.getByRole("heading", { name: "Aiko Mori's references" })).toBeVisible();
   await expect(refs.getByTestId("actor-references-link")).toBeVisible();
   await expect(refs.getByTestId("actor-reference")).toHaveCount(6);
-  // in that order: the Visual Bible, the actor's references, then the Character's own views, made from them
+  // in that order: the actor's references, the Character's own views made from them, then its Visual Bible
   const top = async (id: string) => (await page.getByTestId(id).boundingBox())!.y;
-  expect(await top("visual-bible")).toBeLessThan(await top("actor-references"));
   expect(await top("actor-references")).toBeLessThan(await top("reference-views-start"));
+  expect(await top("reference-views-start")).toBeLessThan(await top("visual-bible"));
   await expect(page.getByTestId("actor-hand-back")).toHaveCount(0);
   await expect(page.getByTestId("animated-version")).toHaveCount(0);
   await expect(page.locator('[data-testid="reference-view"][data-state="in_set"]')).toHaveCount(0);
@@ -2822,11 +2822,15 @@ test("ZU: a new character is made from a character's canonical references, each 
   await expect(page.getByTestId("reference-views-start")).toHaveText(
     "1 of the views is Ren Kaido's matching view, redrawn as anime: the same pose, angle and framing. The others are made from the photos.",
   );
-  const borrowed = page
-    .getByTestId("character-picture")
-    .filter({ has: page.getByTestId("picture-borrowed") });
-  await expect(borrowed).toHaveCount(1);
-  await expect(borrowed.getByTestId("picture-delete")).toHaveCount(0);
+  // the original's front stays the original's: shown locked as its reference, never among this one's own pictures
+  const source = page.getByTestId("actor-references");
+  await expect(page.getByRole("heading", { name: "Ren Kaido's references" })).toBeVisible();
+  await expect(source.locator('[data-testid="actor-reference"][data-view="front"]')).toHaveAttribute(
+    "data-state",
+    "made",
+  );
+  await expect(page.getByTestId("picture-borrowed")).toHaveCount(0);
+  await expect(page.getByTestId("reference-from-actor")).toContainText("From Ren Kaido's references");
   await expect(page.getByTestId("animated-bring-views")).toHaveCount(0);
   await page.getByTestId("reference-views-engine").selectOption("mock/mock-image-1");
   await page.getByTestId("reference-views-select-all").click();

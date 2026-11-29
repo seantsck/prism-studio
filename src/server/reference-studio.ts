@@ -1,4 +1,5 @@
 import "server-only";
+import { isBorrowed, isFromActor } from "@/domain/character-library";
 import { pictureOwnersOf } from "@/domain/character-merge";
 import { userPrice } from "@/domain/pricing/user-price";
 import type { SubjectAttemptView } from "@/data/generation-repository";
@@ -381,8 +382,17 @@ export async function referenceStudioState(
 
   const characterImages = (id: string) => {
     const ids = new Set<string>();
+    // another Character's or an Actor's locked references lent to this one stay theirs: they are shown only as that
+    // one's references (locked), never among this Character's own pictures
     for (const r of data.identityRefs)
-      if (r.characterId === id && r.assetId && stored(assets.get(r.assetId))) ids.add(r.assetId);
+      if (
+        r.characterId === id &&
+        r.assetId &&
+        !isFromActor(r) &&
+        !isBorrowed(r) &&
+        stored(assets.get(r.assetId))
+      )
+        ids.add(r.assetId);
     for (const l of data.looks)
       if (l.characterId === id) for (const a of l.referenceAssetIds) if (stored(assets.get(a))) ids.add(a);
     const owners = pictureOwnersOf(loaded, id);
@@ -489,7 +499,11 @@ export async function referenceStudioState(
   );
   const location = base.kind === "location" ? data.locations.find((l) => l.id === base.id) : undefined;
   const bible = location ? locationBibleOf(location) : null;
-  const refs = base.kind === "character" ? data.identityRefs.filter((r) => r.characterId === base.id) : [];
+  // its own references: another Character's or an Actor's lent to it stay theirs (shown only as their locked references)
+  const refs =
+    base.kind === "character"
+      ? data.identityRefs.filter((r) => r.characterId === base.id && !isFromActor(r) && !isBorrowed(r))
+      : [];
   const looks = base.kind === "character" ? data.looks.filter((l) => l.characterId === base.id) : [];
 
   /** What the Visual Bible uses an image as, in the product's words. */
