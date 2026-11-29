@@ -14,6 +14,7 @@ import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { SetAllMinutes } from "@/components/projects/set-all-minutes";
 import { isSeasonPlanRequest, MAX_MINUTES, PREMISE_MAX, REFINE_NOTE_MAX } from "@/domain/series-start";
 import { PLAN_BATCH } from "@/domain/story/writing";
+import { runsLine, WaitingDraft } from "@/components/writing/waiting-draft";
 import { cn } from "@/lib/utils";
 import { startFromPremise } from "@/server/actions";
 import { requireProject } from "@/server/repo";
@@ -574,6 +575,11 @@ function WritingStatus({
               <Link href={`${base}/episodes/${e.slug}/script`} className="text-pass hover:underline">
                 Written
               </Link>
+              <span className="text-muted" data-testid="start-writing-runs">
+                {runsLine(e.scriptText)}
+              </span>
+              {/* a rewrite of a written Episode: being written, or waiting for review (never applied on its own) */}
+              <WaitingDraft draft={p ?? undefined} writeHref={`${base}/episodes/${e.slug}/write`} />
               <Link
                 href={`${base}/episodes/${e.slug}/script#rewrite`}
                 className="text-accent hover:underline"

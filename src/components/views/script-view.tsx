@@ -6,6 +6,7 @@ import { parseScreenplay, syncScript } from "@/domain/script";
 import { saveScript } from "@/server/actions";
 import { ActionForm } from "@/components/action-form";
 import { RewritePanel } from "@/components/writing/rewrite-panel";
+import { EpisodeWaitingDraft } from "@/components/writing/waiting-draft";
 
 export function ScriptView({ data, episode }: { data: ProjectData; episode: Episode }) {
   const parsed = parseScreenplay(episode.scriptText);
@@ -36,6 +37,11 @@ export function ScriptView({ data, episode }: { data: ProjectData; episode: Epis
             </Link>
           </>
         }
+      />
+      <EpisodeWaitingDraft
+        projectId={data.project.id}
+        episode={episode}
+        writeHref={`/projects/${data.project.slug}/episodes/${episode.slug}/write`}
       />
       <div className="grid gap-4 p-6 xl:grid-cols-2">
         <Panel title="Screenplay text">

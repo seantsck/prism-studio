@@ -2593,6 +2593,21 @@ test("ZO: a written episode can be rewritten from wherever its script is shown: 
       timeout: 1000,
     });
   }).toPass({ timeout: 90_000 });
+  // once written, the new draft is announced wherever the episode is listed, with how long it runs, and opens it
+  const ready = page.locator('[data-testid="episode-row"][data-episode="ep-1"] [data-testid="waiting-draft"]');
+  await expect(async () => {
+    await page.goto("/projects/ojousama/episodes");
+    await expect(ready).toHaveAttribute("data-state", "ready", { timeout: 1000 });
+  }).toPass({ timeout: 90_000 });
+  await expect(ready).toContainText(/New draft ready to review \(about \d+ min · \d+ scenes?\)/);
+  await page.goto("/projects/ojousama/episodes/ep-1/script");
+  await expect(page.getByTestId("script-waiting-draft")).toContainText("only when you accept it");
+  await page.goto("/projects/ojousama/start");
+  const startRow = page.locator('[data-testid="start-writing-row"]').first();
+  await expect(startRow.getByTestId("start-writing-runs")).toContainText(/about \d+ min/);
+  await startRow.getByTestId("waiting-draft-review").click();
+  await expect(page).toHaveURL(/\/episodes\/ep-1\/write\?session=/);
+  await expect(page.getByTestId("writing-conversation")).toContainText("Make the proposal scene funnier.");
 });
 
 test("ZP: an anime version of a Character is made on its page, drawn in the style written, from its actor's photos", async ({
