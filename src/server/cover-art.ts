@@ -113,6 +113,8 @@ export interface CoverTake {
   cast: string[];
   /** an edit of another take: which one (its number, when still listed) and what was asked */
   editOf: { number: number | null; instruction: string } | null;
+  /** its generation job: where it is (queued, submitting, processing, ingesting…), when the engine started it */
+  job: { status: string; startedAt: string | null; retrying: string | null } | null;
 }
 
 /** What an edit of a cover take keeps from it: who and where it shows, and its shape. */
@@ -252,6 +254,14 @@ export async function coverArtState(data: ProjectData, userId: string | null) {
           .map((c) => (typeof c.name === "string" ? c.name : ""))
           .filter(Boolean),
         editOf: editOfAttempt(v),
+        job: v.job
+          ? {
+              status: v.job.status,
+              startedAt: v.job.startedAt ?? v.job.submittedAt ?? null,
+              // waiting again after a problem: what the problem was (shown, never hidden behind a progress bar)
+              retrying: v.job.status === "queued" && v.job.lastErrorMessage ? v.job.lastErrorMessage : null,
+            }
+          : null,
       },
     ];
   });

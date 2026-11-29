@@ -30,7 +30,7 @@ import {
   type CoverQuote,
 } from "@/server/cover-art-actions";
 import { drawCover, loadImage, type CoverBoxes, type CoverText } from "./cover-render";
-import type { CoverArtState, CoverCard } from "@/server/cover-art";
+import type { CoverArtState, CoverCard, CoverTake } from "@/server/cover-art";
 
 const ratioOf = (r: string | null, w: number | null, h: number | null) => {
   if (w && h) return `${w} / ${h}`;
@@ -750,6 +750,86 @@ function EditPicture({
  * Cover art: choose the engine and the shape, add a direction, see the price, and make one; every picture made is
  * listed with the title laid over it, and any of them can be used as the cover.
  */
+/** About how long an engine takes to draw a cover (seconds): what the progress estimate is measured against. */
+const typicalSeconds = (engine: string, edit: boolean) => (/mock/i.test(engine) ? 4 : edit ? 60 : 50);
+
+/**
+ * The cover being made, filling the cover's box: its shape, a moving shimmer, where the job is (waiting to start,
+ * drawing, saving), how long it has run, and an estimate of how far along it is. The engine reports no progress of its
+ * own, so the percentage is an estimate from the time a cover usually takes, never 100% before it is done; a job
+ * waiting again after a problem says what the problem was instead.
+ */
+function CoverMaking({ take }: { take: CoverTake }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, []);
+  const status = take.job?.status ?? take.status;
+  const started = take.job?.startedAt ? Date.parse(take.job.startedAt) : null;
+  const since = Math.max(0, Math.round((now - (started ?? Date.parse(take.createdAt))) / 1000));
+  const typical = typicalSeconds(take.engine, !!take.editOf);
+  const drawing = !!started && status !== "ingesting" && status !== "queued";
+  const percent =
+    status === "ingesting" ? 97 : drawing ? Math.min(95, Math.round(5 + (90 * since) / typical)) : 2;
+  const stage = take.job?.retrying
+    ? "Waiting to try again"
+    : status === "ingesting"
+      ? "Saving your cover"
+      : drawing
+        ? since > typical * 1.5
+          ? "Still drawing: taking longer than usual"
+          : "Drawing your cover"
+        : status === "submitting" || status === "submitted"
+          ? "Sending it to the engine"
+          : "Waiting to start";
+  const [w, h] = (take.ratio ?? "2:3").split(":").map(Number);
+  return (
+    <div
+      className="relative flex flex-col items-center justify-center overflow-hidden rounded-[3px] border border-accent/40 bg-[#141417] px-4 text-center"
+      style={{ aspectRatio: `${w || 2} / ${h || 3}` }}
+      data-testid="cover-making"
+      data-percent={percent}
+      aria-live="polite"
+    >
+      <div className="pointer-events-none absolute inset-0 animate-pulse bg-gradient-to-br from-accent/10 via-transparent to-accent/5" />
+      <div
+        className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/[0.06] to-transparent"
+        style={{ animation: "cover-sweep 1.8s linear infinite" }}
+      />
+      <style>{`@keyframes cover-sweep { from { transform: translateX(0) } to { transform: translateX(400%) } }`}</style>
+      <div className="relative space-y-2">
+        <div
+          className="text-[34px] font-semibold tabular-nums text-fg"
+          data-testid="cover-making-percent"
+          suppressHydrationWarning
+        >
+          {take.job?.retrying ? "…" : `${percent}%`}
+        </div>
+        <div className="text-[13px] font-medium" data-testid="cover-making-stage">
+          {stage}
+        </div>
+        <div className="mx-auto h-1.5 w-40 overflow-hidden rounded-full bg-line">
+          <div className="h-full bg-accent transition-all duration-500" style={{ width: `${percent}%` }} />
+        </div>
+        <div className="text-[11.5px] text-muted" suppressHydrationWarning>
+          {since}s{drawing ? ` · usually about ${typical}s` : ""}
+          {take.editOf ? " · a change to a cover" : ""}
+        </div>
+        {take.job?.retrying ? (
+          <p className="max-w-[28ch] text-[11.5px] text-warn" data-testid="cover-making-retrying">
+            {take.job.retrying}
+          </p>
+        ) : (
+          <p className="max-w-[28ch] text-[11px] text-faint">
+            The percentage is an estimate from the usual time.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function CoverArtPanel({
   slug,
   title,
@@ -778,6 +858,10 @@ export function CoverArtPanel({
   const working = state.takes.some(
     (t) => t.status !== "succeeded" && t.status !== "failed" && t.status !== "cancelled",
   );
+  // the newest cover being made (it fills the cover's box while it is made)
+  const making = state.takes.find(
+    (t) => t.status !== "succeeded" && t.status !== "failed" && t.status !== "cancelled",
+  );
   const price = shape?.usd != null ? (chosen?.paid ? priceText(shape.usd) : "free") : "";
   const exact = useExactPrice(quoteCoverArt);
   const takes = compact ? state.takes.slice(0, 4) : state.takes;
@@ -795,7 +879,10 @@ export function CoverArtPanel({
       <div className={cn("grid gap-4", compact ? "sm:grid-cols-[160px_1fr]" : "md:grid-cols-[320px_1fr]")}>
         {/* the cover stays in view beside its controls while the page scrolls */}
         <div className={cn(!compact && "md:sticky md:top-4 md:self-start")}>
-          {state.cover ? (
+          {making ? (
+            // a cover being made fills the box (the current cover comes back when it is done)
+            <CoverMaking take={making} />
+          ) : state.cover ? (
             <>
               <CoverWithTitle
                 url={state.cover.url}
