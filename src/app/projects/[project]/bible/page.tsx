@@ -41,8 +41,14 @@ export default async function BiblePage({ params }: { params: Promise<{ project:
           refineQuote={quoteBible(data, null, { refine: true })}
         />
       </div>
-      {/* keyed by the Bible's version: applying Prism's fields shows them here at once */}
-      <ActionForm key={bible.updatedAt} action={saveBible} className="grid gap-4 p-6 xl:grid-cols-2">
+      {/* saved as you type; keyed by Prism's newest request, so applying its fields shows them here at once, while the
+          creator's own saves never reload the form under their cursor */}
+      <ActionForm
+        key={latest ? `${latest.id}:${latest.status}` : "bible"}
+        action={saveBible}
+        saveAsYouType
+        className="grid gap-4 p-6 xl:grid-cols-2"
+      >
         <input type="hidden" name="projectSlug" value={slug} />
         <Panel title="Identity" className="xl:col-span-2">
           <div className="grid gap-3 md:grid-cols-2">

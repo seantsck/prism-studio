@@ -82,6 +82,7 @@ import { BIBLE_AI_FIELDS, parseBibleIdeas } from "@/domain/bible-ai";
 import {
   quoteAnalyzeEpisode,
   quoteBible,
+  quoteEveryEpisode,
   quoteSeasonPlan,
   quoteWhole,
   quoteWriting,
@@ -332,18 +333,40 @@ describe("starting a series from a prompt", () => {
     expect(await writeWhole(form({ projectSlug: slug, episodeIds: picked.join(",") }))).toEqual({ ok: true });
     const whole = (await proposalsOf(slug)).filter((p) => p.context.longForm);
     expect(whole.map((p) => p.episode.number).sort((a, b) => a - b)).toEqual([2, 5, 7]);
-    // an episode of another project, or one that has a script, is refused (nothing queued)
-    const written = eps[0]!;
-    await repo.upsert(data.project.id, "episodes", {
-      ...written,
-      scriptText: "INT. ROOM - DAY\n\nShe waits.",
+    // an episode of another project is refused (nothing queued)
+    expect(await writeWhole(form({ projectSlug: slug, episodeIds: "not-an-episode" }))).toMatchObject({
+      ok: false,
+      error: "One of the episodes picked is not in this project.",
     });
-    for (const ids of [`${written.id},${eps[2]!.id}`, "not-an-episode"])
-      expect(await writeWhole(form({ projectSlug: slug, episodeIds: ids }))).toMatchObject({
-        ok: false,
-        error: "One of the episodes picked has a script already, or is not in this project.",
-      });
     expect((await proposalsOf(slug)).filter((p) => p.context.longForm)).toHaveLength(3);
+  });
+
+  it("written episodes are in the bulk list too: picked, each is rewritten whole at its length, as a proposal", async () => {
+    const { slug, data } = await newSeries();
+    const eps = [...data.episodes].sort((a, b) => a.number - b.number);
+    const written = { ...eps[0]!, scriptText: "INT. ROOM - DAY\n\nShe waits.", targetMinutes: 20 };
+    await repo.upsert(data.project.id, "episodes", written);
+    const fresh = (await repo.loadProject(slug))!;
+    // every episode is listed: the written one marked as a rewrite, the others to write
+    const every = quoteEveryEpisode(fresh);
+    expect(every).toMatchObject({ ok: true });
+    const list = (every as { episodes: Array<{ number: number; rewrite?: boolean }> }).episodes;
+    expect(list).toHaveLength(eps.length);
+    expect(list.filter((e) => e.rewrite).map((e) => e.number)).toEqual([1]);
+    // picked together: the written one is redrafted (a rewrite of the whole episode), the other written whole
+    expect(await writeWhole(form({ projectSlug: slug, episodeIds: `${written.id},${eps[2]!.id}` }))).toEqual({
+      ok: true,
+    });
+    const whole = (await proposalsOf(slug)).filter((p) => p.context.longForm);
+    expect(whole.map((p) => [p.episode.number, p.mode]).sort()).toEqual([
+      [1, "rewrite"],
+      [3, "continue"],
+    ]);
+    expect(whole.find((p) => p.episode.number === 1)!.context.longForm).toMatchObject({ minutes: 20 });
+    // the written script stays until the rewrite is accepted
+    expect((await repo.loadProject(slug))!.episodes.find((e) => e.id === written.id)!.scriptText).toBe(
+      "INT. ROOM - DAY\n\nShe waits.",
+    );
   });
 
   it("paid: the picked episodes cost the sum of their prices, and less than that is refused", async () => {

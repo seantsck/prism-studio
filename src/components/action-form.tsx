@@ -9,7 +9,7 @@ import {
   type FormHTMLAttributes,
   type ReactNode,
 } from "react";
-import { AlertTriangle, Check, Loader2 } from "lucide-react";
+import { AlertTriangle, Check, Loader2, Undo2 } from "lucide-react";
 import type { ActionResult } from "@/server/action-result";
 import { cn } from "@/lib/utils";
 import { actionStatusVisible } from "./action-form-status";
@@ -29,6 +29,31 @@ interface ActionFormProps extends Omit<FormHTMLAttributes<HTMLFormElement>, "act
   confirmMessage?: string;
   /** Told each result once it arrives (for a caller that must react to a refusal, e.g. by re-reading a price). */
   onResult?: (result: ActionResult) => void;
+  /**
+   * Save by itself a moment after typing stops, and when a field is left, so nothing is lost by forgetting to press
+   * Save; "Undo last change" brings back what was saved before. The fields stay editable while it saves.
+   */
+  saveAsYouType?: boolean;
+}
+
+/** A form's values, in order (what would be submitted). */
+const snapshotOf = (form: HTMLFormElement) =>
+  JSON.stringify([...new FormData(form).entries()].map(([k, v]) => [k, typeof v === "string" ? v : ""]));
+
+/** Puts a snapshot's values back into the form's fields. */
+function restore(form: HTMLFormElement, snapshot: string) {
+  const pairs = JSON.parse(snapshot) as Array<[string, string]>;
+  const values = new Map<string, string[]>();
+  for (const [k, v] of pairs) values.set(k, [...(values.get(k) ?? []), v]);
+  for (const el of Array.from(form.elements)) {
+    const f = el as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+    if (!f.name || (f as HTMLInputElement).type === "hidden" || (f as HTMLInputElement).type === "file")
+      continue;
+    const v = values.get(f.name);
+    if ((f as HTMLInputElement).type === "checkbox" || (f as HTMLInputElement).type === "radio")
+      (f as HTMLInputElement).checked = !!v?.includes((f as HTMLInputElement).value);
+    else f.value = v?.[0] ?? "";
+  }
 }
 
 /**
@@ -46,6 +71,7 @@ export function ActionForm({
   quiet = false,
   confirmMessage,
   onResult,
+  saveAsYouType = false,
   className,
   ...rest
 }: ActionFormProps) {
@@ -74,6 +100,44 @@ export function ActionForm({
     if (state) notify.current?.(state);
   }, [state]);
 
+  // autosave: what was last sent (nothing is sent twice) and what each save replaced (for "Undo last change")
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSent = useRef<string | null>(null);
+  const [history, setHistory] = useState<string[]>([]);
+  useEffect(() => {
+    if (saveAsYouType && ref.current && lastSent.current === null) lastSent.current = snapshotOf(ref.current);
+  }, [saveAsYouType]);
+  const saveNow = (undoing = false) => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const form = ref.current;
+    if (!form) return;
+    const now = snapshotOf(form);
+    if (now === lastSent.current) return;
+    if (!undoing && lastSent.current !== null) setHistory((h) => [...h.slice(-19), lastSent.current!]);
+    lastSent.current = now;
+    startTransition(() => formAction(new FormData(form)));
+  };
+  const schedule = () => {
+    if (!saveAsYouType) return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => saveNow(), 1200);
+  };
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  const undo = () => {
+    const form = ref.current;
+    const previous = history.at(-1);
+    if (!form || previous === undefined) return;
+    restore(form, previous);
+    setHistory((h) => h.slice(0, -1));
+    saveNow(true);
+  };
+
   return (
     <form
       ref={ref}
@@ -83,13 +147,21 @@ export function ActionForm({
       onSubmit={(e) => {
         e.preventDefault();
         if (confirmMessage && !window.confirm(confirmMessage)) return;
+        if (saveAsYouType) {
+          saveNow();
+          return;
+        }
         const data = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
         startTransition(() => formAction(data));
       }}
+      onInput={saveAsYouType ? schedule : undefined}
+      onChange={saveAsYouType ? schedule : undefined}
+      onBlur={saveAsYouType ? () => saveNow() : undefined}
       aria-busy={pending}
       {...rest}
     >
-      <fieldset disabled={pending} className={cn("contents")}>
+      {/* an autosaving form stays editable while it saves (typing goes on; the next pause saves again) */}
+      <fieldset disabled={pending && !saveAsYouType} className={cn("contents")}>
         {children}
       </fieldset>
       {actionStatusVisible({ quiet, pending, state, showSaved }) ? (
@@ -117,11 +189,22 @@ export function ActionForm({
               </span>
             </span>
           ) : showSaved && successMessage ? (
-            <span className="inline-flex items-center gap-1 text-pass">
-              <Check className="h-3 w-3" /> {successMessage}
+            <span className="inline-flex items-center gap-1 text-pass" data-testid="autosave-saved">
+              <Check className="h-3 w-3" /> {saveAsYouType ? "Saved automatically" : successMessage}
             </span>
           ) : null}
         </div>
+      ) : null}
+      {saveAsYouType && history.length > 0 ? (
+        <button
+          type="button"
+          onClick={undo}
+          disabled={pending}
+          className="mt-1 inline-flex items-center gap-1 text-[11.5px] text-accent hover:underline disabled:opacity-50"
+          data-testid="autosave-undo"
+        >
+          <Undo2 className="h-3 w-3" /> Undo last change
+        </button>
       ) : null}
     </form>
   );

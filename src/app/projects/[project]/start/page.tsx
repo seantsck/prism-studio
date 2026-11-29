@@ -21,6 +21,7 @@ import { editSeasonPlan, planSeason, setRuntime } from "@/server/series-actions"
 import {
   quoteAnalyzeEpisode,
   quoteSeasonPlan,
+  quoteEveryEpisode,
   quoteWriting,
   recommendedWriter,
   writers,
@@ -93,7 +94,9 @@ export default async function StartPage({ params }: { params: Promise<{ project:
   const quotes: WriteQuotes = {};
   if (premise && first)
     for (const w of offered.filter((x) => x.available)) {
-      quotes[w.value] = quoteWriting(data, kind === "series" ? "all" : "one", w.value);
+      // a series lists every episode: the unwritten ones to write, the written ones to rewrite at their length
+      quotes[w.value] =
+        kind === "series" ? quoteEveryEpisode(data, w.value) : quoteWriting(data, "one", w.value);
     }
   const planQuote = premise && first && kind === "series" ? quoteSeasonPlan(data) : null;
   const refineQuote =
@@ -277,7 +280,7 @@ export default async function StartPage({ params }: { params: Promise<{ project:
             <div className="space-y-4">
               {!series && first ? <Runtime slug={slug} episode={first} kind={kind} /> : null}
               <WritingStatus episodes={episodes} wholeOf={wholeOf} link={sessionLink} base={base} />
-              {written ? null : recommended ? (
+              {written && !series ? null : recommended ? (
                 <WriteIt
                   slug={slug}
                   kind={kind}

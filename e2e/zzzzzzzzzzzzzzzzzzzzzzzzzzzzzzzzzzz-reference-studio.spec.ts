@@ -2926,3 +2926,39 @@ test("ZV: a second character in the same art style matches the cast's style in i
     "Empty, but its description says “soft watercolour”",
   );
 });
+
+test("ZW: the Character bible and the story Bible save as you type, and the last change can be undone", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  // Kai (from ZV), in the Cast Room: the art style is typed and never "saved" by hand
+  await page.goto("/projects/cast-room/characters");
+  await page
+    .getByRole("link", { name: /^Kai\b/ })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: "Kai", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  const style = page.getByTestId("character-art-style");
+  await style.fill("soft watercolour");
+  await expect(page.getByTestId("autosave-saved").first()).toBeVisible({ timeout: 15_000 });
+  await page.reload();
+  await expect(style).toHaveValue("soft watercolour", { timeout: 30_000 });
+  // a second change, then undone: the one before comes back, saved
+  await style.fill("ink wash");
+  await expect(page.getByTestId("autosave-undo").first()).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId("autosave-undo").first().click();
+  await expect(style).toHaveValue("soft watercolour");
+  await expect(page.getByTestId("autosave-saved").first()).toBeVisible({ timeout: 15_000 });
+  await page.reload();
+  await expect(style).toHaveValue("soft watercolour", { timeout: 30_000 });
+
+  // the story Bible too
+  await page.goto("/projects/cast-room/bible");
+  const visual = page.locator('textarea[name="visualStyle"]');
+  await visual.fill("Hand-drawn watercolour, soft daylight.");
+  await expect(page.getByTestId("autosave-saved").first()).toBeVisible({ timeout: 15_000 });
+  await page.reload();
+  await expect(visual).toHaveValue("Hand-drawn watercolour, soft daylight.", { timeout: 30_000 });
+});
