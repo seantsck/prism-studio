@@ -1,5 +1,5 @@
 import "server-only";
-import { isFromActor } from "@/domain/character-library";
+import { actorViewOf, isFromActor } from "@/domain/character-library";
 import {
   CHARACTER_PRESETS,
   preferredFormat,
@@ -43,6 +43,8 @@ export interface ViewsQuote {
   likenessFrom: string | null;
   /** the art style the views are drawn in (empty: as photographs) */
   artStyle: string;
+  /** the views made by redrawing the matching view of the Actor that plays this Character, in its art style */
+  restyled: string[];
   views: ViewQuote[];
   /** the views still to make, and their total (Prism's cost; null when any is unknown) */
   missing: string[];
@@ -80,16 +82,38 @@ async function ownStartingImages(data: ProjectData, character: Character) {
   const refs = data.identityRefs.filter(
     (r) => r.characterId === character.id && r.assetId && own.has(r.assetId),
   );
+  // the creator's photos, and the photos the Actor playing this Character lent it (its face); with no photo at all, the
+  // Actor's views it lent (front first)
+  const uploaded = refs
+    .filter((r) => referenceOrigin(assets.get(r.assetId!)) === "uploaded")
+    .map((r) => r.assetId!);
+  const actorViews = REFERENCE_SET_VIEWS.flatMap((v) =>
+    refs.filter((r) => isFromActor(r) && actorViewOf(r) === v.id).map((r) => r.assetId!),
+  );
+  const lentOther = refs.filter((r) => isFromActor(r) && !actorViewOf(r)).map((r) => r.assetId!);
   const photos = [
-    ...new Set(
-      refs
-        // the creator's photos, and the pictures the Actor playing this Character lent it (its face)
-        .filter((r) => referenceOrigin(assets.get(r.assetId!)) === "uploaded" || isFromActor(r))
-        .map((r) => r.assetId!),
-    ),
+    ...new Set(uploaded.length ? [...uploaded, ...lentOther] : [...lentOther, ...actorViews]),
   ].slice(0, REFERENCE_PHOTOS_BEST[1]);
   const front = refs.find((r) => r.slot === "front")?.assetId ?? null;
   return { photos, front };
+}
+
+/**
+ * The Actor's view this view of a Character drawn in an art style is made from: the copy of the Actor's matching view
+ * (its pose, angle and framing), restyled. Null when the Character has no art style or the Actor lent no such view.
+ */
+function actorViewFor(data: ProjectData, character: Character, viewId: string): string | null {
+  if (!(character.artStyle ?? "").trim()) return null;
+  const ref = data.identityRefs.find(
+    (r) => r.characterId === character.id && isFromActor(r) && actorViewOf(r) === viewId && r.assetId,
+  );
+  const asset = ref ? data.assets.find((a) => a.id === ref.assetId) : undefined;
+  return asset?.objectPath && asset.checksum ? asset.id : null;
+}
+
+/** The instruction that restyles an Actor's view into a Character's view. */
+function restyleInstruction(style: string): string {
+  return `Redraw this picture as ${style}: a stylised illustration in that style, not a photograph. Keep the same person (their recognisable face, eyes, hair, skin tone and build), the same pose, angle and framing, the same clothing, and the plain white background.`;
 }
 
 /**
@@ -150,6 +174,8 @@ async function prepareView(
   userId: string | null,
   key: string,
   direction = "",
+  /** restyle one picture (an Actor's view) into this view, instead of starting from `startAssetIds` */
+  restyle: { sourceAssetId: string; instruction: string } | null = null,
 ) {
   const f = new FormData();
   if (direction) f.set("direction", direction);
@@ -158,7 +184,10 @@ async function prepareView(
   f.set("intent", intent);
   f.set("model", model);
   f.set("sources", "chosen");
-  for (const id of startAssetIds) f.append("startAssetId", id);
+  if (restyle) {
+    f.set("sourceAssetId", restyle.sourceAssetId);
+    f.set("instruction", restyle.instruction);
+  } else for (const id of startAssetIds) f.append("startAssetId", id);
   // a view is a tall picture (a full body must fit head to shoes): the preset's preferred shape the engine offers,
   // never the engine's own first one (which can be a wide 21:9)
   const ratio = preferredFormat(
@@ -254,6 +283,7 @@ export async function quoteReferenceViews(
     startAssetIds: photos.length ? photos : front ? [front] : [],
     likenessFrom: from,
     artStyle: (character.artStyle ?? "").trim(),
+    restyled: REFERENCE_SET_VIEWS.filter((v) => actorViewFor(data, character, v.id)).map((v) => v.id),
     views,
     missing,
     totalUsd,
@@ -277,6 +307,29 @@ export async function prepareReferenceView(
   if (!v) throw new UserFacingError("Choose one of the reference views.");
   if (!modelOf(model)) throw new UserFacingError("Choose an engine for the views.");
   const { photos, front } = await startingImages(data, character);
+  // drawn in an art style and played by an Actor with this view: the Actor's view, redrawn in the style (its pose,
+  // angle and framing kept); an engine that cannot edit is sent it first, then the photos
+  const actorView = actorViewFor(data, character, v.id);
+  if (actorView) {
+    const canEdit = !!modelOf(model)?.capabilities.image?.editing;
+    const { prepared, registry, req } = await prepareView(
+      data,
+      character,
+      v.intent,
+      canEdit ? [] : [actorView, ...photos.filter((p) => p !== actorView)],
+      model,
+      userId,
+      key,
+      canEdit
+        ? ""
+        : `Redraw the first image (the same view) in this style, keeping its pose, angle and framing.`,
+      canEdit
+        ? { sourceAssetId: actorView, instruction: restyleInstruction(character.artStyle!.trim()) }
+        : null,
+    );
+    const m = registry.model(req.provider, req.modelId);
+    return { view: v, prepared, paid: !!m && registry.billsMoney(m) };
+  }
   const start = photos.length
     ? photos
     : v.id === "front"
