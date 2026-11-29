@@ -1704,6 +1704,10 @@ test("Z: a character created on its own from the home page is in Your library, n
   await expect(page.getByRole("heading", { name: "Aiko Mori's references" })).toBeVisible();
   await expect(refs.getByTestId("actor-references-link")).toBeVisible();
   await expect(refs.getByTestId("actor-reference")).toHaveCount(6);
+  // in that order: the Visual Bible, the actor's references, then the Character's own views, made from them
+  const top = async (id: string) => (await page.getByTestId(id).boundingBox())!.y;
+  expect(await top("visual-bible")).toBeLessThan(await top("actor-references"));
+  expect(await top("actor-references")).toBeLessThan(await top("reference-views-start"));
   await expect(page.getByTestId("actor-hand-back")).toHaveCount(0);
   await expect(page.getByTestId("animated-version")).toHaveCount(0);
   await expect(page.locator('[data-testid="reference-view"][data-state="in_set"]')).toHaveCount(0);

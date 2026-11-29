@@ -35,6 +35,28 @@ export function ActorReferences({
       actions={<Badge tone="pass">Locked</Badge>}
     >
       <div className="space-y-3 text-[12.5px]" data-testid="actor-references">
+        {handBack > 0 ? (
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-accent/50 bg-accent/5 p-3"
+            data-testid="actor-hand-back"
+          >
+            <p className="max-w-[70ch]">
+              <span className="font-medium">
+                {name}&apos;s own set still holds {handBack === 1 ? "a copy" : `${handBack} copies`} of{" "}
+                {actor.name}&apos;s pictures.
+              </span>{" "}
+              Move {handBack === 1 ? "it" : "them"} here, as {actor.name}&apos;s references, so {name}&apos;s
+              own views below are blank and ready to make in {name}&apos;s style. Nothing is deleted.
+            </p>
+            <ActionForm action={handBackToActor}>
+              <input type="hidden" name="projectSlug" value={slug} />
+              <input type="hidden" name="characterId" value={characterId} />
+              <Button type="submit" size="sm" variant="primary" data-testid="actor-hand-back-go">
+                Move to {actor.name}&apos;s references
+              </Button>
+            </ActionForm>
+          </div>
+        ) : null}
         <ul className="flex flex-wrap gap-2">
           {views.map((v) => (
             <li
@@ -70,25 +92,6 @@ export function ActorReferences({
           </Link>
           .
         </p>
-        {handBack > 0 ? (
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-accent/50 bg-accent/5 p-3"
-            data-testid="actor-hand-back"
-          >
-            <p className="max-w-[70ch]">
-              {name}&apos;s own set still holds {handBack === 1 ? "a copy" : `${handBack} copies`} of{" "}
-              {actor.name}&apos;s pictures. Move {handBack === 1 ? "it" : "them"} here, as {actor.name}&apos;s
-              references, so {name}&apos;s own set is blank and ready to make. Nothing is deleted.
-            </p>
-            <ActionForm action={handBackToActor}>
-              <input type="hidden" name="projectSlug" value={slug} />
-              <input type="hidden" name="characterId" value={characterId} />
-              <Button type="submit" size="sm" variant="primary" data-testid="actor-hand-back-go">
-                Move to {actor.name}&apos;s references
-              </Button>
-            </ActionForm>
-          </div>
-        ) : null}
       </div>
     </Panel>
   );

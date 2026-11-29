@@ -322,6 +322,45 @@ export default async function CharacterPage({
     url: viewPictures[v.view]?.url ?? previewUrl(data.assets.find((a) => a.id === v.assetId)!) ?? null,
   }));
 
+  // played by an Actor: below its Visual Bible come the Actor's references (locked), then its own views, made from them
+  const actorPlayed = !inLibrary && !!playedBy && !!libraryData && !!c.actorId;
+  const viewsPanel = (
+    <ReferenceViewsPanel
+      firstStep={inLibrary ? 1 : 3}
+      slug={slug}
+      characterId={c.id}
+      name={c.name}
+      quote={viewsQuote}
+      states={viewStates}
+      failures={viewFailures}
+      newer={viewNewer}
+      takes={viewTakes}
+      locked={viewLocked}
+      jobs={viewJobs}
+      latest={viewLatest}
+      pictures={viewPictures}
+      engines={engines}
+      suggestedEngine={SUGGESTED_VIEWS_MODEL}
+      photos={ownPhotos}
+      photoPreviews={pictures.images
+        .filter((i) => i.origin === "uploaded")
+        .map((i) => ({ assetId: i.assetId, url: i.url, label: i.label }))}
+      photoUpload={
+        pictures.selected ? (
+          <CharacterPhotoUpload
+            slug={slug}
+            subject={pictures.selected}
+            maxUploadBytes={singleUploadLimit(process.env)}
+            hasPhotos={ownPhotos > 0}
+          />
+        ) : null
+      }
+      studioHref={`/projects/${slug}/studio?subject=character:${c.id}`}
+      batchId={randomUUID()}
+      atOnce={getGenerationConfig().limits.maxActivePerProject}
+      activeInProject={activeInProject}
+    />
+  );
   return (
     <div>
       <PageHeader
@@ -467,41 +506,7 @@ export default async function CharacterPage({
             </ActionForm>
           </Panel>
         )}
-        <ReferenceViewsPanel
-          firstStep={inLibrary ? 1 : 3}
-          slug={slug}
-          characterId={c.id}
-          name={c.name}
-          quote={viewsQuote}
-          states={viewStates}
-          failures={viewFailures}
-          newer={viewNewer}
-          takes={viewTakes}
-          locked={viewLocked}
-          jobs={viewJobs}
-          latest={viewLatest}
-          pictures={viewPictures}
-          engines={engines}
-          suggestedEngine={SUGGESTED_VIEWS_MODEL}
-          photos={ownPhotos}
-          photoPreviews={pictures.images
-            .filter((i) => i.origin === "uploaded")
-            .map((i) => ({ assetId: i.assetId, url: i.url, label: i.label }))}
-          photoUpload={
-            pictures.selected ? (
-              <CharacterPhotoUpload
-                slug={slug}
-                subject={pictures.selected}
-                maxUploadBytes={singleUploadLimit(process.env)}
-                hasPhotos={ownPhotos > 0}
-              />
-            ) : null
-          }
-          studioHref={`/projects/${slug}/studio?subject=character:${c.id}`}
-          batchId={randomUUID()}
-          atOnce={getGenerationConfig().limits.maxActivePerProject}
-          activeInProject={activeInProject}
-        />
+        {actorPlayed ? null : viewsPanel}
         {inLibrary ? (
           <Panel title="Plays" className="xl:col-span-2">
             <div className="text-[12.5px]" data-testid="actor-plays">
@@ -649,6 +654,7 @@ export default async function CharacterPage({
                 handBack={handBack}
               />
             ) : null}
+            {actorPlayed ? viewsPanel : null}
             {/* its own canonical references, to make a new Character from (an animated version, or another take);
                 a Character played by an Actor offers it once it has views of its own */}
             {!c.actorId || (handBack === 0 && ownViews.length > 0) ? (
