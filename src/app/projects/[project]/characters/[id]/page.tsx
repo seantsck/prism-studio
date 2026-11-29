@@ -11,13 +11,7 @@ import {
 } from "@/components/character-continuity/continuity-lock-ui";
 import { referenceOrigin, referenceOriginLabel } from "@/domain/generation/reference-integrity";
 import { previewUrl } from "@/lib/utils";
-import {
-  canonicalViews,
-  isBorrowed,
-  isFromActor,
-  planActorHandBack,
-  planBorrowedViews,
-} from "@/domain/character-library";
+import { canonicalViews, isBorrowed, isFromActor, planBorrowedViews } from "@/domain/character-library";
 import { ActorReferences } from "@/components/characters/actor-references";
 import {
   saveCharacter,
@@ -28,6 +22,7 @@ import {
 } from "@/server/actions";
 import { createCharacterContinuityLock } from "@/server/character-continuity-actions";
 import { getRepo, requireProject, requireProjectFresh } from "@/server/repo";
+import { withActorCopiesLent } from "@/server/actor-copies";
 import { autoAddMadeViews, syncCanonicalToFront, viewSlots } from "@/server/auto-add-views";
 import { ActionForm } from "@/components/action-form";
 import { VisualBiblePanel } from "@/components/images/visual-bible-panel";
@@ -81,6 +76,9 @@ export default async function CharacterPage({
   // the front view is always the canonical identity
   if (data.characters.some((x) => x.id === id) && (await syncCanonicalToFront(data, id)))
     data = await requireProjectFresh(slug);
+  // played by an Actor: copies of the Actor's pictures in its own set are shown as the Actor's (they go back to the
+  // Actor for real when its own views are made), so its own set reads blank
+  data = await withActorCopiesLent(data, id);
   const found = data.characters.find((x) => x.id === id);
   if (!found) notFound();
   let c = found;
@@ -292,15 +290,6 @@ export default async function CharacterPage({
     }));
   const playedBy = c.actorId ? (actorOptions.find((a) => a.id === c.actorId) ?? null) : null;
   const plays = inLibrary ? await repo.charactersPlayedBy(c.id) : [];
-  // copies of the Actor's pictures still sitting in this Character's own set (added from the library before)
-  const handBack =
-    c.actorId && libraryData
-      ? planActorHandBack(data, c.id, {
-          id: c.actorId,
-          name: playedBy?.name ?? "",
-          projectId: libraryData.project.id,
-        }).length
-      : 0;
   // the pictures the Actor playing it lends: the Actor's, shown with the Actor's references, not among its own
   const actorLent = new Set(
     data.identityRefs
@@ -639,8 +628,6 @@ export default async function CharacterPage({
             {playedBy && libraryData && c.actorId ? (
               // played by an Actor: the Actor's references, locked; this Character's own views are made from them
               <ActorReferences
-                slug={slug}
-                characterId={c.id}
                 name={c.name}
                 actor={{ name: playedBy.name, href: playedBy.href }}
                 views={(() => {
@@ -651,13 +638,12 @@ export default async function CharacterPage({
                     return { view: v.id, label: v.label, url: asset ? previewUrl(asset) : null };
                   });
                 })()}
-                handBack={handBack}
               />
             ) : null}
             {actorPlayed ? viewsPanel : null}
             {/* its own canonical references, to make a new Character from (an animated version, or another take);
                 a Character played by an Actor offers it once it has views of its own */}
-            {!c.actorId || (handBack === 0 && ownViews.length > 0) ? (
+            {!c.actorId || ownViews.length > 0 ? (
               <NewFromReferences slug={slug} character={c} views={ownViews} />
             ) : null}
 

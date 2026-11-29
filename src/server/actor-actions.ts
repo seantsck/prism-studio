@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { planActorFrom, planActorHandBack } from "@/domain/character-library";
+import { planActorFrom } from "@/domain/character-library";
 import { MAX_ART_STYLE_CHARS } from "@/domain/generation/subject-image";
 import { characterSchema } from "@/domain/schemas";
 import { redirect } from "next/navigation";
@@ -169,37 +169,6 @@ async function createCharacter_impl(form: FormData) {
   revalidatePath("/", "layout");
   revalidatePath(`/projects/${slug}`, "layout");
   redirect(`/projects/${slug}/characters/${character.id}`);
-}
-
-/**
- * A Character played by an Actor whose own set holds copies of the Actor's pictures (added from the library before):
- * hand them back to the Actor, as references it lends. The Character's own set is then blank, ready to be made in its
- * own style from the Actor's views. Nothing is deleted.
- */
-async function handBackToActor_impl(form: FormData) {
-  const { data, character, slug } = await storyCharacter(form);
-  if (!character.actorId) throw new UserFacingError(`${character.name} is played by no actor.`);
-  const { library, actor } = await libraryActor(character.actorId);
-  const refs = planActorHandBack(data, character.id, {
-    id: actor.id,
-    name: actor.name,
-    projectId: library.project.id,
-  });
-  if (refs.length === 0)
-    return {
-      ok: true as const,
-      message: `${character.name}'s own set holds none of ${actor.name}'s pictures.`,
-    };
-  await (await getRepo()).upsertMany(data.project.id, "identityRefs", refs);
-  revalidatePath(`/projects/${slug}`, "layout");
-  return {
-    ok: true as const,
-    message: `${refs.length} of ${actor.name}'s pictures are ${actor.name}'s references now. ${character.name}'s own set is blank, ready to make.`,
-  };
-}
-
-export async function handBackToActor(form: FormData): Promise<ActionResult> {
-  return runAction(() => handBackToActor_impl(form), { name: "handBackToActor" });
 }
 
 export async function createCharacter(form: FormData): Promise<ActionResult> {
