@@ -28,7 +28,6 @@ import { bibleSchema, episodeSchema, type Episode } from "@/domain/schemas";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { getRepo, requireProjectFresh } from "./repo";
 import {
-  episodesToWrite,
   quoteAddEpisodes,
   quoteBible,
   quoteRedraft,
@@ -377,8 +376,8 @@ async function writeWhole_impl(form: FormData) {
     .map((x) => x.trim())
     .filter(Boolean);
   const scope = picked.length ? picked : str(form, "scope") === "all" ? "all" : "one";
-  if (picked.length && episodesToWrite(data, picked).length !== new Set(picked).size)
-    throw new UserFacingError("One of the episodes picked has a script already, or is not in this project.");
+  if (picked.some((id) => !data.episodes.some((e) => e.id === id)))
+    throw new UserFacingError("One of the episodes picked is not in this project.");
   const writer = resolveWriter(str(form, "model"));
   if (!writer) throw new UserFacingError("Prism's writing AI is switched off on this server.");
   const q = quoteWriting(data, scope, writer.writer.value);
@@ -386,16 +385,31 @@ async function writeWhole_impl(form: FormData) {
   confirmed(form, q.usd, q.paid);
   for (const e of q.episodes) {
     const episode = data.episodes.find((x) => x.id === e.id)!;
-    await queue({
-      projectSlug: slug,
-      episodeId: e.id,
-      preset: "continue",
-      scopeKind: "episode",
-      length: "whole",
-      instruction: wholeScriptInstruction(data, episode),
-      model: q.model,
-      ...(q.paid ? { confirmedTotalUsd: e.usd.toFixed(4) } : {}),
-    });
+    await queue(
+      e.rewrite
+        ? // a written Episode: redrafted whole at its length, as a proposal (its script stays until it is accepted)
+          {
+            projectSlug: slug,
+            episodeId: e.id,
+            preset: "ask",
+            scopeKind: "episode",
+            length: "whole",
+            redraft: "1",
+            instruction: redraftInstruction(data, episode, "", false),
+            model: q.model,
+            ...(q.paid ? { confirmedTotalUsd: e.usd.toFixed(4) } : {}),
+          }
+        : {
+            projectSlug: slug,
+            episodeId: e.id,
+            preset: "continue",
+            scopeKind: "episode",
+            length: "whole",
+            instruction: wholeScriptInstruction(data, episode),
+            model: q.model,
+            ...(q.paid ? { confirmedTotalUsd: e.usd.toFixed(4) } : {}),
+          },
+    );
   }
   revalidatePath(`/projects/${slug}`, "layout");
   redirect(`/projects/${slug}/start`);

@@ -22,7 +22,15 @@ export type WriterQuote =
       ok: true;
       paid: boolean;
       label: string;
-      episodes: Array<{ id: string; number: number; title: string; usd: number; minutes: number | null }>;
+      episodes: Array<{
+        id: string;
+        number: number;
+        title: string;
+        usd: number;
+        minutes: number | null;
+        /** it has a script: rewritten whole at its length (a proposal; the script stays until accepted) */
+        rewrite?: boolean;
+      }>;
     }
   | { ok: false; reason: string };
 
@@ -54,7 +62,11 @@ export function WriteIt({
   quotes: WriteQuotes;
 }) {
   const [writer, setWriter] = useState(RECOMMENDED);
-  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
+  // the unwritten episodes start ticked; the written ones (to rewrite) start unticked: "All" ticks them too
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(() => {
+    const q = quotes[writer === RECOMMENDED ? recommended : writer];
+    return new Set(q?.ok ? q.episodes.filter((e) => e.rewrite).map((e) => e.id) : []);
+  });
   const [confirming, setConfirming] = useState(false);
   const chosen = writer === RECOMMENDED ? recommended : writer;
   const quote = quotes[chosen];
@@ -62,6 +74,7 @@ export function WriteIt({
   const all = useMemo(() => (quote?.ok ? quote.episodes : []), [quote]);
   const picked = series ? all.filter((e) => !unticked.has(e.id)) : all.slice(0, 1);
   const usd = total(picked);
+  const rewrites = picked.filter((e) => e.rewrite).length;
   const what = !series
     ? `the whole ${kind === "film" ? "film" : "short film"}`
     : picked.length === all.length && all.length > 1
@@ -69,6 +82,7 @@ export function WriteIt({
       : picked.length === 1
         ? `episode ${picked[0]!.number}, "${picked[0]!.title}"`
         : `${picked.length} episodes`;
+  const verb = rewrites === picked.length ? "Rewrite" : rewrites ? "Write or rewrite" : "Write";
   const price = quote?.ok ? `${quote.paid ? priceText(usd) : "free"} with ${quote.label}` : "";
   const recommendedLabel = writers.find((w) => w.value === recommended)?.label;
   const toggle = (id: string) =>
@@ -123,7 +137,8 @@ export function WriteIt({
         <fieldset className="space-y-1.5" data-testid="write-it-episodes">
           <div className="flex items-center gap-3 text-[12px]">
             <legend className="text-muted">
-              Episodes to write ({picked.length} of {all.length})
+              Episodes to {all.some((e) => e.rewrite) ? "write or rewrite" : "write"} ({picked.length} of{" "}
+              {all.length})
             </legend>
             <button
               type="button"
@@ -156,6 +171,12 @@ export function WriteIt({
                   <span className="min-w-0 truncate">
                     {e.number}. {e.title}
                     {e.minutes ? <span className="text-faint"> · {e.minutes} min</span> : null}
+                    {e.rewrite ? (
+                      <span className="text-accent" data-testid="write-it-rewrite">
+                        {" "}
+                        · rewrite
+                      </span>
+                    ) : null}
                   </span>
                 </label>
               </li>
@@ -177,7 +198,7 @@ export function WriteIt({
             onClick={() => setConfirming(true)}
             data-testid="write-it-open"
           >
-            {picked.length === 0 ? "Pick an episode to write" : `Write ${what}…`}
+            {picked.length === 0 ? "Pick an episode to write" : `${verb} ${what}…`}
           </Button>
           {picked.length ? (
             <span className="text-[12px] text-muted" data-testid="write-it-price">
@@ -197,7 +218,7 @@ export function WriteIt({
         >
           <div className="w-full max-w-md rounded-xl border border-line2 bg-panel p-5 shadow-2xl">
             <h2 id="write-it-confirm-title" className="text-[16px] font-semibold">
-              Write {what}?
+              {verb} {what}?
             </h2>
             <dl className="mt-3 space-y-1.5 text-[13px]">
               <div className="flex justify-between gap-4">
@@ -215,6 +236,9 @@ export function WriteIt({
               {picked.length > 1
                 ? `Each episode is written in parts and arrives as its own proposal. Nothing goes into a script until you accept it.`
                 : `It is written in parts and arrives as a proposal. Nothing goes into the script until you accept it.`}
+              {rewrites
+                ? ` ${rewrites === 1 ? "The written episode is" : `The ${rewrites} written episodes are`} rewritten whole at ${rewrites === 1 ? "its" : "their"} length, keeping the story; the current script stays until you accept the new one.`
+                : ""}
               {quote.paid ? " This is the exact price, charged when you press Write." : ""}
             </p>
             <ActionForm action={writeWhole} successMessage="" className="mt-4 flex justify-end gap-2">
@@ -230,7 +254,7 @@ export function WriteIt({
                 Cancel
               </Button>
               <Button type="submit" variant="primary" data-testid="write-it-confirm-go">
-                Write · {quote.paid ? priceText(usd) : "free"}
+                {verb} · {quote.paid ? priceText(usd) : "free"}
               </Button>
             </ActionForm>
           </div>

@@ -518,7 +518,14 @@ export default async function CharacterPage({
         {inLibrary ? null : (
           <Panel title={inLibrary ? "2. Actor" : "2. Character bible"}>
             {/* keyed by the sheet's version: Prism's filled-in fields show here at once */}
-            <ActionForm key={c.updatedAt} action={saveCharacter} className="space-y-3">
+            {/* saved as you type; keyed by Prism's newest request, so its filled-in fields show here at once, while the
+                creator's own saves never reload the form under their cursor */}
+            <ActionForm
+              key={aiLast ? `${aiLast.id}:${aiLast.status}:${auto.proposalDone ? 1 : 0}` : "sheet"}
+              action={saveCharacter}
+              saveAsYouType
+              className="space-y-3"
+            >
               {hidden}
               <input type="hidden" name="id" value={c.id} />
               <Field

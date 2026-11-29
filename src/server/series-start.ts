@@ -255,12 +255,29 @@ export function episodesToWrite(data: ProjectData, scope: WriteScope): Episode[]
 
 export type WritingQuote =
   | (Quote & {
-      episodes: Array<{ id: string; number: number; title: string; usd: number; minutes: number | null }>;
+      episodes: Array<{
+        id: string;
+        number: number;
+        title: string;
+        usd: number;
+        minutes: number | null;
+        /** it has a script: it is redrafted whole at its length (a proposal; the script stays until accepted) */
+        rewrite?: boolean;
+      }>;
     })
   | { ok: false; reason: string };
 
 /** The total for writing those Episodes (each its own request, each within the per-request limit). */
 export function quoteWriting(data: ProjectData, scope: WriteScope, writer?: string | null): WritingQuote {
+  // episodes picked by id may include written ones: those are redrafted at their length
+  if (typeof scope !== "string" && data.project.projectType === "series") {
+    const picked = new Set(scope);
+    return quoteEpisodes(
+      data,
+      [...data.episodes].sort((a, b) => a.number - b.number).filter((e) => picked.has(e.id)),
+      writer,
+    );
+  }
   const targets = episodesToWrite(data, scope);
   if (targets.length === 0)
     return {
@@ -276,6 +293,47 @@ export function quoteWriting(data: ProjectData, scope: WriteScope, writer?: stri
     if (!q.ok) return q;
     first ??= q;
     priced.push({ id: e.id, number: e.number, title: e.title, usd: q.usd, minutes: e.targetMinutes ?? null });
+  }
+  const total = Math.round(priced.reduce((s, e) => s + e.usd, 0) * 10000) / 10000;
+  return { ...first!, usd: total, episodes: priced };
+}
+
+/**
+ * Every Episode of a series, each priced: the unwritten ones written whole, the written ones redrafted whole at their
+ * length (the bulk "write or rewrite" list).
+ */
+export function quoteEveryEpisode(data: ProjectData, writer?: string | null): WritingQuote {
+  return quoteEpisodes(
+    data,
+    [...data.episodes].sort((a, b) => a.number - b.number),
+    writer,
+  );
+}
+
+function quoteEpisodes(data: ProjectData, targets: Episode[], writer?: string | null): WritingQuote {
+  if (targets.length === 0) return { ok: false, reason: "Pick at least one episode." };
+  const priced: Array<{
+    id: string;
+    number: number;
+    title: string;
+    usd: number;
+    minutes: number | null;
+    rewrite?: boolean;
+  }> = [];
+  let first: Quote | null = null;
+  for (const e of targets) {
+    const rewrite = !!e.scriptText.trim();
+    const q = rewrite ? quoteRedraft(data, e, writer) : quoteWhole(data, e, writer);
+    if (!q.ok) return q;
+    first ??= q;
+    priced.push({
+      id: e.id,
+      number: e.number,
+      title: e.title,
+      usd: q.usd,
+      minutes: e.targetMinutes ?? null,
+      ...(rewrite ? { rewrite: true } : {}),
+    });
   }
   const total = Math.round(priced.reduce((s, e) => s + e.usd, 0) * 10000) / 10000;
   return { ...first!, usd: total, episodes: priced };
