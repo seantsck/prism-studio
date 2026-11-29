@@ -8,11 +8,13 @@ import { createEpisode } from "@/server/actions";
 import { requireProject } from "@/server/repo";
 import { ActionForm } from "@/components/action-form";
 import { AddEpisodesSection } from "@/components/projects/add-episodes-section";
+import { newestWholeDrafts, WaitingDraft } from "@/components/writing/waiting-draft";
 
 export default async function EpisodesPage({ params }: { params: Promise<{ project: string }> }) {
   const { project: slug } = await params;
   const data = await requireProject(slug);
   const episodes = [...data.episodes].sort((a, b) => a.order - b.order);
+  const drafts = await newestWholeDrafts(data.project.id, episodes);
 
   return (
     <div>
@@ -59,18 +61,26 @@ export default async function EpisodesPage({ params }: { params: Promise<{ proje
                   </div>
                   <p className="mt-1 text-muted">{e.synopsis}</p>
                 </Link>
-                {e.scriptText.trim() ? (
-                  <div className="flex gap-3 border-t border-line px-4 py-1.5 text-[12px]">
-                    <Link href={episodePath(slug, e.slug, "/script")} className="text-accent hover:underline">
-                      Read the script
-                    </Link>
-                    <Link
-                      href={`${episodePath(slug, e.slug, "/script")}#rewrite`}
-                      className="text-accent hover:underline"
-                      data-testid="episode-rewrite"
-                    >
-                      Rewrite…
-                    </Link>
+                {e.scriptText.trim() || drafts.get(e.id) ? (
+                  <div className="flex flex-wrap gap-3 border-t border-line px-4 py-1.5 text-[12px]">
+                    {e.scriptText.trim() ? (
+                      <>
+                        <Link
+                          href={episodePath(slug, e.slug, "/script")}
+                          className="text-accent hover:underline"
+                        >
+                          Read the script
+                        </Link>
+                        <Link
+                          href={`${episodePath(slug, e.slug, "/script")}#rewrite`}
+                          className="text-accent hover:underline"
+                          data-testid="episode-rewrite"
+                        >
+                          Rewrite…
+                        </Link>
+                      </>
+                    ) : null}
+                    <WaitingDraft draft={drafts.get(e.id)} writeHref={episodePath(slug, e.slug, "/write")} />
                   </div>
                 ) : null}
               </div>
