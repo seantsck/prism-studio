@@ -14,6 +14,7 @@ import { coverEditSource, coverSnapshotOf, currentCover } from "./cover-art";
 import { MAX_EDIT_INSTRUCTION_CHARS } from "@/domain/generation/image-edit";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { getRepo, requireProjectFresh } from "./repo";
+import type { Asset, ProjectData } from "@/domain/schemas";
 
 /**
  * Cover art (Cover art page, and Start from a prompt under "Describe it"): make a cover on the existing image pipeline,
@@ -155,13 +156,23 @@ async function setCover_impl(form: FormData) {
   return { ok: true as const, message: "Cover set." };
 }
 
+/** A cover picture made for this project (a finished cover take's picture), or null. */
+async function madeCover(data: ProjectData, assetId: string): Promise<Asset | null> {
+  const asset = data.assets.find((a) => a.id === assetId);
+  if (!asset || !hasStoredImage(asset)) return null;
+  return (await coverEditSource(data, assetId)) ? asset : null;
+}
+
 /** Save how the title is laid over the cover (style, subtitle, tagline, cast names, credits). */
 async function saveCoverDesign_impl(form: FormData) {
   const slug = str(form, "projectSlug");
   await requireUser();
   const data = await requireProjectFresh(slug);
-  const cover = currentCover(data);
-  if (!cover || cover.id !== str(form, "assetId")) throw new UserFacingError("Choose a cover first.");
+  // with no cover chosen yet, saving the design of the cover shown (the newest made) chooses it
+  const chosen = currentCover(data);
+  const assetId = str(form, "assetId");
+  const cover = chosen ?? (await madeCover(data, assetId));
+  if (!cover || cover.id !== assetId) throw new UserFacingError("Choose a cover first.");
   let raw: unknown;
   try {
     raw = JSON.parse(str(form, "design") || "{}");
@@ -175,7 +186,10 @@ async function saveCoverDesign_impl(form: FormData) {
     await getRepo()
   ).upsert(data.project.id, "assets", {
     ...cover,
-    metadata: { ...cover.metadata, cover: { ...record, ...snapshot, design: coverDesignOf(raw) } },
+    metadata: {
+      ...cover.metadata,
+      cover: { ...record, ...(chosen ? {} : { selectedAt: at }), ...snapshot, design: coverDesignOf(raw) },
+    },
     updatedAt: at,
   });
   refresh(slug);

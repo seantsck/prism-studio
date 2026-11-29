@@ -902,6 +902,22 @@ export function CoverArtPanel({
                         )
                 }
               />
+              {state.cover.chosen ? null : (
+                // no cover chosen yet: the newest one made is shown, one click (or saving its title) makes it the cover
+                <div
+                  className="mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px] text-muted"
+                  data-testid="cover-unchosen"
+                >
+                  <span>Not your cover yet.</span>
+                  <ActionForm action={setCover} quiet>
+                    <input type="hidden" name="projectSlug" value={slug} />
+                    <input type="hidden" name="assetId" value={state.cover.assetId} />
+                    <Button type="submit" size="sm" variant="primary" data-testid="cover-use-shown">
+                      Use as cover
+                    </Button>
+                  </ActionForm>
+                </div>
+              )}
               {compact ? null : (
                 <p className="mt-1.5 text-[11.5px] text-faint">
                   Drag the title or the cast names up or down; click the cover to see it large.
@@ -1103,7 +1119,7 @@ export function CoverArtPanel({
           )}
         >
           {takes.map((t) => {
-            const isCover = !!t.assetId && t.assetId === state.cover?.assetId;
+            const isCover = !!t.assetId && t.assetId === state.cover?.assetId && state.cover.chosen;
             return (
               <li key={t.attemptId} className="space-y-1" data-testid="cover-take" data-status={t.status}>
                 {t.status === "succeeded" ? (

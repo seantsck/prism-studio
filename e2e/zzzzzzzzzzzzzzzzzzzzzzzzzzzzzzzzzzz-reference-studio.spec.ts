@@ -2423,8 +2423,14 @@ test("ZM: cover art: shape chosen, priced and confirmed, made without lettering,
   await expect(take).toHaveAttribute("data-status", "succeeded", { timeout: 90_000 });
   await expect(making).toHaveCount(0, { timeout: 30_000 });
   await expect(take).toContainText(`#1 · ${ratio}`);
-  await take.getByTestId("cover-use").click();
+  // the finished cover fills the big box at once, with its title and the title tools, before it is chosen
   const current = cover.getByTestId("cover-current");
+  await expect(current).toBeVisible();
+  await expect(cover.getByTestId("cover-design")).toBeVisible();
+  await expect(cover.getByTestId("cover-unchosen")).toContainText("Not your cover yet");
+  await expect(take.getByTestId("cover-take-current")).toHaveCount(0);
+  await take.getByTestId("cover-use").click();
+  await expect(cover.getByTestId("cover-unchosen")).toHaveCount(0, { timeout: 30_000 });
   await expect(current).toHaveAttribute("data-title", "お嬢様、僕と結婚してください。", { timeout: 30_000 });
   await expect(take.getByTestId("cover-take-current")).toBeVisible();
   // the title is designed like a DVD cover: a style, a subtitle and a tagline, saved with the cover
