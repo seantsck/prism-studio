@@ -6,6 +6,7 @@ import { TrashedProjectActions } from "@/components/projects/project-actions";
 import { trashDaysLeft } from "@/domain/trash";
 import { NewSeries, type SeriesCast } from "@/components/projects/new-series";
 import { NewCover } from "@/components/projects/new-cover";
+import { HomeCastBox } from "@/components/projects/home-cast-box";
 import { singleUploadLimit } from "@/lib/upload-policy";
 import { quoteNewFill } from "@/server/series-start";
 import { NewCharacter, NewLocation } from "@/components/projects/new-character";
@@ -111,7 +112,11 @@ export default async function HomePage({
           </div>
         </div>
         <div className="xl:order-1 xl:pt-[10.75rem]" data-testid="home-create-character">
-          <NewCharacter maxUploadBytes={maxUploadBytes} fill={quoteNewFill("character")} />
+          <HomeCastBox
+            projects={projects.map((p) => ({ slug: p.slug, title: p.title }))}
+            actors={actors.map((a) => ({ id: a.characterId, name: a.name }))}
+            actorBox={<NewCharacter maxUploadBytes={maxUploadBytes} fill={quoteNewFill("character")} />}
+          />
         </div>
         <div className="xl:order-3 xl:pt-[10.75rem]" data-testid="home-create-location">
           <NewLocation maxUploadBytes={maxUploadBytes} fill={quoteNewFill("location")} />

@@ -1664,6 +1664,7 @@ test("Z: a character created on its own from the home page is in Your library, n
   page,
 }) => {
   await page.goto("/");
+  await page.getByTestId("home-cast-tab-actor").click();
   const box = page.getByTestId("new-character");
   await box
     .getByTestId("new-character-prompt")
@@ -1696,7 +1697,7 @@ test("ZA: a location created on its own from the home page is in Your locations 
 }) => {
   await page.goto("/");
   // the character and location boxes sit beside the series box
-  await expect(page.getByTestId("home-create-character").getByTestId("new-character")).toBeVisible();
+  await expect(page.getByTestId("home-create-character").getByTestId("new-story-character")).toBeVisible();
   const box = page.getByTestId("new-location");
   await box
     .getByTestId("new-location-prompt")
@@ -1731,6 +1732,7 @@ test("ZB: an actor made with photos opens on its own page, in no project: its re
   await page.goto("/");
   // the heading's word changes in place; its accessible name stays the same
   await expect(page.getByRole("heading", { name: "What's your series about?" })).toBeVisible();
+  await page.getByTestId("home-cast-tab-actor").click();
   const box = page.getByTestId("new-character");
   await box.getByTestId("new-character-prompt").fill("Takumi, late 20s, lean, short black hair swept back.");
   await box.getByTestId("new-character-name").fill("Takumi");
@@ -2157,6 +2159,7 @@ test("ZI: photos are added on a character's page (chosen or dropped), and the vi
 }) => {
   test.setTimeout(150_000);
   await page.goto("/");
+  await page.getByTestId("home-cast-tab-actor").click();
   const box = page.getByTestId("new-character");
   await box
     .getByTestId("new-character-prompt")
@@ -2662,4 +2665,40 @@ test("ZR: Characters are played by Actors: an actor made from a character, and a
   await played.getByTestId("played-by-unlink").click();
   await expect(played).toHaveAttribute("data-actor", "", { timeout: 30_000 });
   await expect(page.getByTestId("reference-views-start")).toContainText("Every view is made from your");
+});
+
+test("ZS: a character is created from the home page in a story, played by an actor, in an anime style", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.goto("/");
+  // the home page's cast box opens on Character; Actor is the other tab
+  const box = page.getByTestId("new-story-character");
+  await expect(box).toContainText("Create a character");
+  await box
+    .getByTestId("new-story-character-project")
+    .selectOption({ label: "お嬢様、僕と結婚してください。" });
+  await box.getByTestId("new-story-character-name").fill("Sean Court");
+  await box.getByTestId("new-story-character-description").fill("A transfer student and former sprinter.");
+  await box.getByTestId("new-story-character-actor").selectOption({ label: "Sean" });
+  await box.getByTestId("new-story-character-style").fill("90s sports anime, bold ink lines, cel shading");
+  await box.getByTestId("new-story-character-create").click();
+
+  // its page: in the story, played by the actor Sean (his photos are its references), drawn in that style
+  await expect(page).toHaveURL(/\/projects\/ojousama\/characters\//, { timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "Sean Court", exact: true })).toBeVisible();
+  await expect(page.getByTestId("played-by-actor")).toHaveText("Sean");
+  await expect(page.getByTestId("animated-style")).toHaveText(
+    "90s sports anime, bold ink lines, cel shading",
+  );
+  await expect(page.getByTestId("reference-views-start")).toHaveText(
+    /^Every view is made from your \d+ photos, drawn as 90s sports anime, bold ink lines, cel shading\.$/,
+  );
+  // and it is one of Your characters on the home page, with its story
+  await page.goto("/");
+  await expect(
+    page
+      .locator('[data-testid="home-character"][data-name="Sean Court"]')
+      .getByTestId("home-character-label"),
+  ).toHaveText("Sean Court — お嬢様、僕と結婚してください。");
 });
