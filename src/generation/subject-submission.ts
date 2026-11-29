@@ -43,7 +43,7 @@ export interface PrepareSubjectImageArgs {
    * Phase 5B-I2: edit an existing image of this project. It is sent FIRST (the image being edited); the edited result
    * is a NEW Asset. The source Asset is never modified, and the attempt records it (lineage: source → attempt → new).
    */
-  edit?: { sourceAssetId: string; instruction: string };
+  edit?: { sourceAssetId: string; instruction: string; styleAssetIds?: readonly string[] };
   /**
    * Reference Studio: the creator's own inputs as they typed them (a preset's value, their direction), kept with the
    * attempt so the same request can be loaded back into the composer. Not sent anywhere; the prompt is what is sent.

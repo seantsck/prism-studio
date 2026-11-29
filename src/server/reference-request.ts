@@ -28,7 +28,7 @@ export interface SubjectImageFormRequest {
    */
   sourceAssetIds: string[] | undefined;
   /** Change one image instead of making a new picture. */
-  edit?: { sourceAssetId: string; instruction: string };
+  edit?: { sourceAssetId: string; instruction: string; styleAssetIds?: string[] };
   provider: string;
   modelId: string;
   /** null = the model's first offered format */
@@ -105,6 +105,8 @@ export async function readSubjectImageForm(
         throw new UserFacingError("That image does not belong to this subject.");
     if (editSourceId && !own.has(editSourceId))
       throw new UserFacingError("That image does not belong to this subject.");
+    for (const id of all(form, "styleAssetId"))
+      if (!own.has(id)) throw new UserFacingError("That image does not belong to this subject.");
   }
 
   let edit: SubjectImageFormRequest["edit"];
@@ -124,7 +126,8 @@ export async function readSubjectImageForm(
       // only a wardrobe change applies a Look; any other edit keeps the picture's own clothing
       if (presetId !== "wardrobe" && subject.kind === "character") subject = { ...subject, lookId: null };
     }
-    edit = { sourceAssetId: editSourceId, instruction };
+    const styleAssetIds = [...new Set(all(form, "styleAssetId"))];
+    edit = { sourceAssetId: editSourceId, instruction, ...(styleAssetIds.length ? { styleAssetIds } : {}) };
   }
 
   const typed = str(form, "direction");

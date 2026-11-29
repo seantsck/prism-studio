@@ -209,8 +209,11 @@ export interface SubjectImageInputs {
 export interface SubjectImagePlanOptions {
   /** How many images the chosen model will receive (0 = none: text only). Absent = every reference. */
   maxReferences?: number;
-  /** Change ONE stored image (sent first) instead of making a new picture. */
-  edit?: { sourceAssetId: string; instruction: string } | null;
+  /**
+   * Change ONE stored image (sent first) instead of making a new picture. `styleAssetIds`: pictures of this subject
+   * already drawn the way the result should look (a Character redrawn in its art style matches its views made so far).
+   */
+  edit?: { sourceAssetId: string; instruction: string; styleAssetIds?: readonly string[] } | null;
 }
 
 export const MAX_SUBJECT_DIRECTION_CHARS = 2_000;
@@ -276,13 +279,16 @@ export function buildSubjectImagePlan(
     ? {
         sourceAssetId: options.edit.sourceAssetId,
         instruction: options.edit.instruction.trim().slice(0, MAX_SUBJECT_DIRECTION_CHARS),
+        styleAssetIds: [...new Set(options.edit.styleAssetIds ?? [])].filter(
+          (id) => id !== options.edit!.sourceAssetId,
+        ),
       }
     : null;
   const max = options.maxReferences ?? Number.POSITIVE_INFINITY;
   const sections: PromptPlan["sections"] = [];
   const assetOf = (id: string | null | undefined) => (id ? data.assets.find((a) => a.id === id) : undefined);
   const explicit = input.sourceAssetIds ? [...new Set(input.sourceAssetIds)] : null;
-  for (const id of [...(explicit ?? []), ...(edit ? [edit.sourceAssetId] : [])])
+  for (const id of [...(explicit ?? []), ...(edit ? [edit.sourceAssetId, ...edit.styleAssetIds] : [])])
     if (!hasStoredImage(assetOf(id)))
       throw new SubjectImageError("That image no longer exists in this project.");
   if (edit && !edit.instruction) throw new SubjectImageError("Describe the edit.");
@@ -326,6 +332,8 @@ export function buildSubjectImagePlan(
 
     if (edit) {
       add({ assetId: edit.sourceAssetId, role: "identity", label: "the image to edit" });
+      for (const id of edit.styleAssetIds)
+        add({ assetId: id, role: "identity", label: `${character.name}, already drawn in this style` });
       for (const r of lookRefs) add(r);
     } else if (explicit) {
       // the creator's own choice of images, in their order: what is shown is what is sent
@@ -418,6 +426,16 @@ export function buildSubjectImagePlan(
           ...(direction ? [`Also: ${direction}`] : []),
         ],
       });
+      // the character's own pictures already in this style, sent after the image being edited: the result matches them
+      const sentStyle = sent.filter((c) => edit.styleAssetIds.includes(c.assetId)).length;
+      if (sentStyle > 0)
+        sections.push({
+          key: "continuity",
+          title: "Match",
+          lines: [
+            `The other image${plural(sentStyle)} after the first ${sentStyle === 1 ? "is" : "are"} ${character.name} already drawn in this style: match ${sentStyle === 1 ? "its" : "their"} drawing style, line work, colours, shading and the way the face and hair are drawn, so every picture of ${character.name} looks like the same drawing. Take only the style from ${sentStyle === 1 ? "it" : "them"}; the pose, angle and framing come from the image being edited.`,
+          ],
+        });
       if (look)
         sections.push({ key: "wardrobe", title: `Dress them in the Look: ${look.name}`, lines: lookLines });
       sections.push({ key: "hard_constraints", title: "Keep", lines: [KEEP_PERSON] });

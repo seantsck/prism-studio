@@ -1,5 +1,6 @@
 import "server-only";
-import { actorViewOf, isBorrowed, isFromActor, lentViewOf } from "@/domain/character-library";
+import { actorViewOf, canonicalViews, isBorrowed, isFromActor, lentViewOf } from "@/domain/character-library";
+import { visualRoleOf } from "@/domain/visual-bible";
 import {
   CHARACTER_PRESETS,
   preferredFormat,
@@ -47,6 +48,8 @@ export interface ViewsQuote {
   restyled: string[];
   /** whose views those are: the Character it was made from (its name), or null for the Actor playing it */
   restyledFrom: string | null;
+  /** a view of this Character already made in its style, that the next views match (false: the first one sets it) */
+  hasStyleAnchor: boolean;
   views: ViewQuote[];
   /** the views still to make, and their total (Prism's cost; null when any is unknown) */
   missing: string[];
@@ -137,9 +140,29 @@ function actorViewFor(data: ProjectData, character: Character, viewId: string): 
   return asset?.objectPath && asset.checksum ? asset.id : null;
 }
 
-/** The instruction that restyles an Actor's view into a Character's view. */
-function restyleInstruction(style: string): string {
-  return `Redraw this picture as ${style}: a stylised illustration in that style, not a photograph. Keep the same person (their recognisable face, eyes, hair, skin tone and build), the same pose, angle and framing, the same clothing, and the plain white background.`;
+/** The instruction that restyles an Actor's view into a Character's view (with the sheet's appearance notes). */
+function restyleInstruction(style: string, notes = ""): string {
+  const written = notes.trim().slice(0, 600);
+  return `Redraw this picture as ${style}: a stylised illustration in that style, not a photograph. Keep the same person (their recognisable face, eyes, hair, skin tone and build), the same pose, angle and framing, the same clothing, and the plain white background.${written ? ` Appearance notes (the picture wins where they differ): ${written}` : ""}`;
+}
+
+/**
+ * A picture of this Character already made in its own style, for the next view to match: its canonical identity, else
+ * its front view, else the first of its other views (whichever was made first: creators start where they like). Its
+ * own only: never a picture lent by its Actor or borrowed from another Character. Null when it has none yet.
+ */
+function styleAnchorFor(data: ProjectData, character: Character, viewId: string): string | null {
+  const own = data.identityRefs.filter(
+    (r) => r.characterId === character.id && r.assetId && !isFromActor(r) && !isBorrowed(r),
+  );
+  const stored = (id: string | null | undefined) => {
+    const a = id ? data.assets.find((x) => x.id === id) : undefined;
+    return !!a?.objectPath && !!a.checksum;
+  };
+  const canonical = own.find((r) => visualRoleOf(r) === "canonical")?.assetId;
+  if (stored(canonical)) return canonical!;
+  const views = canonicalViews(data, character.id).filter((v) => v.view !== viewId);
+  return views.find((v) => v.view === "front")?.assetId ?? views[0]?.assetId ?? null;
 }
 
 /**
@@ -201,7 +224,7 @@ async function prepareView(
   key: string,
   direction = "",
   /** restyle one picture (an Actor's view) into this view, instead of starting from `startAssetIds` */
-  restyle: { sourceAssetId: string; instruction: string } | null = null,
+  restyle: { sourceAssetId: string; instruction: string; styleAssetIds?: string[] } | null = null,
 ) {
   const f = new FormData();
   if (direction) f.set("direction", direction);
@@ -213,6 +236,7 @@ async function prepareView(
   if (restyle) {
     f.set("sourceAssetId", restyle.sourceAssetId);
     f.set("instruction", restyle.instruction);
+    for (const id of restyle.styleAssetIds ?? []) f.append("styleAssetId", id);
   } else for (const id of startAssetIds) f.append("startAssetId", id);
   // a view is a tall picture (a full body must fit head to shoes): the preset's preferred shape the engine offers,
   // never the engine's own first one (which can be a wide 21:9)
@@ -310,6 +334,7 @@ export async function quoteReferenceViews(
     likenessFrom: from,
     artStyle: (character.artStyle ?? "").trim(),
     restyled: REFERENCE_SET_VIEWS.filter((v) => actorViewFor(data, character, v.id)).map((v) => v.id),
+    hasStyleAnchor: !!styleAnchorFor(data, character, ""),
     restyledFrom: (() => {
       const id = (
         data.identityRefs.find((r) => r.characterId === character.id && isBorrowed(r))?.metadata as
@@ -345,19 +370,29 @@ export async function prepareReferenceView(
   const actorView = actorViewFor(data, character, v.id);
   if (actorView) {
     const canEdit = !!modelOf(model)?.capabilities.image?.editing;
+    // the look to match: a view of this Character already made in its style (a front made in the same run, else its
+    // canonical, else whichever of its views exists, in whatever order they were made). None yet: the first view sets it
+    const anchor = fromFrontAssetId ?? styleAnchorFor(data, character, v.id);
+    const match = anchor && anchor !== actorView ? anchor : null;
     const { prepared, registry, req } = await prepareView(
       data,
       character,
       v.intent,
-      canEdit ? [] : [actorView, ...photos.filter((p) => p !== actorView)],
+      canEdit
+        ? []
+        : [actorView, ...(match ? [match] : []), ...photos.filter((p) => p !== actorView && p !== match)],
       model,
       userId,
       key,
       canEdit
         ? ""
-        : `Redraw the first image (the same view) in this style, keeping its pose, angle and framing.`,
+        : `Redraw the first image (the same view) in this style, keeping its pose, angle and framing.${match ? ` The second image is ${character.name} already drawn in this style: match its drawing style, line work, colours and the way the face and hair are drawn.` : ""}`,
       canEdit
-        ? { sourceAssetId: actorView, instruction: restyleInstruction(character.artStyle!.trim()) }
+        ? {
+            sourceAssetId: actorView,
+            instruction: restyleInstruction(character.artStyle!.trim(), character.physicalDescription),
+            ...(match ? { styleAssetIds: [match] } : {}),
+          }
         : null,
     );
     const m = registry.model(req.provider, req.modelId);
