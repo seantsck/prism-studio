@@ -100,6 +100,9 @@ export function ActionForm({
     if (state) notify.current?.(state);
   }, [state]);
 
+  // a confirmation asked in the page (the browser's dialogs are blocked): the form's data waits for "Yes"
+  const [asking, setAsking] = useState<FormData | null>(null);
+
   // autosave: what was last sent (nothing is sent twice) and what each save replaced (for "Undo last change")
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSent = useRef<string | null>(null);
@@ -146,12 +149,21 @@ export function ActionForm({
       // action returns a validation error: the user keeps what they typed.
       onSubmit={(e) => {
         e.preventDefault();
-        if (confirmMessage && !window.confirm(confirmMessage)) return;
-        if (saveAsYouType) {
+        if (saveAsYouType && !confirmMessage) {
           saveNow();
           return;
         }
         const data = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
+        if (confirmMessage) {
+          // the browser's own confirmation; one it answers "no" instantly (the creator told the browser to stop this
+          // page's dialogs, or none can be shown) is asked here, in the page, instead of doing nothing silently
+          const asked = performance.now();
+          const yes = window.confirm(confirmMessage);
+          if (!yes) {
+            if (performance.now() - asked < 40) setAsking(data);
+            return;
+          }
+        }
         startTransition(() => formAction(data));
       }}
       onInput={saveAsYouType ? schedule : undefined}
@@ -193,6 +205,36 @@ export function ActionForm({
               <Check className="h-3 w-3" /> {saveAsYouType ? "Saved automatically" : successMessage}
             </span>
           ) : null}
+        </div>
+      ) : null}
+      {asking ? (
+        <div
+          role="alertdialog"
+          aria-label="Confirm"
+          className="mt-1.5 flex flex-wrap items-center gap-2 rounded-[3px] border border-accent/60 bg-accent/5 p-2 text-[12px]"
+          data-testid="action-confirm"
+        >
+          <span className="max-w-[60ch]">{confirmMessage}</span>
+          <button
+            type="button"
+            className="rounded-[3px] border border-accent bg-accent/20 px-2 py-0.5 text-fg"
+            onClick={() => {
+              const data = asking;
+              setAsking(null);
+              startTransition(() => formAction(data));
+            }}
+            data-testid="action-confirm-yes"
+          >
+            Yes, go ahead
+          </button>
+          <button
+            type="button"
+            className="px-2 py-0.5 text-muted hover:text-fg"
+            onClick={() => setAsking(null)}
+            data-testid="action-confirm-cancel"
+          >
+            Cancel
+          </button>
         </div>
       ) : null}
       {saveAsYouType && history.length > 0 ? (

@@ -546,7 +546,6 @@ export function ViewChecklist({
           action={replaceWithNewerViews}
           successMessage=""
           className="flex flex-wrap items-center gap-2"
-          confirmMessage={`Replace ${newerToUse.length} views with their new takes? Locked views stay locked, the front's new take becomes the canonical identity, and the old pictures stay in Generations.`}
           data-testid="reference-views-use-all-newer"
         >
           <input type="hidden" name="projectSlug" value={slug} />
@@ -637,11 +636,6 @@ export function ViewChecklist({
                         successMessage=""
                         quiet
                         className="flex items-center gap-1.5"
-                        confirmMessage={
-                          v.locked
-                            ? `Replace the locked ${v.label.toLowerCase()} with the new take? The new one goes in locked; the old one leaves the set and the Visual Bible and stays in Generations.`
-                            : `Use the new take as the ${v.label.toLowerCase()}? The one in the set now stays in your pictures.`
-                        }
                         data-testid="reference-view-use-newer"
                       >
                         {v.newer.url ? (
@@ -742,13 +736,7 @@ export function ViewChecklist({
                       // any take can go into the set, locked or not; "Use & lock" puts it in and locks it (a locked view
                       // is replaced only by this explicit choice; its old picture stays among the Generations)
                       const useForm = (lock: boolean, label: string, testId: string, variant?: "primary") => (
-                        <ActionForm
-                          action={addToReferenceSet}
-                          successMessage=""
-                          quiet
-                          className="inline"
-                          confirmMessage={`${lock ? "Use and lock" : "Use"} this take (${t.engine}) as the ${v.label.toLowerCase()}?${v.id === "front" ? " It also becomes the canonical identity." : ""} The picture in the set now stays in Generations.`}
-                        >
+                        <ActionForm action={addToReferenceSet} successMessage="" quiet className="inline">
                           <input type="hidden" name="projectSlug" value={slug} />
                           <input type="hidden" name="characterId" value={characterId} />
                           <input type="hidden" name="attemptId" value={t.attemptId} />

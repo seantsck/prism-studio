@@ -32,6 +32,7 @@ import { getRepo, requireProject, requireProjectFresh } from "@/server/repo";
 import { withActorCopiesLent } from "@/server/actor-copies";
 import { autoAddMadeViews, syncCanonicalToFront, viewSlots } from "@/server/auto-add-views";
 import { ActionForm } from "@/components/action-form";
+import { addToReferenceSet } from "@/server/visual-bible-actions";
 import { VisualBiblePanel } from "@/components/images/visual-bible-panel";
 import { subjectImageState } from "@/server/subject-images";
 import { ArchiveButton, ArchivedPanel, DeleteButton, DeleteSubjectButton } from "@/components/studio/archive";
@@ -131,6 +132,13 @@ export default async function CharacterPage({
   // every picture of this Character (their photos, Look pictures, finished takes), each with Archive, and the archive
   const pictures = await referenceStudioState(data, `character:${c.id}`);
   const size = partSizeOf(c);
+  // the view each take was made as (its preset), to put a Generation straight into that view
+  const takeView = new Map(
+    pictures.takes.flatMap((t) => {
+      const v = referenceSetViewOf(t.settings.intent);
+      return v ? [[t.attemptId, v] as const] : [];
+    }),
+  );
   // pictures lent by the Actor playing it (or borrowed from the Character it was made from) are not its own photos
   const lentToIt = new Set(
     data.identityRefs
@@ -730,13 +738,42 @@ export default async function CharacterPage({
                         <div className="flex flex-wrap gap-1">
                           {(() => {
                             const inView = REFERENCE_SET_VIEWS.find((v) => slotAsset[v.id]?.id === i.assetId);
-                            return inView ? (
-                              <ViewLock
-                                slug={slug}
-                                characterId={c.id}
-                                view={inView.id}
-                                locked={!!viewLocked[inView.id]}
-                              />
+                            if (inView)
+                              return (
+                                <ViewLock
+                                  slug={slug}
+                                  characterId={c.id}
+                                  view={inView.id}
+                                  locked={!!viewLocked[inView.id]}
+                                />
+                              );
+                            // a take made as one of the views, not in the set: put it in that view, locked (replacing
+                            // the picture there, locked or not; that one stays here among the Generations)
+                            const madeAs = i.attemptId ? takeView.get(i.attemptId) : undefined;
+                            const as = madeAs ? REFERENCE_SET_VIEWS.find((v) => v.id === madeAs) : undefined;
+                            return as ? (
+                              <ActionForm
+                                action={addToReferenceSet}
+                                successMessage=""
+                                quiet
+                                className="inline"
+                              >
+                                {hidden}
+                                <input type="hidden" name="characterId" value={c.id} />
+                                <input type="hidden" name="attemptId" value={i.attemptId!} />
+                                <input type="hidden" name="view" value={as.id} />
+                                <input type="hidden" name="confirmReplace" value="1" />
+                                <input type="hidden" name="replaceLocked" value="1" />
+                                <input type="hidden" name="lock" value="1" />
+                                <Button
+                                  type="submit"
+                                  size="sm"
+                                  variant="primary"
+                                  data-testid="picture-use-lock"
+                                >
+                                  Use &amp; lock as {as.label.toLowerCase()}
+                                </Button>
+                              </ActionForm>
                             ) : null;
                           })()}
                           {borrowedFrom.has(i.assetId) ? (
