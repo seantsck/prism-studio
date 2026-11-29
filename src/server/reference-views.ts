@@ -50,6 +50,8 @@ export interface ViewsQuote {
   restyledFrom: string | null;
   /** a view of this Character already made in its style, that the next views match (false: the first one sets it) */
   hasStyleAnchor: boolean;
+  /** none of its own yet: the character of the story in the same style whose look its first view matches (or null) */
+  castStyleFrom: string | null;
   views: ViewQuote[];
   /** the views still to make, and their total (Prism's cost; null when any is unknown) */
   missing: string[];
@@ -146,6 +148,32 @@ function restyleInstruction(style: string, notes = ""): string {
   return `Redraw this picture as ${style}: a stylised illustration in that style, not a photograph. Keep the same person (their recognisable face, eyes, skin tone and build), the same pose, angle and framing, and the plain white background.${written ? ` This character's own appearance notes decide the clothing and hair styling (where they say nothing about them, keep the picture's): ${written}` : " Keep the clothing and hair."}`;
 }
 
+/** The same art style, however it was typed ("Slam Dunk style" and "slam dunk style."). */
+const sameStyle = (a: string | null | undefined, b: string | null | undefined) => {
+  const norm = (x: string | null | undefined) =>
+    (x ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  return !!norm(a) && norm(a) === norm(b);
+};
+
+/**
+ * Another character of the same story drawn in the same art style, whose own picture shows that style to a Character
+ * with none of its own in it yet (the cast then looks drawn by the same hand): its canonical identity, else its front,
+ * else its first view. Only its own pictures, never ones lent to it. Null when no other character has one.
+ */
+function castStyleFor(data: ProjectData, character: Character): { assetId: string; name: string } | null {
+  const style = (character.artStyle ?? "").trim();
+  if (!style) return null;
+  for (const other of data.characters) {
+    if (other.id === character.id || other.trashedAt || !sameStyle(other.artStyle, style)) continue;
+    const assetId = styleAnchorFor(data, other, "");
+    if (assetId) return { assetId, name: other.name };
+  }
+  return null;
+}
+
 /**
  * A picture of this Character already made in its own style, for the next view to match: its canonical identity, else
  * its front view, else the first of its other views (whichever was made first: creators start where they like). Its
@@ -224,7 +252,12 @@ async function prepareView(
   key: string,
   direction = "",
   /** restyle one picture (an Actor's view) into this view, instead of starting from `startAssetIds` */
-  restyle: { sourceAssetId: string; instruction: string; styleAssetIds?: string[] } | null = null,
+  restyle: {
+    sourceAssetId: string;
+    instruction: string;
+    styleAssetIds?: string[];
+    castStyleAssetIds?: string[];
+  } | null = null,
 ) {
   const f = new FormData();
   if (direction) f.set("direction", direction);
@@ -237,6 +270,7 @@ async function prepareView(
     f.set("sourceAssetId", restyle.sourceAssetId);
     f.set("instruction", restyle.instruction);
     for (const id of restyle.styleAssetIds ?? []) f.append("styleAssetId", id);
+    for (const id of restyle.castStyleAssetIds ?? []) f.append("castStyleAssetId", id);
   } else for (const id of startAssetIds) f.append("startAssetId", id);
   // a view is a tall picture (a full body must fit head to shoes): the preset's preferred shape the engine offers,
   // never the engine's own first one (which can be a wide 21:9)
@@ -335,6 +369,7 @@ export async function quoteReferenceViews(
     artStyle: (character.artStyle ?? "").trim(),
     restyled: REFERENCE_SET_VIEWS.filter((v) => actorViewFor(data, character, v.id)).map((v) => v.id),
     hasStyleAnchor: !!styleAnchorFor(data, character, ""),
+    castStyleFrom: styleAnchorFor(data, character, "") ? null : (castStyleFor(data, character)?.name ?? null),
     restyledFrom: (() => {
       const id = (
         data.identityRefs.find((r) => r.characterId === character.id && isBorrowed(r))?.metadata as
@@ -374,24 +409,31 @@ export async function prepareReferenceView(
     // canonical, else whichever of its views exists, in whatever order they were made). None yet: the first view sets it
     const anchor = fromFrontAssetId ?? styleAnchorFor(data, character, v.id);
     const match = anchor && anchor !== actorView ? anchor : null;
+    // nothing of its own in its style yet: another character of the story in the same style shows the style (only)
+    const cast = match ? null : castStyleFor(data, character);
     const { prepared, registry, req } = await prepareView(
       data,
       character,
       v.intent,
       canEdit
         ? []
-        : [actorView, ...(match ? [match] : []), ...photos.filter((p) => p !== actorView && p !== match)],
+        : [
+            actorView,
+            ...(match ? [match] : cast ? [cast.assetId] : []),
+            ...photos.filter((p) => p !== actorView && p !== match && p !== cast?.assetId),
+          ],
       model,
       userId,
       key,
       canEdit
         ? ""
-        : `Redraw the first image (the same view) in this style, keeping its pose, angle and framing.${match ? ` The second image is ${character.name} already drawn in this style: match its drawing style, line work, colours and the way the face and hair are drawn.` : ""}`,
+        : `Redraw the first image (the same view) in this style, keeping its pose, angle and framing.${match ? ` The second image is ${character.name} already drawn in this style: match its drawing style, line work, colours and the way the face and hair are drawn.` : cast ? ` The second image is ${cast.name}, a different character from the same story already drawn in this style: match only its drawing style, line work, colours and shading; take nothing else from it (not the face, hair, body or clothing).` : ""}`,
       canEdit
         ? {
             sourceAssetId: actorView,
             instruction: restyleInstruction(character.artStyle!.trim(), character.physicalDescription),
             ...(match ? { styleAssetIds: [match] } : {}),
+            ...(cast ? { castStyleAssetIds: [cast.assetId] } : {}),
           }
         : null,
     );

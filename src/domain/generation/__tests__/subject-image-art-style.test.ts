@@ -190,3 +190,62 @@ describe("the clothes of a Character played by an Actor", () => {
     ]);
   });
 });
+
+describe("a Character's first view in its style, matching the cast", () => {
+  it("sends another character of the story as an example of the style only, never of the person", () => {
+    const data = seed();
+    const yumeko = data.characters.find((c) => c.name === "Yumeko")!;
+    yumeko.artStyle = "Slam Dunk style";
+    const actorView = photo(data);
+    const seans = {
+      ...actorView,
+      id: "00000000-0000-4000-8000-0000000000b1",
+      checksum: "d".repeat(64),
+    } as Asset;
+    data.assets.push(seans);
+    const plan = buildSubjectImagePlan(
+      data,
+      { subject: { kind: "character", characterId: yumeko.id, intent: "portrait" }, direction: "" },
+      {
+        edit: {
+          sourceAssetId: actorView.id,
+          instruction: "Redraw this as Slam Dunk style.",
+          castStyle: [{ assetId: seans.id, name: "Sean" }],
+        },
+      },
+    );
+    expect(plan.references.map((r) => r.assetId)).toEqual([actorView.id, seans.id]);
+    expect(plan.references[1]!.label).toBe("Sean, another character, for the style only");
+    const line = lines(plan, "continuity")[0]!;
+    expect(line).toMatch(/^Sean is a different character from the same story, already drawn in this style/);
+    expect(line).toContain("Take nothing else from it: not the face, hair, body, clothing or pose.");
+    expect(line).toContain("Yumeko keeps the face and body of the image being edited.");
+  });
+
+  it("an engine with room for one image gets the picture being redrawn alone, and no cast line", () => {
+    const data = seed();
+    const yumeko = data.characters.find((c) => c.name === "Yumeko")!;
+    yumeko.artStyle = "Slam Dunk style";
+    const actorView = photo(data);
+    const seans = {
+      ...actorView,
+      id: "00000000-0000-4000-8000-0000000000b2",
+      checksum: "e".repeat(64),
+    } as Asset;
+    data.assets.push(seans);
+    const plan = buildSubjectImagePlan(
+      data,
+      { subject: { kind: "character", characterId: yumeko.id, intent: "portrait" }, direction: "" },
+      {
+        maxReferences: 1,
+        edit: {
+          sourceAssetId: actorView.id,
+          instruction: "Redraw this as Slam Dunk style.",
+          castStyle: [{ assetId: seans.id, name: "Sean" }],
+        },
+      },
+    );
+    expect(plan.references.map((r) => r.assetId)).toEqual([actorView.id]);
+    expect(lines(plan, "continuity")).toEqual([]);
+  });
+});

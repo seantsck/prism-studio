@@ -2159,6 +2159,9 @@ test("ZH: a character added to the story is merged into the script's character o
   const merged = page.locator(`[data-testid="character-picture"][data-asset="${made}"]`);
   await expect(merged).toBeVisible();
   await page.getByTestId("reference-views-engine").selectOption("mock/mock-image-1");
+  // priced with that engine before anything is made (the button shows its price)
+  await expect(page.getByTestId("reference-views-make")).toContainText("free", { timeout: 30_000 });
+  await page.getByTestId("reference-views-select-all").click();
   const keptFront = page.locator('[data-testid="reference-view"][data-view="front"]');
   await keptFront.getByTestId("reference-view-pick").check();
   await page.getByTestId("reference-views-make").click();
@@ -2873,5 +2876,53 @@ test("ZU: a new character is made from a character's canonical references, each 
     "data-state",
     "in_set",
     { timeout: 30_000 },
+  );
+});
+
+test("ZV: a second character in the same art style matches the cast's style in its first view", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  // after ZT: Sean Slam (played by the actor Sean, "90s basketball anime") has his own front view
+  await page.goto("/");
+  const box = page.getByTestId("new-story-character");
+  await box
+    .getByTestId("new-story-character-project")
+    .selectOption({ label: "お嬢様、僕と結婚してください。" });
+  await box.getByTestId("new-story-character-name").fill("Ren Slam");
+  await box.getByTestId("new-story-character-description").fill("A point guard who never stops talking.");
+  await box.getByTestId("new-story-character-actor").selectOption({ label: "Sean" });
+  await box.getByTestId("new-story-character-style").fill("90s basketball anime");
+  await box.getByTestId("new-story-character-create").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Ren Slam", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  // its Character bible names the style the rest of the cast is drawn in
+  await expect(page.getByTestId("character-art-style-cast")).toContainText(
+    "Sean Slam is drawn as “90s basketball anime”",
+  );
+  // nothing of its own yet: its first view matches Sean Slam's style (the style only)
+  await expect(page.getByTestId("reference-views-start")).toContainText(
+    "The first one matches the style of Sean Slam's pictures (the style only, not the face)",
+    { timeout: 30_000 },
+  );
+  // made with that example (the server accepts it as another character's own picture in this project)
+  await page.getByTestId("reference-views-engine").selectOption("mock/mock-image-1");
+  await page.getByTestId("reference-views-select-all").click();
+  const front = page.locator('[data-testid="reference-view"][data-view="front"]');
+  await front.getByTestId("reference-view-pick").check();
+  await page.getByTestId("reference-views-make").click();
+  await expect(front).toHaveAttribute("data-state", "in_set", { timeout: 60_000 });
+  // then its own front leads the next ones
+  await page.reload();
+  await expect(page.getByTestId("reference-views-start")).toContainText(
+    "Each also matches Ren Slam's views made so far",
+    { timeout: 30_000 },
+  );
+
+  // a style written in a character's description, with its Art style empty: the Character bible offers it
+  await newStoryCharacter(page, "Kai", "A swimmer from Okinawa.\nVisual style: soft watercolour.");
+  await expect(page.getByTestId("character-art-style-written")).toContainText(
+    "Empty, but its description says “soft watercolour”",
   );
 });

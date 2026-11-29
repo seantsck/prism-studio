@@ -253,7 +253,26 @@ export function ViewChecklist({
         } else {
           setWaiting(null);
           setRun(null);
-          setNote({ ok: false, text: res.error });
+          // a waiting view refused when its turn came (most often: its price changed, as it now also uses the views
+          // made before it) is never dropped silently: it stays ticked, and the note says which and why
+          const names = items.map((i) => views.find((v) => v.id === i.id)?.label ?? i.id).join(", ");
+          setNote({
+            ok: false,
+            text: auto
+              ? `Not started: ${names}. ${res.error} ${items.length === 1 ? "It is" : "They are"} still ticked.`
+              : res.error,
+          });
+          if (auto)
+            setToggled((t) => {
+              const next = new Set(t);
+              // ticked again: a missing view is ticked by default, a made one by being toggled
+              for (const i of items) {
+                const v = views.find((x) => x.id === i.id);
+                if (v && v.state !== "missing") next.add(i.id);
+                else next.delete(i.id);
+              }
+              return next;
+            });
         }
       } catch {
         // a network blip: the waiting views stay, and the next refresh tries again

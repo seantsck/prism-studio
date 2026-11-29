@@ -88,6 +88,26 @@ export default async function CharacterPage({
   data = await withActorCopiesLent(data, id);
   const found = data.characters.find((x) => x.id === id);
   if (!found) notFound();
+  // the art styles the rest of the cast is drawn in (the Character bible suggests them)
+  const castStyles = [
+    ...data.characters
+      .filter((x) => x.id !== id && !x.trashedAt && (x.artStyle ?? "").trim())
+      .reduce((m, x) => {
+        const style = x.artStyle!.trim();
+        m.set(style, [...(m.get(style) ?? []), x.name]);
+        return m;
+      }, new Map<string, string[]>()),
+  ].map(([style, names]) => ({ style, names }));
+  // with no art style yet: the style its own description already names ("Visual style: …"), or the story's visual style
+  const writtenStyle = (() => {
+    const self = data.characters.find((x) => x.id === id);
+    if ((self?.artStyle ?? "").trim()) return null;
+    const line = /(?:^|\n)\s*(?:visual|art) style\s*:\s*(.+)/i.exec(self?.description ?? "")?.[1]?.trim();
+    if (line)
+      return { style: line.replace(/\.$/, "").slice(0, MAX_ART_STYLE_CHARS), from: "its description" };
+    const story = (data.bible?.visualStyle ?? "").trim();
+    return story ? { style: story.slice(0, MAX_ART_STYLE_CHARS), from: "the story's visual style" } : null;
+  })();
   let c = found;
   const refs = data.identityRefs.filter((r) => r.characterId === c.id);
   const looks = data.looks.filter((l) => l.characterId === c.id);
@@ -557,8 +577,35 @@ export default async function CharacterPage({
                     defaultValue={c.artStyle ?? ""}
                     maxLength={MAX_ART_STYLE_CHARS}
                     placeholder="Slam Dunk style, anime, 3D animated film…"
+                    list="character-art-styles"
                     data-testid="character-art-style"
                   />
+                  {/* the styles the rest of the cast is drawn in: the same words give the same style */}
+                  <datalist id="character-art-styles">
+                    {writtenStyle ? <option value={writtenStyle.style} /> : null}
+                    {castStyles.map((x) => (
+                      <option key={x.style} value={x.style} />
+                    ))}
+                  </datalist>
+                  {writtenStyle ? (
+                    <p className="pt-1 text-[11.5px] text-warn" data-testid="character-art-style-written">
+                      Empty, but {writtenStyle.from} says &ldquo;{writtenStyle.style}&rdquo;. Pictures only
+                      follow the Art style: choose it from this field&apos;s list and save.
+                    </p>
+                  ) : null}
+                  {castStyles.length ? (
+                    <p className="pt-1 text-[11.5px] text-muted" data-testid="character-art-style-cast">
+                      The cast:{" "}
+                      {castStyles.map((x, i) => (
+                        <span key={x.style}>
+                          {i ? "; " : ""}
+                          {x.names.join(", ")} {x.names.length === 1 ? "is" : "are"} drawn as &ldquo;{x.style}
+                          &rdquo;
+                        </span>
+                      ))}
+                      . Use the same words so the cast looks drawn by the same hand.
+                    </p>
+                  ) : null}
                 </Field>
               )}
               <SheetField k="signatureBehavior" size={size}>
