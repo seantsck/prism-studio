@@ -1,3 +1,4 @@
+import { REFERENCE_SET_VIEWS } from "./generation/reference-studio";
 import type { Asset, Character, CharacterLook, IdentityRef, ProjectData, VoiceProfile } from "./schemas";
 
 /**
@@ -122,8 +123,22 @@ export function planCharacterCopy(
 
 // ───────────────────────── Actors ─────────────────────────
 
-/** The most reference pictures an Actor lends a Character (the best photos first, then its front view). */
-export const ACTOR_REFERENCES_MAX = 6;
+/** The most photos an Actor lends a Character (its six views are lent too, each as the view it is). */
+export const ACTOR_PHOTOS_MAX = 4;
+
+/** Which of the six views an identity reference is (front, 3/4, …), or null (a photo, an extra, an expression). */
+export function viewOfRef(ref: Pick<IdentityRef, "slot" | "metadata">): string | null {
+  const meta = ref.metadata as { view?: unknown; visualRole?: unknown };
+  if (ref.slot === "additional") return typeof meta.view === "string" ? meta.view : null;
+  if (meta.visualRole != null) return null;
+  return REFERENCE_SET_VIEWS.find((v) => v.slot === ref.slot)?.id ?? null;
+}
+
+/** The view of an Actor a Character's reference was copied from (`fromActor.view`), or null. */
+export function actorViewOf(ref: Pick<IdentityRef, "metadata">): string | null {
+  const view = (ref.metadata as { fromActor?: { view?: unknown } }).fromActor?.view;
+  return typeof view === "string" ? view : null;
+}
 
 /** A reference picture of a Character that came from the Actor playing it (`metadata.fromActor`). */
 export function isFromActor(ref: Pick<IdentityRef, "metadata">): boolean {
@@ -163,7 +178,7 @@ export function planActorFrom(
 
 /**
  * What an Actor lends a Character it plays, in the Character's own project (a generation only reads pictures of its own
- * project): copies of the Actor's reference pictures (its photos first, then its front view and the rest), each a
+ * project): copies of the Actor's six views (each marked with the view it is) and of up to four of its photos, each a
  * reference of the Character marked `fromActor`. A picture the Character already has (the same bytes, or a copy made
  * before) is not copied again, so linking twice, or linking a Character to the Actor made from it, adds nothing new.
  * Pure: ids from `newId`; object paths are left for the caller.
@@ -188,20 +203,30 @@ export function planActorReferences(
   }
   const usable = actorData.identityRefs
     .filter((r) => r.characterId === actorId && r.assetId)
-    .map((r) => ({ r, a: assetById.get(r.assetId!) }))
-    .filter((x): x is { r: IdentityRef; a: Asset } => !!x.a && !!x.a.objectPath && !isArchivedAsset(x.a))
-    // photos first (the likeness), then the front view, then the rest
-    .sort(
-      (x, y) =>
-        Number(y.a.source === "upload") - Number(x.a.source === "upload") ||
-        Number(y.r.slot === "front") - Number(x.r.slot === "front"),
+    .map((r) => ({ r, a: assetById.get(r.assetId!), view: viewOfRef(r) }))
+    .filter(
+      (x): x is { r: IdentityRef; a: Asset; view: string | null } =>
+        !!x.a && !!x.a.objectPath && !isArchivedAsset(x.a),
     );
+  // the six views, each as the view it is (a Character drawn in another style is made from them view by view), then
+  // the photos (the likeness)
+  const isNew = (a: Asset) => !have.has(`id:${a.id}`) && !(a.checksum && have.has(`sum:${a.checksum}`));
+  const views = REFERENCE_SET_VIEWS.flatMap((v) => {
+    const found = usable.find((x) => x.view === v.id);
+    return found && isNew(found.a) ? [found] : [];
+  });
+  // only photos the Character does not have count towards the cap, so "Bring in" can top up later
+  const photoCount = target.identityRefs.filter(
+    (r) => r.characterId === characterId && isFromActor(r) && !actorViewOf(r),
+  ).length;
+  const photos = usable
+    .filter((x) => x.view === null && x.a.source === "upload" && isNew(x.a))
+    .slice(0, Math.max(0, ACTOR_PHOTOS_MAX - photoCount));
   const identityRefs: IdentityRef[] = [];
   const assets: Array<{ from: Asset; to: Asset }> = [];
   const seen = new Set<string>();
-  for (const { r, a } of usable) {
-    if (identityRefs.length >= ACTOR_REFERENCES_MAX) break;
-    if (seen.has(a.id) || have.has(`id:${a.id}`) || (a.checksum && have.has(`sum:${a.checksum}`))) continue;
+  for (const { r, a, view } of [...views, ...photos]) {
+    if (seen.has(a.id)) continue;
     seen.add(a.id);
     const metadata = { ...a.metadata, copiedFrom: { projectId: actorData.project.id, assetId: a.id } };
     delete (metadata as { archived?: unknown }).archived;
@@ -215,13 +240,14 @@ export function planActorReferences(
       updatedAt: now,
     };
     assets.push({ from: a, to });
+    const label = view ? (REFERENCE_SET_VIEWS.find((v) => v.id === view)?.label ?? view) : "photo";
     identityRefs.push({
       id: newId(),
       characterId,
       slot: "additional",
       assetId: to.id,
-      label: `${actor.name} (actor): ${a.source === "upload" ? "photo" : r.slot.replace("_", " ")}`,
-      metadata: { fromActor: { actorId, assetId: a.id, slot: r.slot } },
+      label: `${actor.name} (actor): ${label}`,
+      metadata: { fromActor: { actorId, assetId: a.id, slot: r.slot, ...(view ? { view } : {}) } },
       locked: false,
     });
   }

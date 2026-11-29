@@ -2702,3 +2702,51 @@ test("ZS: a character is created from the home page in a story, played by an act
       .getByTestId("home-character-label"),
   ).toHaveText("Sean Court — お嬢様、僕と結婚してください。");
 });
+
+test("ZT: an anime character played by an actor makes each view by redrawing the actor's matching view", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  // the actor Sean (photos only, from ZI) gets his front view, made on his own page (free here)
+  await page.goto("/");
+  await page.locator('[data-testid="home-actor"][data-name="Sean"] a').first().click();
+  await expect(page.getByRole("heading", { name: "Sean", exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("reference-views-engine").selectOption("mock/mock-image-1");
+  const actorFront = page.locator('[data-testid="reference-view"][data-view="front"]');
+  if ((await actorFront.getAttribute("data-state")) !== "in_set") {
+    await page.getByTestId("reference-views-select-all").click();
+    await actorFront.getByTestId("reference-view-pick").check();
+    await page.getByTestId("reference-views-make").click();
+    await expect(actorFront).toHaveAttribute("data-state", "in_set", { timeout: 60_000 });
+  }
+
+  // a new anime character in a story, played by Sean: his front view comes with it, as the front view it is
+  await page.goto("/");
+  const box = page.getByTestId("new-story-character");
+  await box
+    .getByTestId("new-story-character-project")
+    .selectOption({ label: "お嬢様、僕と結婚してください。" });
+  await box.getByTestId("new-story-character-name").fill("Sean Slam");
+  await box
+    .getByTestId("new-story-character-description")
+    .fill("A power forward with a sprinter's first step.");
+  await box.getByTestId("new-story-character-actor").selectOption({ label: "Sean" });
+  await box.getByTestId("new-story-character-style").fill("90s basketball anime");
+  await box.getByTestId("new-story-character-create").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Sean Slam", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("played-by-actor")).toHaveText("Sean");
+  await expect(page.getByTestId("reference-views-start")).toHaveText(
+    "1 of the views is the actor's matching view, redrawn as 90s basketball anime: the same pose, angle and framing. The others are made from the photos.",
+    { timeout: 30_000 },
+  );
+
+  // its front view is the actor's front, redrawn, and goes into its own set
+  await page.getByTestId("reference-views-engine").selectOption("mock/mock-image-1");
+  await page.getByTestId("reference-views-select-all").click();
+  const front = page.locator('[data-testid="reference-view"][data-view="front"]');
+  await front.getByTestId("reference-view-pick").check();
+  await page.getByTestId("reference-views-make").click();
+  await expect(front).toHaveAttribute("data-state", "in_set", { timeout: 60_000 });
+});
