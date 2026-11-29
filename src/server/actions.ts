@@ -1,5 +1,6 @@
 "use server";
 
+import { MAX_ART_STYLE_CHARS } from "@/domain/generation/subject-image";
 import { randomUUID } from "node:crypto";
 import { MAX_SUBJECT_DIRECTION_CHARS } from "@/domain/generation/subject-image";
 import { revalidatePath } from "next/cache";
@@ -312,8 +313,13 @@ async function saveCharacter_impl(form: FormData) {
     relationshipNotes: str(form, "relationshipNotes"),
     // the size of part when the form has the choice; otherwise the stored one stands (an absent value is not written)
     ...(form.has("partSize") ? { partSize: partSizeFrom(form) } : {}),
-    // an animated Character keeps its style and likeness source (the sheet does not edit them)
-    ...(existing?.artStyle != null ? { artStyle: existing.artStyle } : {}),
+    // its art style is part of its Character bible (the sheet); a form without the field keeps the stored one
+    ...(form.has("artStyle")
+      ? { artStyle: str(form, "artStyle").slice(0, MAX_ART_STYLE_CHARS) || null }
+      : existing?.artStyle != null
+        ? { artStyle: existing.artStyle }
+        : {}),
+    // its likeness source and Actor stay (the sheet does not edit them)
     ...(existing?.likenessFromId != null ? { likenessFromId: existing.likenessFromId } : {}),
     ...(existing?.actorId != null ? { actorId: existing.actorId } : {}),
     createdAt: existing?.createdAt ?? now(),

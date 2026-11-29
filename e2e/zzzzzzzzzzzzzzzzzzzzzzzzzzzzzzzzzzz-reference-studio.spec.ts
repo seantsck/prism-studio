@@ -1701,7 +1701,9 @@ test("Z: a character created on its own from the home page is in Your library, n
   });
   await expect(page.getByTestId("played-by-actor")).toHaveText("Aiko Mori");
   const refs = page.getByTestId("actor-references");
-  await expect(page.getByRole("heading", { name: "Aiko Mori's references" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "3. Actor references: Aiko Mori", exact: true }),
+  ).toBeVisible();
   await expect(refs.getByTestId("actor-references-link")).toBeVisible();
   await expect(refs.getByTestId("actor-reference")).toHaveCount(6);
   // in that order: the actor's references, the Character's own views made from them, then its Visual Bible
@@ -1958,10 +1960,12 @@ test("ZG: the views are made with the engine picked beside them, and what is add
 
   // the panels are numbered in the order they are used
   await expect(page.getByRole("heading", { name: "1. Fill in the sheet with Prism" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "2. Character", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "2. Character bible", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "3. Reference generator", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "4. Visual Bible", exact: true })).toBeVisible();
   const plan = page.getByTestId("reference-plan");
-  await expect(plan).toContainText("3. Photos");
-  await expect(plan).toContainText("4. Six views");
+  await expect(plan).toContainText("Photos (optional");
+  await expect(plan).toContainText("Six views");
 
   // Prism's suggestion first; another engine re-prices every view before anything starts
   const engine = page.getByTestId("reference-views-engine");
@@ -2677,7 +2681,7 @@ test("ZR: Characters are played by Actors: an actor made from a character, and a
     timeout: 30_000,
   });
   // linking again brings in nothing twice
-  const pictures = page.getByRole("heading", { level: 2, name: /^Pictures \(\d+\)$/ });
+  const pictures = page.getByRole("heading", { level: 2, name: /^\d\. Generations \(\d+\)$/ });
   const count = await pictures.textContent();
   await played.getByTestId("played-by-refresh").click();
   await page.waitForLoadState("networkidle");
@@ -2711,7 +2715,8 @@ test("ZS: a character is created from the home page in a story, played by an act
   await expect(page).toHaveURL(/\/projects\/ojousama\/characters\//, { timeout: 30_000 });
   await expect(page.getByRole("heading", { level: 1, name: "Sean Court", exact: true })).toBeVisible();
   await expect(page.getByTestId("played-by-actor")).toHaveText("Sean");
-  await expect(page.getByTestId("animated-style")).toHaveText(
+  // its art style is part of its Character bible
+  await expect(page.getByTestId("character-art-style")).toHaveValue(
     "90s sports anime, bold ink lines, cel shading",
   );
   await expect(page.getByTestId("reference-views-start")).toHaveText(
@@ -2765,12 +2770,30 @@ test("ZT: an anime character played by an actor makes each view by redrawing the
     "Each view starts from Sean's matching locked reference above, redrawn as 90s basketball anime.",
   );
   await expect(page.getByTestId("reference-photo")).toHaveCount(0);
-  await expect(page.getByTestId("animated-style")).toHaveText("90s basketball anime");
+  await expect(page.getByTestId("character-art-style")).toHaveValue("90s basketball anime");
+  // its sections, in order: Actor references, Reference generator, then the Visual Bible; no separate approval panel
+  await expect(page.getByRole("heading", { name: "3. Actor references: Sean", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "4. Reference generator", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^\d\. Visual Bible$/ })).toBeVisible();
+  await expect(page.getByTestId("identity-lock-box")).toHaveCount(0);
+  await expect(page.getByTestId("animated-version")).toHaveCount(0);
+  await expect(page.getByTestId("animated-character")).toHaveCount(0);
   await expect(page.getByTestId("reference-views-start")).toHaveText(
     "1 of the views is the actor's matching view, redrawn as 90s basketball anime: the same pose, angle and framing. The others are made from the photos. Tip: make one view first, any one you like; the others then match its look.",
     { timeout: 30_000 },
   );
 
+  // an engine is chosen by clicking its card too (the suggested one is listed first)
+  await page
+    .locator('[data-testid="reference-engine"][data-engine="mock/mock-image-lite"]')
+    .getByTestId("reference-engine-choose")
+    .click();
+  await expect(page.getByTestId("reference-views-engine")).toHaveValue("mock/mock-image-lite", {
+    timeout: 30_000,
+  });
+  await expect(
+    page.locator('[data-testid="reference-engine"][data-engine="mock/mock-image-lite"]'),
+  ).toHaveAttribute("data-chosen", "1");
   // its front view is the actor's front, redrawn, and goes into its own set
   await page.getByTestId("reference-views-engine").selectOption("mock/mock-image-1");
   await page.getByTestId("reference-views-select-all").click();
@@ -2830,7 +2853,7 @@ test("ZU: a new character is made from a character's canonical references, each 
   );
   // the original's front stays the original's: shown locked as its reference, never among this one's own pictures
   const source = page.getByTestId("actor-references");
-  await expect(page.getByRole("heading", { name: "Ren Kaido's references" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "3. References: Ren Kaido", exact: true })).toBeVisible();
   await expect(source.locator('[data-testid="actor-reference"][data-view="front"]')).toHaveAttribute(
     "data-state",
     "made",

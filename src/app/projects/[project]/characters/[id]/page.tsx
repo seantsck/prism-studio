@@ -1,3 +1,4 @@
+import { MAX_ART_STYLE_CHARS } from "@/domain/generation/subject-image";
 import { CharacterPhotoUpload } from "@/components/characters/character-photo-upload";
 import { AnimatedVersion, NewFromReferences } from "@/components/characters/animated-version";
 import { PlayedBy } from "@/components/characters/played-by";
@@ -358,9 +359,22 @@ export default async function CharacterPage({
       }),
     };
   })();
+  // the page's sections, numbered in order: 1 Fill in with Prism, 2 Character bible, then (made from another's
+  // references) their references, the Reference generator, the Generations, and the Visual Bible
+  const picturesShown = pictures.images.length > 0 || pictures.archived.length > 0;
+  const sectionNo = (() => {
+    let n = 3;
+    return {
+      refs: source ? n++ : 0,
+      generator: n++,
+      generations: picturesShown ? n++ : 0,
+      bible: n,
+    };
+  })();
   const viewsPanel = (
     <ReferenceViewsPanel
-      firstStep={inLibrary ? 1 : 3}
+      firstStep={inLibrary ? 1 : 0}
+      title={inLibrary ? "Reference pictures" : `${sectionNo.generator}. Reference generator`}
       slug={slug}
       characterId={c.id}
       name={c.name}
@@ -436,23 +450,25 @@ export default async function CharacterPage({
         {inLibrary ? null : (
           <>
             <PlayedBy slug={slug} characterId={c.id} name={c.name} actor={playedBy} actors={actorOptions} />
-            <AnimatedVersion
-              slug={slug}
-              character={c}
-              played={!!c.actorId}
-              likenessFrom={(() => {
-                const from = c.likenessFromId
-                  ? data.characters.find((x) => x.id === c.likenessFromId && !x.trashedAt)
-                  : undefined;
-                return from
-                  ? {
-                      id: from.id,
-                      name: from.name,
-                      newViews: planBorrowedViews(data, from.id, c.id, () => "").length,
-                    }
-                  : null;
-              })()}
-            />
+            {/* played by an Actor: its art style is in its Character bible, so no separate style panel */}
+            {c.actorId ? null : (
+              <AnimatedVersion
+                slug={slug}
+                character={c}
+                likenessFrom={(() => {
+                  const from = c.likenessFromId
+                    ? data.characters.find((x) => x.id === c.likenessFromId && !x.trashedAt)
+                    : undefined;
+                  return from
+                    ? {
+                        id: from.id,
+                        name: from.name,
+                        newViews: planBorrowedViews(data, from.id, c.id, () => "").length,
+                      }
+                    : null;
+                })()}
+              />
+            )}
           </>
         )}
         {/* an Actor is its reference pictures only: no story sheet */}
@@ -480,7 +496,7 @@ export default async function CharacterPage({
           />
         )}
         {inLibrary ? null : (
-          <Panel title={inLibrary ? "2. Actor" : "2. Character"}>
+          <Panel title={inLibrary ? "2. Actor" : "2. Character bible"}>
             {/* keyed by the sheet's version: Prism's filled-in fields show here at once */}
             <ActionForm key={c.updatedAt} action={saveCharacter} className="space-y-3">
               {hidden}
@@ -531,6 +547,20 @@ export default async function CharacterPage({
               <SheetField k="physicalDescription" size={size}>
                 <textarea name="physicalDescription" rows={3} defaultValue={c.physicalDescription} />
               </SheetField>
+              {inLibrary ? null : (
+                <Field
+                  label="Art style"
+                  hint={`How every picture of ${c.name} is drawn, such as Slam Dunk style or 3D animated film. Empty: as photographs. Changing it changes new pictures only.`}
+                >
+                  <input
+                    name="artStyle"
+                    defaultValue={c.artStyle ?? ""}
+                    maxLength={MAX_ART_STYLE_CHARS}
+                    placeholder="Slam Dunk style, anime, 3D animated film…"
+                    data-testid="character-art-style"
+                  />
+                </Field>
+              )}
               <SheetField k="signatureBehavior" size={size}>
                 <input name="signatureBehavior" defaultValue={c.signatureBehavior} />
               </SheetField>
@@ -554,6 +584,7 @@ export default async function CharacterPage({
           <>
             {/* the references it is made from (locked), then its own views made from them; its Visual Bible after */}
             <ActorReferences
+              title={`${sectionNo.refs}. ${actorPlayed ? "Actor references" : "References"}: ${source.name}`}
               name={c.name}
               actor={{ name: source.name, href: source.href }}
               views={source.views}
@@ -589,9 +620,13 @@ export default async function CharacterPage({
           </Panel>
         ) : null}
         {/* the picture list only once there is something in it (making the first ones is just below) */}
-        {pictures.images.length > 0 || pictures.archived.length > 0 ? (
+        {picturesShown ? (
           <Panel
-            title={`Pictures (${pictures.images.filter((i) => !actorLent.has(i.assetId)).length})`}
+            title={
+              inLibrary
+                ? `Pictures (${pictures.images.length})`
+                : `${sectionNo.generations}. Generations (${pictures.images.length})`
+            }
             className="xl:col-span-2"
             actions={
               <Link
@@ -676,6 +711,7 @@ export default async function CharacterPage({
           <>
             <div className="xl:col-span-2">
               <VisualBiblePanel
+                title={`${sectionNo.bible}. Visual Bible`}
                 data={data}
                 characterId={c.id}
                 slug={slug}
@@ -694,121 +730,128 @@ export default async function CharacterPage({
             </div>
             {/* its own canonical references, to make a new Character from (an animated version, or another take);
                 a Character played by an Actor offers it once it has views of its own */}
-            {!c.actorId || ownViews.length > 0 ? (
-              <NewFromReferences slug={slug} character={c} views={ownViews} />
-            ) : null}
+            {!source && !c.actorId ? <NewFromReferences slug={slug} character={c} views={ownViews} /> : null}
 
-            <Panel
-              title="Reference set: approve and lock"
-              className="xl:col-span-2"
-              actions={
-                <Badge tone={identityLocked ? "pass" : "warn"}>
-                  {identityLocked ? "Approved, locked" : "Not locked"}
-                </Badge>
-              }
-            >
-              <div
-                className={
-                  identityLocked
-                    ? "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-pass/40 bg-pass/10 p-3 text-[12.5px]"
-                    : "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-accent/50 bg-accent/5 p-3 text-[12.5px]"
+            {/* made from another's references: each view is locked as it is generated, so no separate approval */}
+            {source ? null : (
+              <Panel
+                title="Reference set: approve and lock"
+                className="xl:col-span-2"
+                actions={
+                  <Badge tone={identityLocked ? "pass" : "warn"}>
+                    {identityLocked ? "Approved, locked" : "Not locked"}
+                  </Badge>
                 }
-                data-testid="identity-lock-box"
               >
-                <div className="max-w-[70ch] space-y-1">
-                  <p className="font-medium">
-                    {identityLocked
-                      ? `${c.name}'s reference set is approved and locked.`
-                      : `Happy with these pictures? Approve and lock ${c.name}'s reference set.`}
-                  </p>
-                  <p className="text-muted">
-                    Locking freezes these pictures: every shot keeps using exactly them, and nothing replaces
-                    one by accident (a new take, an upload or a merge). It is not needed to make shots, but
-                    lock the set before you approve shots so they all match. You can unlock at any time to
-                    change a picture.
-                  </p>
+                <div
+                  className={
+                    identityLocked
+                      ? "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-pass/40 bg-pass/10 p-3 text-[12.5px]"
+                      : "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-accent/50 bg-accent/5 p-3 text-[12.5px]"
+                  }
+                  data-testid="identity-lock-box"
+                >
+                  <div className="max-w-[70ch] space-y-1">
+                    <p className="font-medium">
+                      {identityLocked
+                        ? `${c.name}'s reference set is approved and locked.`
+                        : `Happy with these pictures? Approve and lock ${c.name}'s reference set.`}
+                    </p>
+                    <p className="text-muted">
+                      Locking freezes these pictures: every shot keeps using exactly them, and nothing
+                      replaces one by accident (a new take, an upload or a merge). It is not needed to make
+                      shots, but lock the set before you approve shots so they all match. You can unlock at
+                      any time to change a picture.
+                    </p>
+                  </div>
+                  <ActionForm action={setIdentityLocked}>
+                    {hidden}
+                    <input type="hidden" name="characterId" value={c.id} />
+                    <input type="hidden" name="locked" value={String(!identityLocked)} />
+                    <Button
+                      size="sm"
+                      type="submit"
+                      variant={identityLocked ? undefined : "primary"}
+                      data-testid="identity-lock"
+                    >
+                      {identityLocked ? "Unlock to change" : "Approve and lock the set"}
+                    </Button>
+                  </ActionForm>
                 </div>
-                <ActionForm action={setIdentityLocked}>
-                  {hidden}
-                  <input type="hidden" name="characterId" value={c.id} />
-                  <input type="hidden" name="locked" value={String(!identityLocked)} />
-                  <Button
-                    size="sm"
-                    type="submit"
-                    variant={identityLocked ? undefined : "primary"}
-                    data-testid="identity-lock"
-                  >
-                    {identityLocked ? "Unlock to change" : "Approve and lock the set"}
-                  </Button>
-                </ActionForm>
-              </div>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-                {REFERENCE_SET_VIEWS.map((v) => {
-                  const ref = slots[v.id]?.ref;
-                  const asset = slots[v.id]?.asset;
-                  const url = asset ? previewUrl(asset) : null;
-                  const origin = url ? referenceOrigin(asset) : null;
-                  return (
-                    <div key={v.id} data-testid={`identity-slot-${v.id}`} className="border border-line p-2">
-                      <div className="mb-1 flex items-center justify-between text-[11px] uppercase tracking-wide text-muted">
-                        {v.label}
-                        {v.id === "front" ? <span className="normal-case text-pass">canonical</span> : null}
-                        {ref?.locked && asset ? <Badge tone="pass">locked</Badge> : null}
-                      </div>
-                      {url ? (
-                        <figure>
-                          <ZoomImage
-                            src={url}
-                            alt={`${c.name}: ${v.label}`}
-                            wrapperClassName="block h-48 w-full rounded-[2px] bg-[#1b1b1e]"
-                            className="h-full w-full object-contain"
-                            caption={`${c.name} · ${v.label}${ref?.locked ? " · locked" : ""}`}
-                          >
-                            <ViewLock slug={slug} characterId={c.id} view={v.id} locked={!!ref?.locked} />
-                          </ZoomImage>
-                          {origin ? (
-                            // a generated reference is never presented as a photograph of the Character
-                            <figcaption
-                              className="mt-0.5 text-[10.5px] text-muted"
-                              data-testid="identity-origin"
-                              data-origin={origin}
-                            >
-                              {referenceOriginLabel(asset)}
-                            </figcaption>
-                          ) : null}
-                        </figure>
-                      ) : (
-                        <FramePlaceholder code={v.id} label="Missing" className="h-48" />
-                      )}
-                      {asset ? (
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          <ViewLock slug={slug} characterId={c.id} view={v.id} locked={!!ref?.locked} />
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+                  {REFERENCE_SET_VIEWS.map((v) => {
+                    const ref = slots[v.id]?.ref;
+                    const asset = slots[v.id]?.asset;
+                    const url = asset ? previewUrl(asset) : null;
+                    const origin = url ? referenceOrigin(asset) : null;
+                    return (
+                      <div
+                        key={v.id}
+                        data-testid={`identity-slot-${v.id}`}
+                        className="border border-line p-2"
+                      >
+                        <div className="mb-1 flex items-center justify-between text-[11px] uppercase tracking-wide text-muted">
+                          {v.label}
+                          {v.id === "front" ? <span className="normal-case text-pass">canonical</span> : null}
+                          {ref?.locked && asset ? <Badge tone="pass">locked</Badge> : null}
                         </div>
-                      ) : null}
-                      {ref?.locked && asset ? null : (
-                        <ActionForm action={uploadIdentityRef} className="mt-2 flex flex-col gap-1">
-                          {hidden}
-                          <input type="hidden" name="characterId" value={c.id} />
-                          <input type="hidden" name="slot" value={v.slot} />
-                          {v.slot === "additional" ? <input type="hidden" name="view" value={v.id} /> : null}
-                          <input type="hidden" name="label" value={v.label} />
-                          <input
-                            data-testid="identity-file"
-                            type="file"
-                            name="file"
-                            accept="image/*"
-                            className="!p-0.5 text-[11px]"
-                          />
-                          <Button data-testid="identity-upload" size="sm" type="submit">
-                            Upload
-                          </Button>
-                        </ActionForm>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </Panel>
+                        {url ? (
+                          <figure>
+                            <ZoomImage
+                              src={url}
+                              alt={`${c.name}: ${v.label}`}
+                              wrapperClassName="block h-48 w-full rounded-[2px] bg-[#1b1b1e]"
+                              className="h-full w-full object-contain"
+                              caption={`${c.name} · ${v.label}${ref?.locked ? " · locked" : ""}`}
+                            >
+                              <ViewLock slug={slug} characterId={c.id} view={v.id} locked={!!ref?.locked} />
+                            </ZoomImage>
+                            {origin ? (
+                              // a generated reference is never presented as a photograph of the Character
+                              <figcaption
+                                className="mt-0.5 text-[10.5px] text-muted"
+                                data-testid="identity-origin"
+                                data-origin={origin}
+                              >
+                                {referenceOriginLabel(asset)}
+                              </figcaption>
+                            ) : null}
+                          </figure>
+                        ) : (
+                          <FramePlaceholder code={v.id} label="Missing" className="h-48" />
+                        )}
+                        {asset ? (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            <ViewLock slug={slug} characterId={c.id} view={v.id} locked={!!ref?.locked} />
+                          </div>
+                        ) : null}
+                        {ref?.locked && asset ? null : (
+                          <ActionForm action={uploadIdentityRef} className="mt-2 flex flex-col gap-1">
+                            {hidden}
+                            <input type="hidden" name="characterId" value={c.id} />
+                            <input type="hidden" name="slot" value={v.slot} />
+                            {v.slot === "additional" ? (
+                              <input type="hidden" name="view" value={v.id} />
+                            ) : null}
+                            <input type="hidden" name="label" value={v.label} />
+                            <input
+                              data-testid="identity-file"
+                              type="file"
+                              name="file"
+                              accept="image/*"
+                              className="!p-0.5 text-[11px]"
+                            />
+                            <Button data-testid="identity-upload" size="sm" type="submit">
+                              Upload
+                            </Button>
+                          </ActionForm>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </Panel>
+            )}
 
             <Panel
               title={`Looks (${looks.length})`}
