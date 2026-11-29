@@ -11,7 +11,13 @@ import {
 } from "@/components/character-continuity/continuity-lock-ui";
 import { referenceOrigin, referenceOriginLabel } from "@/domain/generation/reference-integrity";
 import { previewUrl } from "@/lib/utils";
-import { canonicalViews, isBorrowed, isFromActor, planBorrowedViews } from "@/domain/character-library";
+import {
+  borrowedViewOf,
+  canonicalViews,
+  isBorrowed,
+  isFromActor,
+  planBorrowedViews,
+} from "@/domain/character-library";
 import { ActorReferences } from "@/components/characters/actor-references";
 import {
   saveCharacter,
@@ -317,8 +323,41 @@ export default async function CharacterPage({
     url: viewPictures[v.view]?.url ?? previewUrl(data.assets.find((a) => a.id === v.assetId)!) ?? null,
   }));
 
-  // played by an Actor: below its Visual Bible come the Actor's references (locked), then its own views, made from them
+  // the locked references this Character is made from: the Actor's playing it, or those of the Character it was made
+  // from. They stay that one's: shown here, locked, then this Character's own views made from them, then its Visual
+  // Bible. They never appear among its own pictures.
   const actorPlayed = !inLibrary && !!playedBy && !!libraryData && !!c.actorId;
+  const source: {
+    name: string;
+    href: string;
+    views: Array<{ view: string; label: string; url: string | null }>;
+  } | null = (() => {
+    if (actorPlayed) {
+      const theirs = canonicalViews(libraryData!, c.actorId!);
+      return {
+        name: playedBy!.name,
+        href: playedBy!.href,
+        views: REFERENCE_SET_VIEWS.map((v) => {
+          const found = theirs.find((x) => x.view === v.id);
+          const asset = found ? libraryData!.assets.find((a) => a.id === found.assetId) : undefined;
+          return { view: v.id, label: v.label, url: asset ? previewUrl(asset) : null };
+        }),
+      };
+    }
+    const borrowed = data.identityRefs.filter((r) => r.characterId === c.id && r.assetId && isBorrowed(r));
+    if (inLibrary || !borrowed.length) return null;
+    const fromId = (borrowed[0]!.metadata as { fromCharacter?: { characterId?: string } }).fromCharacter
+      ?.characterId;
+    return {
+      name: data.characters.find((x) => x.id === fromId)?.name ?? "The original character",
+      href: `/projects/${slug}/characters/${fromId}`,
+      views: REFERENCE_SET_VIEWS.map((v) => {
+        const r = borrowed.find((x) => borrowedViewOf(x) === v.id);
+        const asset = r ? data.assets.find((a) => a.id === r.assetId) : undefined;
+        return { view: v.id, label: v.label, url: asset ? previewUrl(asset) : null };
+      }),
+    };
+  })();
   const viewsPanel = (
     <ReferenceViewsPanel
       firstStep={inLibrary ? 1 : 3}
@@ -338,10 +377,10 @@ export default async function CharacterPage({
       suggestedEngine={SUGGESTED_VIEWS_MODEL}
       photos={ownPhotos}
       fromActor={
-        actorPlayed
+        source
           ? {
-              name: playedBy!.name,
-              views: canonicalViews(libraryData!, c.actorId!).length,
+              name: source.name,
+              views: source.views.filter((v) => v.url).length,
               style: (c.artStyle ?? "").trim(),
             }
           : null
@@ -511,7 +550,19 @@ export default async function CharacterPage({
             </ActionForm>
           </Panel>
         )}
-        {actorPlayed ? null : viewsPanel}
+        {source ? (
+          <>
+            {/* the references it is made from (locked), then its own views made from them; its Visual Bible after */}
+            <ActorReferences
+              name={c.name}
+              actor={{ name: source.name, href: source.href }}
+              views={source.views}
+            />
+            {viewsPanel}
+          </>
+        ) : (
+          viewsPanel
+        )}
         {inLibrary ? (
           <Panel title="Plays" className="xl:col-span-2">
             <div className="text-[12.5px]" data-testid="actor-plays">
@@ -641,22 +692,6 @@ export default async function CharacterPage({
                 }))}
               />
             </div>
-            {playedBy && libraryData && c.actorId ? (
-              // played by an Actor: the Actor's references, locked; this Character's own views are made from them
-              <ActorReferences
-                name={c.name}
-                actor={{ name: playedBy.name, href: playedBy.href }}
-                views={(() => {
-                  const theirs = canonicalViews(libraryData, c.actorId!);
-                  return REFERENCE_SET_VIEWS.map((v) => {
-                    const found = theirs.find((x) => x.view === v.id);
-                    const asset = found ? libraryData.assets.find((a) => a.id === found.assetId) : undefined;
-                    return { view: v.id, label: v.label, url: asset ? previewUrl(asset) : null };
-                  });
-                })()}
-              />
-            ) : null}
-            {actorPlayed ? viewsPanel : null}
             {/* its own canonical references, to make a new Character from (an animated version, or another take);
                 a Character played by an Actor offers it once it has views of its own */}
             {!c.actorId || ownViews.length > 0 ? (
