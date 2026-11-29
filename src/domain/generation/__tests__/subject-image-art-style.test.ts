@@ -72,7 +72,89 @@ describe("an animated Character's pictures", () => {
     expect(animated.packageFingerprint).not.toBe(plain.packageFingerprint);
     sean.artStyle = "x".repeat(500);
     expect(
-      (buildSubjectImagePlan(data, input).packageSnapshot as { subject: { artStyle: string } }).subject.artStyle,
+      (buildSubjectImagePlan(data, input).packageSnapshot as { subject: { artStyle: string } }).subject
+        .artStyle,
     ).toHaveLength(MAX_ART_STYLE_CHARS);
+  });
+});
+
+describe("a view redrawn in a Character's style, matching its views made so far", () => {
+  it("sends the picture being redrawn first, then its own picture in the style, and says to match it", () => {
+    const data = seed();
+    const sean = data.characters.find((c) => c.name === "Sean")!;
+    sean.artStyle = "Slam Dunk style";
+    const actorView = photo(data);
+    const drawn = {
+      ...actorView,
+      id: "00000000-0000-4000-8000-0000000000a2",
+      checksum: "b".repeat(64),
+    } as Asset;
+    data.assets.push(drawn);
+    const plan = buildSubjectImagePlan(
+      data,
+      { subject: { kind: "character", characterId: sean.id, intent: "three_quarter" }, direction: "" },
+      {
+        edit: {
+          sourceAssetId: actorView.id,
+          instruction: "Redraw this as Slam Dunk style.",
+          styleAssetIds: [drawn.id],
+        },
+      },
+    );
+    expect(plan.operation).toBe("edit");
+    expect(plan.references.map((r) => r.assetId)).toEqual([actorView.id, drawn.id]);
+    expect(lines(plan, "continuity")[0]).toMatch(
+      /^The other image after the first is Sean already drawn in this style: match its drawing style/,
+    );
+    expect(lines(plan, "continuity")[0]).toContain(
+      "the pose, angle and framing come from the image being edited",
+    );
+  });
+
+  it("the first view of its style (nothing to match yet) is the picture being redrawn alone", () => {
+    const data = seed();
+    const sean = data.characters.find((c) => c.name === "Sean")!;
+    sean.artStyle = "Slam Dunk style";
+    const actorView = photo(data);
+    const plan = buildSubjectImagePlan(
+      data,
+      { subject: { kind: "character", characterId: sean.id, intent: "profile_right" }, direction: "" },
+      {
+        edit: {
+          sourceAssetId: actorView.id,
+          instruction: "Redraw this as Slam Dunk style.",
+          styleAssetIds: [],
+        },
+      },
+    );
+    expect(plan.references.map((r) => r.assetId)).toEqual([actorView.id]);
+    expect(lines(plan, "continuity")).toEqual([]);
+  });
+
+  it("an engine with room for one image only sends the picture being redrawn, and promises no match", () => {
+    const data = seed();
+    const sean = data.characters.find((c) => c.name === "Sean")!;
+    sean.artStyle = "Slam Dunk style";
+    const actorView = photo(data);
+    const drawn = {
+      ...actorView,
+      id: "00000000-0000-4000-8000-0000000000a3",
+      checksum: "c".repeat(64),
+    } as Asset;
+    data.assets.push(drawn);
+    const plan = buildSubjectImagePlan(
+      data,
+      { subject: { kind: "character", characterId: sean.id, intent: "portrait" }, direction: "" },
+      {
+        maxReferences: 1,
+        edit: {
+          sourceAssetId: actorView.id,
+          instruction: "Redraw this as Slam Dunk style.",
+          styleAssetIds: [drawn.id],
+        },
+      },
+    );
+    expect(plan.references.map((r) => r.assetId)).toEqual([actorView.id]);
+    expect(lines(plan, "continuity")).toEqual([]);
   });
 });

@@ -2767,7 +2767,7 @@ test("ZT: an anime character played by an actor makes each view by redrawing the
   await expect(page.getByTestId("reference-photo")).toHaveCount(0);
   await expect(page.getByTestId("animated-style")).toHaveText("90s basketball anime");
   await expect(page.getByTestId("reference-views-start")).toHaveText(
-    "1 of the views is the actor's matching view, redrawn as 90s basketball anime: the same pose, angle and framing. The others are made from the photos.",
+    "1 of the views is the actor's matching view, redrawn as 90s basketball anime: the same pose, angle and framing. The others are made from the photos. Tip: make one view first, any one you like; the others then match its look.",
     { timeout: 30_000 },
   );
 
@@ -2778,6 +2778,12 @@ test("ZT: an anime character played by an actor makes each view by redrawing the
   await front.getByTestId("reference-view-pick").check();
   await page.getByTestId("reference-views-make").click();
   await expect(front).toHaveAttribute("data-state", "in_set", { timeout: 60_000 });
+  // with a view of its own in its style, the next ones match it
+  await page.reload();
+  await expect(page.getByTestId("reference-views-start")).toContainText(
+    "Each also matches Sean Slam's views made so far, so they look like one drawing.",
+    { timeout: 30_000 },
+  );
 });
 
 test("ZU: a new character is made from a character's canonical references, each view redrawn from the matching one", async ({
@@ -2820,7 +2826,7 @@ test("ZU: a new character is made from a character's canonical references, each 
   });
   await expect(page.getByTestId("animated-likeness")).toHaveText("Ren Kaido");
   await expect(page.getByTestId("reference-views-start")).toHaveText(
-    "1 of the views is Ren Kaido's matching view, redrawn as anime: the same pose, angle and framing. The others are made from the photos.",
+    "1 of the views is Ren Kaido's matching view, redrawn as anime: the same pose, angle and framing. The others are made from the photos. Tip: make one view first, any one you like; the others then match its look.",
   );
   // the original's front stays the original's: shown locked as its reference, never among this one's own pictures
   const source = page.getByTestId("actor-references");
