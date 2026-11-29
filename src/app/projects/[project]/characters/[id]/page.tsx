@@ -11,7 +11,14 @@ import {
 } from "@/components/character-continuity/continuity-lock-ui";
 import { referenceOrigin, referenceOriginLabel } from "@/domain/generation/reference-integrity";
 import { previewUrl } from "@/lib/utils";
-import { canonicalViews, isBorrowed, planBorrowedViews } from "@/domain/character-library";
+import {
+  canonicalViews,
+  isBorrowed,
+  isFromActor,
+  planActorHandBack,
+  planBorrowedViews,
+} from "@/domain/character-library";
+import { ActorReferences } from "@/components/characters/actor-references";
 import {
   saveCharacter,
   saveVoiceProfile,
@@ -285,6 +292,21 @@ export default async function CharacterPage({
     }));
   const playedBy = c.actorId ? (actorOptions.find((a) => a.id === c.actorId) ?? null) : null;
   const plays = inLibrary ? await repo.charactersPlayedBy(c.id) : [];
+  // copies of the Actor's pictures still sitting in this Character's own set (added from the library before)
+  const handBack =
+    c.actorId && libraryData
+      ? planActorHandBack(data, c.id, {
+          id: c.actorId,
+          name: playedBy?.name ?? "",
+          projectId: libraryData.project.id,
+        }).length
+      : 0;
+  // the pictures the Actor playing it lends: the Actor's, shown with the Actor's references, not among its own
+  const actorLent = new Set(
+    data.identityRefs
+      .filter((r) => r.characterId === c.id && r.assetId && isFromActor(r))
+      .map((r) => r.assetId!),
+  );
   // pictures this Character borrows from the Character it was made from (the same files): whose they are
   const borrowedFrom = new Map(
     data.identityRefs
@@ -508,7 +530,7 @@ export default async function CharacterPage({
         {/* the picture list only once there is something in it (making the first ones is just below) */}
         {pictures.images.length > 0 || pictures.archived.length > 0 ? (
           <Panel
-            title={`Pictures (${pictures.images.length})`}
+            title={`Pictures (${pictures.images.filter((i) => !actorLent.has(i.assetId)).length})`}
             className="xl:col-span-2"
             actions={
               <Link
@@ -526,59 +548,61 @@ export default async function CharacterPage({
                 </p>
               ) : (
                 <ul className="flex flex-wrap items-start gap-3">
-                  {pictures.images.map((i) => (
-                    <li
-                      key={i.assetId}
-                      className="flex flex-col gap-1"
-                      // each picture in its own shape, at one height: nothing is cropped and nothing is padded
-                      style={{ width: frameWidth(i.inspection.width, i.inspection.height) }}
-                      data-testid="character-picture"
-                      data-asset={i.assetId}
-                    >
-                      <div className="h-44 overflow-hidden rounded-[3px] border border-line2 bg-[#1b1b1e]">
-                        {i.url ? (
-                          <ZoomImage
-                            src={i.url}
-                            alt={i.label}
-                            wrapperClassName="block h-full w-full"
-                            className="h-full w-full object-contain"
-                            caption={i.label}
-                          ></ZoomImage>
-                        ) : null}
-                      </div>
-                      <div className="truncate text-[11.5px]" title={i.label}>
-                        {i.label}
-                      </div>
-                      <div className="text-[10.5px] text-muted">
-                        {i.roles.length > 0 ? i.roles.join(", ") : i.originLabel}
-                        {i.rejected ? " · rejected" : ""}
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {(() => {
-                          const inView = REFERENCE_SET_VIEWS.find((v) => slotAsset[v.id]?.id === i.assetId);
-                          return inView ? (
-                            <ViewLock
-                              slug={slug}
-                              characterId={c.id}
-                              view={inView.id}
-                              locked={!!viewLocked[inView.id]}
-                            />
-                          ) : null;
-                        })()}
-                        {borrowedFrom.has(i.assetId) ? (
-                          // the same file as the other Character's view: never archived or deleted from here
-                          <span className="text-[10.5px] text-muted" data-testid="picture-borrowed">
-                            {borrowedFrom.get(i.assetId)}&apos;s view, kept on their page
-                          </span>
-                        ) : (
-                          <>
-                            <ArchiveButton slug={slug} subject={archiveSubject} assetId={i.assetId} />
-                            <DeleteButton slug={slug} subject={archiveSubject} assetId={i.assetId} />
-                          </>
-                        )}
-                      </div>
-                    </li>
-                  ))}
+                  {pictures.images
+                    .filter((i) => !actorLent.has(i.assetId))
+                    .map((i) => (
+                      <li
+                        key={i.assetId}
+                        className="flex flex-col gap-1"
+                        // each picture in its own shape, at one height: nothing is cropped and nothing is padded
+                        style={{ width: frameWidth(i.inspection.width, i.inspection.height) }}
+                        data-testid="character-picture"
+                        data-asset={i.assetId}
+                      >
+                        <div className="h-44 overflow-hidden rounded-[3px] border border-line2 bg-[#1b1b1e]">
+                          {i.url ? (
+                            <ZoomImage
+                              src={i.url}
+                              alt={i.label}
+                              wrapperClassName="block h-full w-full"
+                              className="h-full w-full object-contain"
+                              caption={i.label}
+                            ></ZoomImage>
+                          ) : null}
+                        </div>
+                        <div className="truncate text-[11.5px]" title={i.label}>
+                          {i.label}
+                        </div>
+                        <div className="text-[10.5px] text-muted">
+                          {i.roles.length > 0 ? i.roles.join(", ") : i.originLabel}
+                          {i.rejected ? " · rejected" : ""}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {(() => {
+                            const inView = REFERENCE_SET_VIEWS.find((v) => slotAsset[v.id]?.id === i.assetId);
+                            return inView ? (
+                              <ViewLock
+                                slug={slug}
+                                characterId={c.id}
+                                view={inView.id}
+                                locked={!!viewLocked[inView.id]}
+                              />
+                            ) : null;
+                          })()}
+                          {borrowedFrom.has(i.assetId) ? (
+                            // the same file as the other Character's view: never archived or deleted from here
+                            <span className="text-[10.5px] text-muted" data-testid="picture-borrowed">
+                              {borrowedFrom.get(i.assetId)}&apos;s view, kept on their page
+                            </span>
+                          ) : (
+                            <>
+                              <ArchiveButton slug={slug} subject={archiveSubject} assetId={i.assetId} />
+                              <DeleteButton slug={slug} subject={archiveSubject} assetId={i.assetId} />
+                            </>
+                          )}
+                        </div>
+                      </li>
+                    ))}
                 </ul>
               )}
               <ArchivedPanel slug={slug} subject={archiveSubject} archived={pictures.archived} />
@@ -607,8 +631,29 @@ export default async function CharacterPage({
                 }))}
               />
             </div>
-            {/* its canonical references, to make a new Character from (an animated version, say) */}
-            <NewFromReferences slug={slug} character={c} views={ownViews} />
+            {playedBy && libraryData && c.actorId ? (
+              // played by an Actor: the Actor's references, locked; this Character's own views are made from them
+              <ActorReferences
+                slug={slug}
+                characterId={c.id}
+                name={c.name}
+                actor={{ name: playedBy.name, href: playedBy.href }}
+                views={(() => {
+                  const theirs = canonicalViews(libraryData, c.actorId!);
+                  return REFERENCE_SET_VIEWS.map((v) => {
+                    const found = theirs.find((x) => x.view === v.id);
+                    const asset = found ? libraryData.assets.find((a) => a.id === found.assetId) : undefined;
+                    return { view: v.id, label: v.label, url: asset ? previewUrl(asset) : null };
+                  });
+                })()}
+                handBack={handBack}
+              />
+            ) : null}
+            {/* its own canonical references, to make a new Character from (an animated version, or another take);
+                a Character played by an Actor offers it once it has views of its own */}
+            {!c.actorId || (handBack === 0 && ownViews.length > 0) ? (
+              <NewFromReferences slug={slug} character={c} views={ownViews} />
+            ) : null}
 
             <Panel
               title="Reference set: approve and lock"

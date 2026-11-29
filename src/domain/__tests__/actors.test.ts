@@ -3,6 +3,7 @@ import { seed } from "./helpers";
 import {
   ACTOR_PHOTOS_MAX,
   actorViewOf,
+  planActorHandBack,
   isFromActor,
   planActorFrom,
   planActorReferences,
@@ -146,5 +147,90 @@ describe("Actors", () => {
     // already holding the most photos: linking again copies nothing
     const again = planActorReferences(lib, actorId, drama, yumeko.id, ids, "2026-11-27T00:00:00.000Z");
     expect(again.assets).toEqual([]);
+  });
+});
+
+describe("Copies of an Actor's pictures in a Character's own set", () => {
+  it("are handed back as the Actor's lent references (by view, unlocked, out of the slots); its own set is blank", () => {
+    const drama = seed();
+    const sean = drama.characters.find((c) => c.name === "Sean")!;
+    const libraryId = ids();
+    const actorId = ids();
+    const copied = (name: string, from: string) => {
+      const a = picture(drama, name, name.startsWith("photo") ? "upload" : "provider_output", name);
+      a.metadata = { copiedFrom: { projectId: libraryId, assetId: from } };
+      return a;
+    };
+    const front = copied("front", "lib-front");
+    const half = copied("half", "lib-half");
+    const photo = copied("photo1", "lib-photo");
+    const mine = picture(drama, "mine", "upload", "m1");
+    const canonical = copied("canon", "lib-front");
+    drama.identityRefs = drama.identityRefs.filter((r) => r.characterId !== sean.id);
+    drama.identityRefs.push(
+      {
+        id: ids(),
+        characterId: sean.id,
+        slot: "front",
+        assetId: front.id,
+        label: "Front",
+        metadata: {},
+        locked: true,
+      },
+      {
+        id: ids(),
+        characterId: sean.id,
+        slot: "additional",
+        assetId: half.id,
+        label: "Half body",
+        metadata: { view: "half_body" },
+        locked: true,
+      },
+      {
+        id: ids(),
+        characterId: sean.id,
+        slot: "additional",
+        assetId: photo.id,
+        label: "",
+        metadata: {},
+        locked: true,
+      },
+      {
+        id: ids(),
+        characterId: sean.id,
+        slot: "additional",
+        assetId: mine.id,
+        label: "",
+        metadata: {},
+        locked: false,
+      },
+      {
+        id: ids(),
+        characterId: sean.id,
+        slot: "additional",
+        assetId: canonical.id,
+        label: "Canonical identity",
+        metadata: { visualRole: "canonical" },
+        locked: true,
+      },
+    );
+    const back = planActorHandBack(drama, sean.id, { id: actorId, name: "Sean", projectId: libraryId });
+    // the three copies only: not the creator's own photo, not the Visual Bible's canonical picture
+    expect(back.map((r) => r.assetId)).toEqual([front.id, half.id, photo.id]);
+    expect(back.map((r) => actorViewOf(r))).toEqual(["front", "half_body", null]);
+    expect(back.every((r) => r.slot === "additional" && !r.locked && isFromActor(r))).toBe(true);
+    expect(back.map((r) => r.label)).toEqual([
+      "Sean (actor): Front",
+      "Sean (actor): Half body",
+      "Sean (actor): photo",
+    ]);
+    // the same references, changed in place: nothing new, nothing deleted
+    const before = new Set(drama.identityRefs.map((r) => r.id));
+    expect(back.every((r) => before.has(r.id))).toBe(true);
+    // done once: nothing left to hand back
+    drama.identityRefs = drama.identityRefs.map((r) => back.find((b) => b.id === r.id) ?? r);
+    expect(planActorHandBack(drama, sean.id, { id: actorId, name: "Sean", projectId: libraryId })).toEqual(
+      [],
+    );
   });
 });

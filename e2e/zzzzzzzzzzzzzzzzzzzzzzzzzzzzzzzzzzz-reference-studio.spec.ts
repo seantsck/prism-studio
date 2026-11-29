@@ -1690,6 +1690,23 @@ test("Z: a character created on its own from the home page is in Your library, n
   await expect(
     page.locator('a[href^="/projects/night-counter/characters/"]').filter({ hasText: "Aiko Mori" }),
   ).toHaveCount(1, { timeout: 30_000 });
+  // as a Character played by her: her pictures are her references (locked, below the Visual Bible), and the
+  // Character's own set starts blank
+  await page
+    .locator('a[href^="/projects/night-counter/characters/"]')
+    .filter({ hasText: "Aiko Mori" })
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: "Aiko Mori", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("played-by-actor")).toHaveText("Aiko Mori");
+  const refs = page.getByTestId("actor-references");
+  await expect(page.getByRole("heading", { name: "Aiko Mori's references" })).toBeVisible();
+  await expect(refs.getByTestId("actor-references-link")).toBeVisible();
+  await expect(refs.getByTestId("actor-reference")).toHaveCount(6);
+  await expect(page.getByTestId("actor-hand-back")).toHaveCount(0);
+  await expect(page.getByTestId("animated-version")).toHaveCount(0);
+  await expect(page.locator('[data-testid="reference-view"][data-state="in_set"]')).toHaveCount(0);
 });
 
 test("ZA: a location created on its own from the home page is in Your locations and joins any project", async ({
@@ -2543,17 +2560,13 @@ test("ZP: an anime version of a Character is made on its page, drawn in the styl
     timeout: 30_000,
   });
   const real = page.url();
-  const played = page.getByTestId("played-by");
-  await played.getByTestId("played-by-select").selectOption({ label: "Sean" });
-  await played.getByTestId("played-by-link").click();
-  await expect(played.getByTestId("played-by-actor")).toHaveText("Sean", { timeout: 30_000 });
-  // the anime version is made on the Character's page
+  // the anime version is made on the Character's page, below its Visual Bible
   const make = page.getByTestId("animated-version");
   await expect(make).toContainText("Sean and their pictures stay as they are");
   await make.getByTestId("animated-version-style").fill("anime");
   await make.getByTestId("animated-version-create").click();
 
-  // a new character, drawn as anime, with Sean's likeness from Sean's photos
+  // a new character, drawn as anime, with Sean's likeness from his photos
   await expect(page.getByRole("heading", { name: "Sean (anime)", exact: true })).toBeVisible({
     timeout: 30_000,
   });
@@ -2561,9 +2574,9 @@ test("ZP: an anime version of a Character is made on its page, drawn in the styl
   const animated = page.getByTestId("animated-character");
   await expect(animated.getByTestId("animated-style")).toHaveText("anime");
   await expect(animated.getByTestId("animated-likeness")).toHaveText("Sean");
-  // his own photo and the actor's two
+  // his own photos
   await expect(page.getByTestId("reference-views-start")).toHaveText(
-    /^Every view is made from Sean's \d+ photos, drawn as anime\.$/,
+    /^Every view is made from Sean's (photo|\d+ photos), drawn as anime\.$/,
   );
 
   // its front view is made from those photos (free here) and goes into its own set
@@ -2584,6 +2597,12 @@ test("ZP: an anime version of a Character is made on its page, drawn in the styl
   await page.goto(real);
   await expect(page.getByTestId("animated-version")).toBeVisible();
   await expect(page.getByTestId("animated-character")).toHaveCount(0);
+  // played by the actor Sean: his references are shown below the Visual Bible, locked, in place of the maker
+  const played = page.getByTestId("played-by");
+  await played.getByTestId("played-by-select").selectOption({ label: "Sean" });
+  await played.getByTestId("played-by-link").click();
+  await expect(played.getByTestId("played-by-actor")).toHaveText("Sean", { timeout: 30_000 });
+  await expect(page.getByTestId("actor-references")).toBeVisible();
 });
 
 test("ZQ: the front page's cover box starts a project and opens its Cover art with the description filled in", async ({
