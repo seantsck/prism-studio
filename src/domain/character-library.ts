@@ -145,6 +145,72 @@ export function isFromActor(ref: Pick<IdentityRef, "metadata">): boolean {
   return (ref.metadata as { fromActor?: unknown }).fromActor != null;
 }
 
+// ───────────────────────── New Characters from a Character's references ─────────────────────────
+
+/** The view of another Character a reference borrows (`metadata.fromCharacter.view`), or null. */
+export function borrowedViewOf(ref: Pick<IdentityRef, "metadata">): string | null {
+  const view = (ref.metadata as { fromCharacter?: { view?: unknown } }).fromCharacter?.view;
+  return typeof view === "string" ? view : null;
+}
+
+/** A reference a Character borrows from another Character of the story (`metadata.fromCharacter`). */
+export function isBorrowed(ref: Pick<IdentityRef, "metadata">): boolean {
+  return (ref.metadata as { fromCharacter?: unknown }).fromCharacter != null;
+}
+
+/** The view a reference of a Character was lent as: by another Character of the story first, else by its Actor. */
+export function lentViewOf(ref: Pick<IdentityRef, "metadata">): string | null {
+  return borrowedViewOf(ref) ?? actorViewOf(ref);
+}
+
+/**
+ * A Character's canonical reference views: for each of the six views (in the studio's order), the stored picture in
+ * its own set. Pictures it borrowed or was lent are not its own and are left out.
+ */
+export function canonicalViews(
+  data: ProjectData,
+  characterId: string,
+): Array<{ view: string; label: string; assetId: string }> {
+  const assets = new Map(data.assets.map((a) => [a.id, a]));
+  const refs = data.identityRefs.filter(
+    (r) => r.characterId === characterId && r.assetId && !isFromActor(r) && !isBorrowed(r),
+  );
+  return REFERENCE_SET_VIEWS.flatMap((v) => {
+    const ref = refs.find((r) => {
+      const a = assets.get(r.assetId!);
+      return viewOfRef(r) === v.id && !!a?.objectPath && !isArchivedAsset(a);
+    });
+    return ref ? [{ view: v.id, label: v.label, assetId: ref.assetId! }] : [];
+  });
+}
+
+/**
+ * A new Character made from another's references (an animated version, say) borrows its canonical views, each as the
+ * view it is, so each of its own views is made by redrawing the matching one. The pictures are the same files (same
+ * project); nothing is copied, and a view it already borrows is not borrowed twice.
+ */
+export function planBorrowedViews(
+  data: ProjectData,
+  sourceId: string,
+  targetId: string,
+  newId: () => string,
+): IdentityRef[] {
+  const source = data.characters.find((c) => c.id === sourceId);
+  if (!source) throw new Error(`Character ${sourceId} is not in ${data.project.title}`);
+  const have = data.identityRefs.filter((r) => r.characterId === targetId);
+  return canonicalViews(data, sourceId)
+    .filter((v) => !have.some((r) => r.assetId === v.assetId || borrowedViewOf(r) === v.view))
+    .map((v) => ({
+      id: newId(),
+      characterId: targetId,
+      slot: "additional" as const,
+      assetId: v.assetId,
+      label: `${source.name}: ${v.label}`,
+      metadata: { fromCharacter: { characterId: sourceId, assetId: v.assetId, view: v.view } },
+      locked: false,
+    }));
+}
+
 /**
  * Making an Actor from a Character of a story: who they are and how they look, without the story. A copy of the
  * Character into the library with its reference pictures only (photos and views); its Looks, voices, role and
@@ -169,7 +235,7 @@ export function planActorFrom(
       actorId: undefined,
     },
     // the pictures an Actor lent this Character are the Actor's own already: not copied back
-    identityRefs: plan.identityRefs.filter((r) => !isFromActor(r)),
+    identityRefs: plan.identityRefs.filter((r) => !isFromActor(r) && !isBorrowed(r)),
     looks: [],
     voiceProfiles: [],
     assets: plan.assets.filter((p) => kept.has(p.to.id)),

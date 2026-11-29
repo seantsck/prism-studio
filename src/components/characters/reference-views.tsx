@@ -134,7 +134,7 @@ export function ReferenceViewsPanel({
             {photoUpload ? <div className="pt-1.5">{photoUpload}</div> : null}
             <p className="pt-1 text-[11.5px] text-muted" data-testid="reference-views-start">
               {quote.restyled.length
-                ? `${quote.restyled.length === quote.views.length ? "Every view" : `${quote.restyled.length} of the views`} ${quote.restyled.length === 1 ? "is" : "are"} the actor's matching view, redrawn as ${quote.artStyle}: the same pose, angle and framing.${quote.restyled.length < quote.views.length ? " The others are made from the photos." : ""}`
+                ? `${quote.restyled.length === quote.views.length ? "Every view" : `${quote.restyled.length} of the views`} ${quote.restyled.length === 1 ? "is" : "are"} ${quote.restyledFrom ? `${quote.restyledFrom}'s` : "the actor's"} matching view, redrawn as ${quote.artStyle}: the same pose, angle and framing.${quote.restyled.length < quote.views.length ? " The others are made from the photos." : ""}`
                 : quote.likenessFrom
                   ? `Every view is made from ${quote.likenessFrom}'s ${quote.startAssetIds.length === 1 ? "photo" : `${quote.startAssetIds.length} photos`}${quote.artStyle ? `, drawn as ${quote.artStyle}` : ""}.`
                   : quote.startsFrom === "photos"

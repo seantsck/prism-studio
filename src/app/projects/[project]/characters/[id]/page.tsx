@@ -1,5 +1,5 @@
 import { CharacterPhotoUpload } from "@/components/characters/character-photo-upload";
-import { AnimatedVersion } from "@/components/characters/animated-version";
+import { AnimatedVersion, NewFromReferences } from "@/components/characters/animated-version";
 import { PlayedBy } from "@/components/characters/played-by";
 import { singleUploadLimit } from "@/lib/upload-policy";
 import { notFound } from "next/navigation";
@@ -11,6 +11,7 @@ import {
 } from "@/components/character-continuity/continuity-lock-ui";
 import { referenceOrigin, referenceOriginLabel } from "@/domain/generation/reference-integrity";
 import { previewUrl } from "@/lib/utils";
+import { canonicalViews, isBorrowed, planBorrowedViews } from "@/domain/character-library";
 import {
   saveCharacter,
   saveVoiceProfile,
@@ -284,6 +285,20 @@ export default async function CharacterPage({
     }));
   const playedBy = c.actorId ? (actorOptions.find((a) => a.id === c.actorId) ?? null) : null;
   const plays = inLibrary ? await repo.charactersPlayedBy(c.id) : [];
+  // pictures this Character borrows from the Character it was made from (the same files): whose they are
+  const borrowedFrom = new Map(
+    data.identityRefs
+      .filter((r) => r.characterId === c.id && r.assetId && isBorrowed(r))
+      .map((r) => {
+        const id = (r.metadata as { fromCharacter?: { characterId?: string } }).fromCharacter?.characterId;
+        return [r.assetId!, data.characters.find((x) => x.id === id)?.name ?? "Another character"] as const;
+      }),
+  );
+  // the views in this Character's own set, to make a new Character from (an animated version, say)
+  const ownViews = canonicalViews(data, c.id).map((v) => ({
+    ...v,
+    url: viewPictures[v.view]?.url ?? previewUrl(data.assets.find((a) => a.id === v.assetId)!) ?? null,
+  }));
 
   return (
     <div>
@@ -313,7 +328,7 @@ export default async function CharacterPage({
           </p>
         ) : null}
         {!inLibrary && likelySame ? merge : null}
-        {/* a Character of a story: who plays it, and its anime version, first */}
+        {/* a Character of a story: who plays it, and (an animated one) the style it is drawn in, first */}
         {inLibrary ? null : (
           <>
             <PlayedBy slug={slug} characterId={c.id} name={c.name} actor={playedBy} actors={actorOptions} />
@@ -324,7 +339,13 @@ export default async function CharacterPage({
                 const from = c.likenessFromId
                   ? data.characters.find((x) => x.id === c.likenessFromId && !x.trashedAt)
                   : undefined;
-                return from ? { id: from.id, name: from.name } : null;
+                return from
+                  ? {
+                      id: from.id,
+                      name: from.name,
+                      newViews: planBorrowedViews(data, from.id, c.id, () => "").length,
+                    }
+                  : null;
               })()}
             />
           </>
@@ -544,8 +565,17 @@ export default async function CharacterPage({
                             />
                           ) : null;
                         })()}
-                        <ArchiveButton slug={slug} subject={archiveSubject} assetId={i.assetId} />
-                        <DeleteButton slug={slug} subject={archiveSubject} assetId={i.assetId} />
+                        {borrowedFrom.has(i.assetId) ? (
+                          // the same file as the other Character's view: never archived or deleted from here
+                          <span className="text-[10.5px] text-muted" data-testid="picture-borrowed">
+                            {borrowedFrom.get(i.assetId)}&apos;s view, kept on their page
+                          </span>
+                        ) : (
+                          <>
+                            <ArchiveButton slug={slug} subject={archiveSubject} assetId={i.assetId} />
+                            <DeleteButton slug={slug} subject={archiveSubject} assetId={i.assetId} />
+                          </>
+                        )}
                       </div>
                     </li>
                   ))}
@@ -577,6 +607,8 @@ export default async function CharacterPage({
                 }))}
               />
             </div>
+            {/* its canonical references, to make a new Character from (an animated version, say) */}
+            <NewFromReferences slug={slug} character={c} views={ownViews} />
 
             <Panel
               title="Reference set: approve and lock"
