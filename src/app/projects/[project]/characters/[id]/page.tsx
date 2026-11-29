@@ -26,7 +26,6 @@ import { VisualBiblePanel } from "@/components/images/visual-bible-panel";
 import { subjectImageState } from "@/server/subject-images";
 import { ArchiveButton, ArchivedPanel, DeleteButton, DeleteSubjectButton } from "@/components/studio/archive";
 import { LibraryToggle } from "@/components/characters/library";
-import { UseInProject } from "@/components/library/use-in-project";
 import { CharacterAi } from "@/components/characters/character-ai";
 import { SheetField } from "@/components/characters/sheet-field";
 import { PART_SIZE_HINT, PART_SIZE_LABEL, partSizeOf } from "@/domain/character-ai";
@@ -67,7 +66,6 @@ export default async function CharacterPage({
 }) {
   const { project: slug, id } = await params;
   const query = await searchParams;
-  const fresh = query.new === "1";
   let data = await requireProject(slug);
   // a finished reference view goes into its empty slot in the set by itself (it was made as that view)
   if (data.characters.some((x) => x.id === id) && (await autoAddMadeViews(data, id)).length)
@@ -286,12 +284,6 @@ export default async function CharacterPage({
     }));
   const playedBy = c.actorId ? (actorOptions.find((a) => a.id === c.actorId) ?? null) : null;
   const plays = inLibrary ? await repo.charactersPlayedBy(c.id) : [];
-  const projects = inLibrary
-    ? (await repo.listProjects())
-        .filter((p) => p.purpose !== "library")
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .map((p) => ({ slug: p.slug, title: p.title }))
-    : [];
 
   return (
     <div>
@@ -300,7 +292,9 @@ export default async function CharacterPage({
         subtitle={inLibrary ? "Actor · in your library, not part of any project" : c.role}
         actions={
           <div className="flex items-center gap-3">
-            <LibraryToggle slug={slug} characterId={c.id} saved={saved} available={library.available} />
+            {inLibrary ? null : (
+              <LibraryToggle slug={slug} characterId={c.id} saved={saved} available={library.available} />
+            )}
             <Badge tone={identityLocked ? "pass" : "warn"}>
               {identityLocked ? "Identity locked" : "Identity open"}
             </Badge>
@@ -318,98 +312,120 @@ export default async function CharacterPage({
             Merged. The other character is in the Trash, where it can be restored.
           </p>
         ) : null}
-        {likelySame ? merge : null}
-        <CharacterAi
-          slug={slug}
-          character={c}
-          inStory={!inLibrary}
-          latest={aiLatest}
-          fillQuote={quoteCharacterFill(data, c.id, null, { size: "lead" })}
-          sizeQuotes={{
-            lead: quoteCharacterFill(data, c.id, null, { size: "lead" }),
-            supporting: quoteCharacterFill(data, c.id, null, { size: "supporting" }),
-            minor: quoteCharacterFill(data, c.id, null, { size: "minor" }),
-          }}
-          refineQuote={quoteCharacterFill(data, c.id, null, { refine: true })}
-          prominent={characterSheetThin(c)}
-          filled={auto.filled}
-          editedSince={
-            !aiLatest &&
-            !!aiLast &&
-            Date.parse(c.updatedAt) >
-              Date.parse(aiLast.decidedAt ?? aiLast.completedAt ?? aiLast.createdAt) + 2_000
-          }
-        />
-        <Panel title={inLibrary ? "2. Actor" : "2. Character"}>
-          {/* keyed by the sheet's version: Prism's filled-in fields show here at once */}
-          <ActionForm key={c.updatedAt} action={saveCharacter} className="space-y-3">
-            {hidden}
-            <input type="hidden" name="id" value={c.id} />
-            <Field
-              label="Size of part"
-              hint={
-                inLibrary
-                  ? "Each project sets its own when the character is added; here it decides what Prism fills in."
-                  : PART_SIZE_HINT[size]
-              }
-            >
-              <select name="partSize" defaultValue={c.partSize ?? "lead"} data-testid="character-part-size">
-                {PART_SIZES.map((p) => (
-                  <option key={p} value={p}>
-                    {PART_SIZE_LABEL[p]}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {inLibrary ? (
-              <>
-                {/* the role is set per project, on each project's copy */}
-                <input type="hidden" name="role" value={c.role} />
-                <Field label="Name">
-                  <input name="name" defaultValue={c.name} />
-                </Field>
-              </>
-            ) : (
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Name">
-                  <input name="name" defaultValue={c.name} />
-                </Field>
-                <SheetField k="role" size={size} extra="In this project, e.g. Lead — heiress.">
-                  <input name="role" defaultValue={c.role} />
-                </SheetField>
-              </div>
-            )}
-            <SheetField k="description" size={size}>
-              <textarea name="description" rows={2} defaultValue={c.description} />
-            </SheetField>
-            <SheetField k="personality" size={size}>
-              <textarea name="personality" rows={2} defaultValue={c.personality} />
-            </SheetField>
-            <SheetField k="behaviorNotes" size={size}>
-              <textarea name="behaviorNotes" rows={2} defaultValue={c.behaviorNotes} />
-            </SheetField>
-            <SheetField k="physicalDescription" size={size}>
-              <textarea name="physicalDescription" rows={3} defaultValue={c.physicalDescription} />
-            </SheetField>
-            <SheetField k="signatureBehavior" size={size}>
-              <input name="signatureBehavior" defaultValue={c.signatureBehavior} />
-            </SheetField>
-            {inLibrary ? (
-              <input type="hidden" name="relationshipNotes" value={c.relationshipNotes} />
-            ) : (
-              <SheetField k="relationshipNotes" size={size}>
-                <textarea name="relationshipNotes" rows={2} defaultValue={c.relationshipNotes} />
+        {!inLibrary && likelySame ? merge : null}
+        {/* a Character of a story: who plays it, and its anime version, first */}
+        {inLibrary ? null : (
+          <>
+            <PlayedBy slug={slug} characterId={c.id} name={c.name} actor={playedBy} actors={actorOptions} />
+            <AnimatedVersion
+              slug={slug}
+              character={c}
+              likenessFrom={(() => {
+                const from = c.likenessFromId
+                  ? data.characters.find((x) => x.id === c.likenessFromId && !x.trashedAt)
+                  : undefined;
+                return from ? { id: from.id, name: from.name } : null;
+              })()}
+            />
+          </>
+        )}
+        {/* an Actor is its reference pictures only: no story sheet */}
+        {inLibrary ? null : (
+          <CharacterAi
+            slug={slug}
+            character={c}
+            inStory={!inLibrary}
+            latest={aiLatest}
+            fillQuote={quoteCharacterFill(data, c.id, null, { size: "lead" })}
+            sizeQuotes={{
+              lead: quoteCharacterFill(data, c.id, null, { size: "lead" }),
+              supporting: quoteCharacterFill(data, c.id, null, { size: "supporting" }),
+              minor: quoteCharacterFill(data, c.id, null, { size: "minor" }),
+            }}
+            refineQuote={quoteCharacterFill(data, c.id, null, { refine: true })}
+            prominent={characterSheetThin(c)}
+            filled={auto.filled}
+            editedSince={
+              !aiLatest &&
+              !!aiLast &&
+              Date.parse(c.updatedAt) >
+                Date.parse(aiLast.decidedAt ?? aiLast.completedAt ?? aiLast.createdAt) + 2_000
+            }
+          />
+        )}
+        {inLibrary ? null : (
+          <Panel title={inLibrary ? "2. Actor" : "2. Character"}>
+            {/* keyed by the sheet's version: Prism's filled-in fields show here at once */}
+            <ActionForm key={c.updatedAt} action={saveCharacter} className="space-y-3">
+              {hidden}
+              <input type="hidden" name="id" value={c.id} />
+              <Field
+                label="Size of part"
+                hint={
+                  inLibrary
+                    ? "Each project sets its own when the character is added; here it decides what Prism fills in."
+                    : PART_SIZE_HINT[size]
+                }
+              >
+                <select name="partSize" defaultValue={c.partSize ?? "lead"} data-testid="character-part-size">
+                  {PART_SIZES.map((p) => (
+                    <option key={p} value={p}>
+                      {PART_SIZE_LABEL[p]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {inLibrary ? (
+                <>
+                  {/* the role is set per project, on each project's copy */}
+                  <input type="hidden" name="role" value={c.role} />
+                  <Field label="Name">
+                    <input name="name" defaultValue={c.name} />
+                  </Field>
+                </>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Name">
+                    <input name="name" defaultValue={c.name} />
+                  </Field>
+                  <SheetField k="role" size={size} extra="In this project, e.g. Lead — heiress.">
+                    <input name="role" defaultValue={c.role} />
+                  </SheetField>
+                </div>
+              )}
+              <SheetField k="description" size={size}>
+                <textarea name="description" rows={2} defaultValue={c.description} />
               </SheetField>
-            )}
-            <SheetField k="continuityRules" size={size} extra="One per line.">
-              <textarea name="continuityRules" rows={3} defaultValue={join(c.continuityRules)} />
-            </SheetField>
-            <Button type="submit" variant="primary">
-              Save character
-            </Button>
-          </ActionForm>
-        </Panel>
+              <SheetField k="personality" size={size}>
+                <textarea name="personality" rows={2} defaultValue={c.personality} />
+              </SheetField>
+              <SheetField k="behaviorNotes" size={size}>
+                <textarea name="behaviorNotes" rows={2} defaultValue={c.behaviorNotes} />
+              </SheetField>
+              <SheetField k="physicalDescription" size={size}>
+                <textarea name="physicalDescription" rows={3} defaultValue={c.physicalDescription} />
+              </SheetField>
+              <SheetField k="signatureBehavior" size={size}>
+                <input name="signatureBehavior" defaultValue={c.signatureBehavior} />
+              </SheetField>
+              {inLibrary ? (
+                <input type="hidden" name="relationshipNotes" value={c.relationshipNotes} />
+              ) : (
+                <SheetField k="relationshipNotes" size={size}>
+                  <textarea name="relationshipNotes" rows={2} defaultValue={c.relationshipNotes} />
+                </SheetField>
+              )}
+              <SheetField k="continuityRules" size={size} extra="One per line.">
+                <textarea name="continuityRules" rows={3} defaultValue={join(c.continuityRules)} />
+              </SheetField>
+              <Button type="submit" variant="primary">
+                Save character
+              </Button>
+            </ActionForm>
+          </Panel>
+        )}
         <ReferenceViewsPanel
+          firstStep={inLibrary ? 1 : 3}
           slug={slug}
           characterId={c.id}
           name={c.name}
@@ -467,30 +483,6 @@ export default async function CharacterPage({
               )}
             </div>
           </Panel>
-        ) : (
-          <PlayedBy slug={slug} characterId={c.id} name={c.name} actor={playedBy} actors={actorOptions} />
-        )}
-        <AnimatedVersion
-          slug={slug}
-          character={c}
-          likenessFrom={(() => {
-            const from = c.likenessFromId
-              ? data.characters.find((x) => x.id === c.likenessFromId && !x.trashedAt)
-              : undefined;
-            return from ? { id: from.id, name: from.name } : null;
-          })()}
-        />
-        {inLibrary ? (
-          <div className="xl:col-span-2">
-            <UseInProject
-              kind="character"
-              id={c.id}
-              name={c.name}
-              projects={projects}
-              saved={saved}
-              fresh={fresh}
-            />
-          </div>
         ) : null}
         {/* the picture list only once there is something in it (making the first ones is just below) */}
         {pictures.images.length > 0 || pictures.archived.length > 0 ? (
@@ -563,361 +555,371 @@ export default async function CharacterPage({
             </div>
           </Panel>
         ) : null}
-        {likelySame ? null : merge}
-        <div className="xl:col-span-2">
-          <VisualBiblePanel
-            data={data}
-            characterId={c.id}
-            slug={slug}
-            sources={images.sources}
-            models={images.models}
-            views={viewsQuote.views.map((v) => ({
-              id: v.id,
-              label: v.label,
-              state: viewStates[v.id] ?? "missing",
-              url: viewPictures[v.id]?.url ?? null,
-              attemptId: viewPictures[v.id]?.attemptId ?? null,
-              assetId: viewPictures[v.id]?.assetId ?? null,
-              locked: viewLocked[v.id],
-            }))}
-          />
-        </div>
-
-        <Panel
-          title="Reference set: approve and lock"
-          className="xl:col-span-2"
-          actions={
-            <Badge tone={identityLocked ? "pass" : "warn"}>
-              {identityLocked ? "Approved, locked" : "Not locked"}
-            </Badge>
-          }
-        >
-          <div
-            className={
-              identityLocked
-                ? "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-pass/40 bg-pass/10 p-3 text-[12.5px]"
-                : "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-accent/50 bg-accent/5 p-3 text-[12.5px]"
-            }
-            data-testid="identity-lock-box"
-          >
-            <div className="max-w-[70ch] space-y-1">
-              <p className="font-medium">
-                {identityLocked
-                  ? `${c.name}'s reference set is approved and locked.`
-                  : `Happy with these pictures? Approve and lock ${c.name}'s reference set.`}
-              </p>
-              <p className="text-muted">
-                Locking freezes these pictures: every shot keeps using exactly them, and nothing replaces one
-                by accident (a new take, an upload or a merge). It is not needed to make shots, but lock the
-                set before you approve shots so they all match. You can unlock at any time to change a
-                picture.
-              </p>
-            </div>
-            <ActionForm action={setIdentityLocked}>
-              {hidden}
-              <input type="hidden" name="characterId" value={c.id} />
-              <input type="hidden" name="locked" value={String(!identityLocked)} />
-              <Button
-                size="sm"
-                type="submit"
-                variant={identityLocked ? undefined : "primary"}
-                data-testid="identity-lock"
-              >
-                {identityLocked ? "Unlock to change" : "Approve and lock the set"}
-              </Button>
-            </ActionForm>
-          </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-            {REFERENCE_SET_VIEWS.map((v) => {
-              const ref = slots[v.id]?.ref;
-              const asset = slots[v.id]?.asset;
-              const url = asset ? previewUrl(asset) : null;
-              const origin = url ? referenceOrigin(asset) : null;
-              return (
-                <div key={v.id} data-testid={`identity-slot-${v.id}`} className="border border-line p-2">
-                  <div className="mb-1 flex items-center justify-between text-[11px] uppercase tracking-wide text-muted">
-                    {v.label}
-                    {v.id === "front" ? <span className="normal-case text-pass">canonical</span> : null}
-                    {ref?.locked && asset ? <Badge tone="pass">locked</Badge> : null}
-                  </div>
-                  {url ? (
-                    <figure>
-                      <ZoomImage
-                        src={url}
-                        alt={`${c.name}: ${v.label}`}
-                        wrapperClassName="block h-48 w-full rounded-[2px] bg-[#1b1b1e]"
-                        className="h-full w-full object-contain"
-                        caption={`${c.name} · ${v.label}${ref?.locked ? " · locked" : ""}`}
-                      >
-                        <ViewLock slug={slug} characterId={c.id} view={v.id} locked={!!ref?.locked} />
-                      </ZoomImage>
-                      {origin ? (
-                        // a generated reference is never presented as a photograph of the Character
-                        <figcaption
-                          className="mt-0.5 text-[10.5px] text-muted"
-                          data-testid="identity-origin"
-                          data-origin={origin}
-                        >
-                          {referenceOriginLabel(asset)}
-                        </figcaption>
-                      ) : null}
-                    </figure>
-                  ) : (
-                    <FramePlaceholder code={v.id} label="Missing" className="h-48" />
-                  )}
-                  {asset ? (
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      <ViewLock slug={slug} characterId={c.id} view={v.id} locked={!!ref?.locked} />
-                    </div>
-                  ) : null}
-                  {ref?.locked && asset ? null : (
-                    <ActionForm action={uploadIdentityRef} className="mt-2 flex flex-col gap-1">
-                      {hidden}
-                      <input type="hidden" name="characterId" value={c.id} />
-                      <input type="hidden" name="slot" value={v.slot} />
-                      {v.slot === "additional" ? <input type="hidden" name="view" value={v.id} /> : null}
-                      <input type="hidden" name="label" value={v.label} />
-                      <input
-                        data-testid="identity-file"
-                        type="file"
-                        name="file"
-                        accept="image/*"
-                        className="!p-0.5 text-[11px]"
-                      />
-                      <Button data-testid="identity-upload" size="sm" type="submit">
-                        Upload
-                      </Button>
-                    </ActionForm>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </Panel>
-
-        <Panel
-          title={`Looks (${looks.length})`}
-          className="xl:col-span-2"
-          actions={
-            <Link
-              href={`/projects/${slug}/looks#looks-${c.id}`}
-              className="text-[12px] text-accent hover:underline"
-              data-testid="open-looks"
-            >
-              Edit Looks
-            </Link>
-          }
-        >
-          <p className="mb-2 text-[12px] text-muted">
-            A Look is an outfit (wardrobe, hair, makeup, accessories) {c.name} wears in some scenes, with its
-            own pictures. Looks are made and edited on the Looks page, under Characters in the sidebar.
-          </p>
-          {looks.length ? (
-            <ul className="flex flex-wrap gap-2 text-[12.5px]" data-testid="character-looks">
-              {looks.map((l) => (
-                <li
-                  key={l.id}
-                  className="flex items-center gap-1.5 rounded-[3px] border border-line px-2 py-1"
-                >
-                  {l.name}
-                  <Badge tone={l.locked ? "pass" : "warn"}>{l.locked ? "locked" : "open"}</Badge>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-[12px] text-faint">No Look yet.</p>
-          )}
-        </Panel>
-
-        <Panel title={`Continuity Locks (${locks.length})`} className="xl:col-span-2">
-          <div
-            className="mb-3 space-y-1.5 rounded-[3px] border border-line bg-panel2 p-3 text-[12.5px]"
-            data-testid="cl-explainer"
-          >
-            <p className="font-medium">What is a Continuity Lock?</p>
-            <p className="text-muted">
-              A saved, frozen snapshot of how {c.name} looks: the written appearance, the outfit (the Look you
-              choose) and the exact reference pictures, as they are right now. A shot can be pinned to a Lock,
-              so it is always made from that snapshot.
-            </p>
-            <ul className="list-disc space-y-0.5 pl-5 text-muted">
-              <li>
-                <span className="text-fg">Why:</span> later changes here (a new canonical, a remade view, an
-                edited outfit) never change a shot pinned to a Lock, so shots you approved keep matching each
-                other.
-              </li>
-              <li>
-                <span className="text-fg">When:</span> once you are happy with {c.name}&apos;s look and start
-                making and approving shots. While you are still designing the character, you don&apos;t need
-                one.
-              </li>
-              <li>
-                <span className="text-fg">How:</span> choose a Look below and save a Lock; then pin shots to
-                it in Shot Prep. A Lock can&apos;t be edited: to change the look, save a new one and pin the
-                shots you want to it.
-              </li>
-            </ul>
-            <p className="text-[11px] text-faint">
-              {CONTINUITY_LOCK_EXPLANATION} Saving a Lock copies no pictures and makes nothing.
-            </p>
-          </div>
-          <ActionForm
-            action={createCharacterContinuityLock}
-            className="mb-3 flex flex-wrap items-end gap-2 border border-dashed border-line2 p-2"
-          >
-            {hidden}
-            <input type="hidden" name="characterId" value={c.id} />
-            <Field label="Look">
-              <select data-testid="cl-look" name="lookId" defaultValue={looks[0]?.id ?? ""}>
-                {looks.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
-                <option value="">No Look (intentional)</option>
-              </select>
-            </Field>
-            <Field label="Name" className="min-w-[260px] flex-1">
-              <input
-                data-testid="cl-name"
-                name="name"
-                required
-                maxLength={120}
-                defaultValue={`${c.name} — ${looks[0]?.name ?? "No Look"}`}
+        {inLibrary || likelySame ? null : merge}
+        {/* the story side of a Character: its Visual Bible, Looks, Continuity Locks and voices (not an Actor's) */}
+        {inLibrary ? null : (
+          <>
+            <div className="xl:col-span-2">
+              <VisualBiblePanel
+                data={data}
+                characterId={c.id}
+                slug={slug}
+                sources={images.sources}
+                models={images.models}
+                views={viewsQuote.views.map((v) => ({
+                  id: v.id,
+                  label: v.label,
+                  state: viewStates[v.id] ?? "missing",
+                  url: viewPictures[v.id]?.url ?? null,
+                  attemptId: viewPictures[v.id]?.attemptId ?? null,
+                  assetId: viewPictures[v.id]?.assetId ?? null,
+                  locked: viewLocked[v.id],
+                }))}
               />
-            </Field>
-            <Button data-testid="cl-create" type="submit" variant="primary">
-              Create Continuity Lock
-            </Button>
-          </ActionForm>
-          {locks.length === 0 ? (
-            <p data-testid="cl-none" className="text-[12px] text-muted">
-              No Continuity Locks yet. Shots use {c.name}&apos;s current identity references and Looks.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {lockGroups.map((g) => (
-                <div key={g.lookId ?? "none"} data-testid="cl-group" className="space-y-1.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">
-                    {g.title}
-                  </div>
-                  {g.locks.map((l) => (
-                    <ContinuityLockCard key={l.id} lock={l} assets={assetsById} />
+            </div>
+
+            <Panel
+              title="Reference set: approve and lock"
+              className="xl:col-span-2"
+              actions={
+                <Badge tone={identityLocked ? "pass" : "warn"}>
+                  {identityLocked ? "Approved, locked" : "Not locked"}
+                </Badge>
+              }
+            >
+              <div
+                className={
+                  identityLocked
+                    ? "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-pass/40 bg-pass/10 p-3 text-[12.5px]"
+                    : "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-accent/50 bg-accent/5 p-3 text-[12.5px]"
+                }
+                data-testid="identity-lock-box"
+              >
+                <div className="max-w-[70ch] space-y-1">
+                  <p className="font-medium">
+                    {identityLocked
+                      ? `${c.name}'s reference set is approved and locked.`
+                      : `Happy with these pictures? Approve and lock ${c.name}'s reference set.`}
+                  </p>
+                  <p className="text-muted">
+                    Locking freezes these pictures: every shot keeps using exactly them, and nothing replaces
+                    one by accident (a new take, an upload or a merge). It is not needed to make shots, but
+                    lock the set before you approve shots so they all match. You can unlock at any time to
+                    change a picture.
+                  </p>
+                </div>
+                <ActionForm action={setIdentityLocked}>
+                  {hidden}
+                  <input type="hidden" name="characterId" value={c.id} />
+                  <input type="hidden" name="locked" value={String(!identityLocked)} />
+                  <Button
+                    size="sm"
+                    type="submit"
+                    variant={identityLocked ? undefined : "primary"}
+                    data-testid="identity-lock"
+                  >
+                    {identityLocked ? "Unlock to change" : "Approve and lock the set"}
+                  </Button>
+                </ActionForm>
+              </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+                {REFERENCE_SET_VIEWS.map((v) => {
+                  const ref = slots[v.id]?.ref;
+                  const asset = slots[v.id]?.asset;
+                  const url = asset ? previewUrl(asset) : null;
+                  const origin = url ? referenceOrigin(asset) : null;
+                  return (
+                    <div key={v.id} data-testid={`identity-slot-${v.id}`} className="border border-line p-2">
+                      <div className="mb-1 flex items-center justify-between text-[11px] uppercase tracking-wide text-muted">
+                        {v.label}
+                        {v.id === "front" ? <span className="normal-case text-pass">canonical</span> : null}
+                        {ref?.locked && asset ? <Badge tone="pass">locked</Badge> : null}
+                      </div>
+                      {url ? (
+                        <figure>
+                          <ZoomImage
+                            src={url}
+                            alt={`${c.name}: ${v.label}`}
+                            wrapperClassName="block h-48 w-full rounded-[2px] bg-[#1b1b1e]"
+                            className="h-full w-full object-contain"
+                            caption={`${c.name} · ${v.label}${ref?.locked ? " · locked" : ""}`}
+                          >
+                            <ViewLock slug={slug} characterId={c.id} view={v.id} locked={!!ref?.locked} />
+                          </ZoomImage>
+                          {origin ? (
+                            // a generated reference is never presented as a photograph of the Character
+                            <figcaption
+                              className="mt-0.5 text-[10.5px] text-muted"
+                              data-testid="identity-origin"
+                              data-origin={origin}
+                            >
+                              {referenceOriginLabel(asset)}
+                            </figcaption>
+                          ) : null}
+                        </figure>
+                      ) : (
+                        <FramePlaceholder code={v.id} label="Missing" className="h-48" />
+                      )}
+                      {asset ? (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          <ViewLock slug={slug} characterId={c.id} view={v.id} locked={!!ref?.locked} />
+                        </div>
+                      ) : null}
+                      {ref?.locked && asset ? null : (
+                        <ActionForm action={uploadIdentityRef} className="mt-2 flex flex-col gap-1">
+                          {hidden}
+                          <input type="hidden" name="characterId" value={c.id} />
+                          <input type="hidden" name="slot" value={v.slot} />
+                          {v.slot === "additional" ? <input type="hidden" name="view" value={v.id} /> : null}
+                          <input type="hidden" name="label" value={v.label} />
+                          <input
+                            data-testid="identity-file"
+                            type="file"
+                            name="file"
+                            accept="image/*"
+                            className="!p-0.5 text-[11px]"
+                          />
+                          <Button data-testid="identity-upload" size="sm" type="submit">
+                            Upload
+                          </Button>
+                        </ActionForm>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </Panel>
+
+            <Panel
+              title={`Looks (${looks.length})`}
+              className="xl:col-span-2"
+              actions={
+                <Link
+                  href={`/projects/${slug}/looks#looks-${c.id}`}
+                  className="text-[12px] text-accent hover:underline"
+                  data-testid="open-looks"
+                >
+                  Edit Looks
+                </Link>
+              }
+            >
+              <p className="mb-2 text-[12px] text-muted">
+                A Look is an outfit (wardrobe, hair, makeup, accessories) {c.name} wears in some scenes, with
+                its own pictures. Looks are made and edited on the Looks page, under Characters in the
+                sidebar.
+              </p>
+              {looks.length ? (
+                <ul className="flex flex-wrap gap-2 text-[12.5px]" data-testid="character-looks">
+                  {looks.map((l) => (
+                    <li
+                      key={l.id}
+                      className="flex items-center gap-1.5 rounded-[3px] border border-line px-2 py-1"
+                    >
+                      {l.name}
+                      <Badge tone={l.locked ? "pass" : "warn"}>{l.locked ? "locked" : "open"}</Badge>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[12px] text-faint">No Look yet.</p>
+              )}
+            </Panel>
+
+            <Panel title={`Continuity Locks (${locks.length})`} className="xl:col-span-2">
+              <div
+                className="mb-3 space-y-1.5 rounded-[3px] border border-line bg-panel2 p-3 text-[12.5px]"
+                data-testid="cl-explainer"
+              >
+                <p className="font-medium">What is a Continuity Lock?</p>
+                <p className="text-muted">
+                  A saved, frozen snapshot of how {c.name} looks: the written appearance, the outfit (the Look
+                  you choose) and the exact reference pictures, as they are right now. A shot can be pinned to
+                  a Lock, so it is always made from that snapshot.
+                </p>
+                <ul className="list-disc space-y-0.5 pl-5 text-muted">
+                  <li>
+                    <span className="text-fg">Why:</span> later changes here (a new canonical, a remade view,
+                    an edited outfit) never change a shot pinned to a Lock, so shots you approved keep
+                    matching each other.
+                  </li>
+                  <li>
+                    <span className="text-fg">When:</span> once you are happy with {c.name}&apos;s look and
+                    start making and approving shots. While you are still designing the character, you
+                    don&apos;t need one.
+                  </li>
+                  <li>
+                    <span className="text-fg">How:</span> choose a Look below and save a Lock; then pin shots
+                    to it in Shot Prep. A Lock can&apos;t be edited: to change the look, save a new one and
+                    pin the shots you want to it.
+                  </li>
+                </ul>
+                <p className="text-[11px] text-faint">
+                  {CONTINUITY_LOCK_EXPLANATION} Saving a Lock copies no pictures and makes nothing.
+                </p>
+              </div>
+              <ActionForm
+                action={createCharacterContinuityLock}
+                className="mb-3 flex flex-wrap items-end gap-2 border border-dashed border-line2 p-2"
+              >
+                {hidden}
+                <input type="hidden" name="characterId" value={c.id} />
+                <Field label="Look">
+                  <select data-testid="cl-look" name="lookId" defaultValue={looks[0]?.id ?? ""}>
+                    {looks.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                    <option value="">No Look (intentional)</option>
+                  </select>
+                </Field>
+                <Field label="Name" className="min-w-[260px] flex-1">
+                  <input
+                    data-testid="cl-name"
+                    name="name"
+                    required
+                    maxLength={120}
+                    defaultValue={`${c.name} — ${looks[0]?.name ?? "No Look"}`}
+                  />
+                </Field>
+                <Button data-testid="cl-create" type="submit" variant="primary">
+                  Create Continuity Lock
+                </Button>
+              </ActionForm>
+              {locks.length === 0 ? (
+                <p data-testid="cl-none" className="text-[12px] text-muted">
+                  No Continuity Locks yet. Shots use {c.name}&apos;s current identity references and Looks.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {lockGroups.map((g) => (
+                    <div key={g.lookId ?? "none"} data-testid="cl-group" className="space-y-1.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                        {g.title}
+                      </div>
+                      {g.locks.map((l) => (
+                        <ContinuityLockCard key={l.id} lock={l} assets={assetsById} />
+                      ))}
+                    </div>
                   ))}
                 </div>
-              ))}
-            </div>
-          )}
-        </Panel>
+              )}
+            </Panel>
 
-        <Panel title={`Voice profiles (${voices.length})`} className="xl:col-span-2">
-          <p className="mb-3 text-muted">Data model only — no voice provider is connected yet.</p>
-          <div className="space-y-3">
-            {[...voices, null].map((v) => (
-              <details
-                key={v?.id ?? "new"}
-                className={v ? "border border-line" : "border border-dashed border-line2"}
-              >
-                <summary className="flex items-center justify-between px-3 py-2">
-                  <span className={v ? "font-medium" : "text-muted"}>
-                    {v ? v.name : "+ New voice profile"}
-                  </span>
-                  {v ? (
-                    <span className="flex gap-1.5">
-                      <Badge>{v.locale}</Badge>
-                      <Badge>{v.provider}</Badge>
-                      {v.locked ? <Badge tone="pass">locked</Badge> : null}
-                    </span>
-                  ) : null}
-                </summary>
-                <div className="border-t border-line p-3">
-                  <ActionForm action={saveVoiceProfile} className="grid grid-cols-2 gap-3">
-                    {hidden}
-                    <input type="hidden" name="characterId" value={c.id} />
-                    {v ? <input type="hidden" name="id" value={v.id} /> : null}
-                    <Field label="Name">
-                      <input name="name" defaultValue={v?.name ?? ""} required disabled={v?.locked} />
-                    </Field>
-                    <Field label="Accent">
-                      <input name="accent" defaultValue={v?.accent ?? ""} disabled={v?.locked} />
-                    </Field>
-                    <Field label="Language">
-                      <input name="language" defaultValue={v?.language ?? "ja"} disabled={v?.locked} />
-                    </Field>
-                    <Field label="Locale">
-                      <input name="locale" defaultValue={v?.locale ?? ""} disabled={v?.locked} />
-                    </Field>
-                    <Field label="Provider">
-                      <input
-                        name="provider"
-                        defaultValue={v?.provider ?? "unassigned"}
-                        disabled={v?.locked}
-                      />
-                    </Field>
-                    <Field label="Provider voice id">
-                      <input
-                        name="providerVoiceId"
-                        defaultValue={v?.providerVoiceId ?? ""}
-                        disabled={v?.locked}
-                      />
-                    </Field>
-                    <Field label="Description" className="col-span-2">
-                      <textarea
-                        name="description"
-                        rows={2}
-                        defaultValue={v?.description ?? ""}
-                        disabled={v?.locked}
-                      />
-                    </Field>
-                    <Field label="Pitch notes">
-                      <input name="pitchNotes" defaultValue={v?.pitchNotes ?? ""} disabled={v?.locked} />
-                    </Field>
-                    <Field label="Timbre notes">
-                      <input name="timbreNotes" defaultValue={v?.timbreNotes ?? ""} disabled={v?.locked} />
-                    </Field>
-                    <Field label="Speaking style">
-                      <input
-                        name="speakingStyle"
-                        defaultValue={v?.speakingStyle ?? ""}
-                        disabled={v?.locked}
-                      />
-                    </Field>
-                    <Field label="Emotional range">
-                      <input
-                        name="emotionalRange"
-                        defaultValue={v?.emotionalRange ?? ""}
-                        disabled={v?.locked}
-                      />
-                    </Field>
-                    <Field label="Pronunciation rules" hint="One per line" className="col-span-2">
-                      <textarea
-                        name="pronunciationRules"
-                        rows={2}
-                        defaultValue={join(v?.pronunciationRules ?? [])}
-                        disabled={v?.locked}
-                      />
-                    </Field>
-                    {!v?.locked ? (
-                      <div className="col-span-2">
-                        <Button type="submit" variant="primary">
-                          {v ? "Save voice" : "Create voice"}
-                        </Button>
-                      </div>
-                    ) : null}
-                  </ActionForm>
-                  {v ? (
-                    <ActionForm action={setVoiceLocked} className="mt-2">
-                      {hidden}
-                      <input type="hidden" name="id" value={v.id} />
-                      <input type="hidden" name="locked" value={String(!v.locked)} />
-                      <Button type="submit">{v.locked ? "Unlock voice" : "Lock voice"}</Button>
-                    </ActionForm>
-                  ) : null}
-                </div>
-              </details>
-            ))}
-          </div>
-        </Panel>
+            <Panel title={`Voice profiles (${voices.length})`} className="xl:col-span-2">
+              <p className="mb-3 text-muted">Data model only — no voice provider is connected yet.</p>
+              <div className="space-y-3">
+                {[...voices, null].map((v) => (
+                  <details
+                    key={v?.id ?? "new"}
+                    className={v ? "border border-line" : "border border-dashed border-line2"}
+                  >
+                    <summary className="flex items-center justify-between px-3 py-2">
+                      <span className={v ? "font-medium" : "text-muted"}>
+                        {v ? v.name : "+ New voice profile"}
+                      </span>
+                      {v ? (
+                        <span className="flex gap-1.5">
+                          <Badge>{v.locale}</Badge>
+                          <Badge>{v.provider}</Badge>
+                          {v.locked ? <Badge tone="pass">locked</Badge> : null}
+                        </span>
+                      ) : null}
+                    </summary>
+                    <div className="border-t border-line p-3">
+                      <ActionForm action={saveVoiceProfile} className="grid grid-cols-2 gap-3">
+                        {hidden}
+                        <input type="hidden" name="characterId" value={c.id} />
+                        {v ? <input type="hidden" name="id" value={v.id} /> : null}
+                        <Field label="Name">
+                          <input name="name" defaultValue={v?.name ?? ""} required disabled={v?.locked} />
+                        </Field>
+                        <Field label="Accent">
+                          <input name="accent" defaultValue={v?.accent ?? ""} disabled={v?.locked} />
+                        </Field>
+                        <Field label="Language">
+                          <input name="language" defaultValue={v?.language ?? "ja"} disabled={v?.locked} />
+                        </Field>
+                        <Field label="Locale">
+                          <input name="locale" defaultValue={v?.locale ?? ""} disabled={v?.locked} />
+                        </Field>
+                        <Field label="Provider">
+                          <input
+                            name="provider"
+                            defaultValue={v?.provider ?? "unassigned"}
+                            disabled={v?.locked}
+                          />
+                        </Field>
+                        <Field label="Provider voice id">
+                          <input
+                            name="providerVoiceId"
+                            defaultValue={v?.providerVoiceId ?? ""}
+                            disabled={v?.locked}
+                          />
+                        </Field>
+                        <Field label="Description" className="col-span-2">
+                          <textarea
+                            name="description"
+                            rows={2}
+                            defaultValue={v?.description ?? ""}
+                            disabled={v?.locked}
+                          />
+                        </Field>
+                        <Field label="Pitch notes">
+                          <input name="pitchNotes" defaultValue={v?.pitchNotes ?? ""} disabled={v?.locked} />
+                        </Field>
+                        <Field label="Timbre notes">
+                          <input
+                            name="timbreNotes"
+                            defaultValue={v?.timbreNotes ?? ""}
+                            disabled={v?.locked}
+                          />
+                        </Field>
+                        <Field label="Speaking style">
+                          <input
+                            name="speakingStyle"
+                            defaultValue={v?.speakingStyle ?? ""}
+                            disabled={v?.locked}
+                          />
+                        </Field>
+                        <Field label="Emotional range">
+                          <input
+                            name="emotionalRange"
+                            defaultValue={v?.emotionalRange ?? ""}
+                            disabled={v?.locked}
+                          />
+                        </Field>
+                        <Field label="Pronunciation rules" hint="One per line" className="col-span-2">
+                          <textarea
+                            name="pronunciationRules"
+                            rows={2}
+                            defaultValue={join(v?.pronunciationRules ?? [])}
+                            disabled={v?.locked}
+                          />
+                        </Field>
+                        {!v?.locked ? (
+                          <div className="col-span-2">
+                            <Button type="submit" variant="primary">
+                              {v ? "Save voice" : "Create voice"}
+                            </Button>
+                          </div>
+                        ) : null}
+                      </ActionForm>
+                      {v ? (
+                        <ActionForm action={setVoiceLocked} className="mt-2">
+                          {hidden}
+                          <input type="hidden" name="id" value={v.id} />
+                          <input type="hidden" name="locked" value={String(!v.locked)} />
+                          <Button type="submit">{v.locked ? "Unlock voice" : "Lock voice"}</Button>
+                        </ActionForm>
+                      ) : null}
+                    </div>
+                  </details>
+                ))}
+              </div>
+            </Panel>
+          </>
+        )}
       </div>
     </div>
   );

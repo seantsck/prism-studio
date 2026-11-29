@@ -39,7 +39,10 @@ export function ReferenceViewsPanel({
   activeInProject,
   photoUpload,
   photoPreviews = [],
+  firstStep = 3,
 }: {
+  /** the photos' step number on the page (1 on an Actor's page, which has no sheet before it) */
+  firstStep?: number;
   slug: string;
   characterId: string;
   name: string;
@@ -91,7 +94,7 @@ export function ReferenceViewsPanel({
           data-testid="reference-plan"
         >
           <div className="space-y-1">
-            <div className="font-medium">3. Photos (optional, best for a real face)</div>
+            <div className="font-medium">{firstStep}. Photos (optional, best for a real face)</div>
             <p className="text-muted">
               {low} to {high} photos: face large, sharp and evenly lit; front, 3/4 and side; one full body. No
               sunglasses, filters or group shots.
@@ -181,6 +184,7 @@ export function ReferenceViewsPanel({
           </div>
 
           <ViewChecklist
+            step={firstStep + 1}
             slug={slug}
             characterId={characterId}
             views={quote.views.map((v) => ({
