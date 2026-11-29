@@ -3,6 +3,10 @@
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { planActorFrom } from "@/domain/character-library";
+import { MAX_ART_STYLE_CHARS } from "@/domain/generation/subject-image";
+import { characterSchema } from "@/domain/schemas";
+import { redirect } from "next/navigation";
+import { keepInLibrary } from "./character-library";
 import type { Character, ProjectData } from "@/domain/schemas";
 import { CharacterLibraryUnavailableError } from "@/data/repository";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
@@ -112,6 +116,63 @@ async function unlinkActor_impl(form: FormData) {
   revalidatePath(`/projects/${slug}`, "layout");
   revalidatePath("/", "layout");
   return { ok: true as const, message: `${character.name} is played by no actor now. Its pictures stay.` };
+}
+
+/**
+ * The home page's "Create a character": a Character of one of the creator's projects, optionally played by an Actor
+ * (its reference pictures are copied in, as "Played by" does) and drawn in an art style (an anime version). Nothing is
+ * generated (free); its page opens, where its pictures are made at the price shown.
+ */
+async function createCharacter_impl(form: FormData) {
+  const slug = str(form, "projectSlug");
+  if (!slug) throw new UserFacingError("Choose which project the character is in.");
+  const data = await requireProjectFresh(slug);
+  if (data.project.purpose === "library") throw new UserFacingError("Choose one of your projects.");
+  const name = str(form, "name").slice(0, 120);
+  if (!name) throw new UserFacingError("Give the character a name.");
+  const style = str(form, "style").slice(0, MAX_ART_STYLE_CHARS);
+  const actorId = str(form, "actorId");
+  const found = actorId ? await libraryActor(actorId) : null;
+  const at = new Date().toISOString();
+  const character = characterSchema.parse({
+    id: randomUUID(),
+    projectId: data.project.id,
+    name,
+    role: str(form, "role").slice(0, 200),
+    description: str(form, "description").slice(0, 4000),
+    personality: "",
+    behaviorNotes: "",
+    physicalDescription: found?.actor.physicalDescription ?? "",
+    continuityRules: [],
+    signatureBehavior: "",
+    relationshipNotes: "",
+    ...(style ? { artStyle: style } : {}),
+    ...(found ? { actorId: found.actor.id } : {}),
+    createdAt: at,
+    updatedAt: at,
+  });
+  try {
+    await (await getRepo()).upsert(data.project.id, "characters", character);
+  } catch (err) {
+    if ((err as { code?: string }).code === UNDEFINED_COLUMN) throw new UserFacingError(NEEDS_0071);
+    throw err;
+  }
+  await keepInLibrary(data.project.id, [character.id]);
+  if (found)
+    await copyActorReferences(
+      await requireProjectFresh(slug),
+      character.id,
+      found.library,
+      found.actor.id,
+      await signedInUser(),
+    );
+  revalidatePath("/", "layout");
+  revalidatePath(`/projects/${slug}`, "layout");
+  redirect(`/projects/${slug}/characters/${character.id}`);
+}
+
+export async function createCharacter(form: FormData): Promise<ActionResult> {
+  return runAction(() => createCharacter_impl(form), { name: "createCharacter" });
 }
 
 export async function makeActorFrom(form: FormData): Promise<ActionResult> {
