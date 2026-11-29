@@ -277,7 +277,11 @@ export async function coverArtState(data: ProjectData, userId: string | null) {
     )?.editSourceAssetId;
     if (t.editOf && typeof source === "string") t.editOf.number = numberOf.get(source) ?? null;
   }
-  const cover = currentCover(data);
+  // the cover chosen; with none chosen yet, the newest cover made stands in (shown with its title, its title design and
+  // edit tools ready): saving its design or choosing it makes it the cover
+  const chosen = currentCover(data);
+  const newestMade = takes.find((t) => t.status === "succeeded" && t.assetId)?.assetId;
+  const cover = chosen ?? (newestMade ? (assets.get(newestMade) ?? null) : null);
   // editing the cover: each engine that can edit, priced for this cover's shape and cast
   const coverView = cover
     ? views.find((v) => v.attempt.status === "succeeded" && v.outputs.some((o) => o.asset.id === cover.id))
@@ -317,6 +321,8 @@ export async function coverArtState(data: ProjectData, userId: string | null) {
     cover: cover
       ? {
           assetId: cover.id,
+          /** false: no cover chosen yet, this is the newest one made, shown until one is chosen */
+          chosen: chosen?.id === cover.id,
           url: previewUrl(cover),
           width: cover.width,
           height: cover.height,
