@@ -2414,8 +2414,14 @@ test("ZM: cover art: shape chosen, priced and confirmed, made without lettering,
   await cover.getByTestId("cover-make").click();
   await confirm.getByTestId("cover-go").click();
 
+  // while it is made, the big box shows the take being drawn, with how far along it is
+  const making = cover.getByTestId("cover-making");
+  await expect(making).toBeVisible({ timeout: 30_000 });
+  await expect(making.getByTestId("cover-making-percent")).toHaveText(/^\d{1,2}%$/);
+  await expect(making.getByTestId("cover-making-stage")).not.toBeEmpty();
   const take = cover.getByTestId("cover-take").first();
   await expect(take).toHaveAttribute("data-status", "succeeded", { timeout: 90_000 });
+  await expect(making).toHaveCount(0, { timeout: 30_000 });
   await expect(take).toContainText(`#1 · ${ratio}`);
   await take.getByTestId("cover-use").click();
   const current = cover.getByTestId("cover-current");
