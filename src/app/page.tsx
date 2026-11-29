@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { ProjectActions } from "@/components/projects/project-actions";
-import { loadLibrary, loadLocationLibrary, type LibraryCharacter } from "@/server/character-library";
+import {
+  charactersPlayedByActors,
+  loadLibrary,
+  loadLocationLibrary,
+  type LibraryCharacter,
+} from "@/server/character-library";
 import { purgeExpiredProjects } from "@/server/trash";
 import { TrashedProjectActions } from "@/components/projects/project-actions";
 import { trashDaysLeft } from "@/domain/trash";
@@ -72,7 +77,10 @@ export default async function HomePage({
   const projects = all.filter((p) => !archive.ids.has(p.id));
   // Actors (made on their own: photos and views) and the Characters of the projects (a role in a story)
   const actors = library.characters.filter((c) => c.actor);
-  const characters = library.characters.filter((c) => !c.actor);
+  const characters = [
+    ...library.characters.filter((c) => !c.actor),
+    ...(await charactersPlayedByActors(library.characters)),
+  ];
   // each project's finished cover (the picture with its title design) on its card
   const pictures = await repo.coverPictures();
   const coverOf = (p: Project) => {

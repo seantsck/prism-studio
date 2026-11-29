@@ -46,29 +46,63 @@ export async function loadLibrary(): Promise<{ characters: LibraryCharacter[]; a
     const data = loaded.get(e.projectId);
     const c = data?.characters.find((x) => x.id === e.characterId);
     if (!data || !c || c.trashedAt) continue; // a Character in the Trash is out of the library until restored
-    const plan = planCharacterCopy(data, c.id, data, randomUUID, e.savedAt);
-    const canonical = canonicalRefOf(data, c.id);
-    const thumb =
-      data.assets.find((a) => a.id === canonical?.assetId) ??
-      data.assets.find(
-        (a) => a.id === data.identityRefs.find((r) => r.characterId === c.id && r.assetId)?.assetId,
-      );
-    characters.push({
-      characterId: c.id,
-      name: c.name,
-      role: c.role,
-      description: c.description || c.physicalDescription,
-      projectId: data.project.id,
-      projectSlug: slug,
-      projectTitle: data.project.title,
-      actor: library.has(data.project.id),
-      thumbUrl: previewUrl(thumb),
-      pictures: plan.assets.filter((a) => a.from.objectPath).length,
-      looks: plan.looks.length,
-      savedAt: e.savedAt,
-    });
+    characters.push(libraryCharacterOf(data, c, slug, library.has(data.project.id), e.savedAt));
   }
   return { characters, available };
+}
+
+function libraryCharacterOf(
+  data: ProjectData,
+  c: ProjectData["characters"][number],
+  slug: string,
+  actor: boolean,
+  savedAt: string,
+): LibraryCharacter {
+  const plan = planCharacterCopy(data, c.id, data, randomUUID, savedAt);
+  const canonical = canonicalRefOf(data, c.id);
+  const thumb =
+    data.assets.find((a) => a.id === canonical?.assetId) ??
+    data.assets.find(
+      (a) => a.id === data.identityRefs.find((r) => r.characterId === c.id && r.assetId)?.assetId,
+    );
+  return {
+    characterId: c.id,
+    name: c.name,
+    role: c.role,
+    description: c.description || c.physicalDescription,
+    projectId: data.project.id,
+    projectSlug: slug,
+    projectTitle: data.project.title,
+    actor,
+    thumbUrl: previewUrl(thumb),
+    pictures: plan.assets.filter((a) => a.from.objectPath).length,
+    looks: plan.looks.length,
+    savedAt,
+  };
+}
+
+/**
+ * The Characters of the projects played by one of the library's Actors that are not in the library themselves (added
+ * from the library before such Characters were kept there): they are the creator's characters all the same.
+ */
+export async function charactersPlayedByActors(
+  listed: readonly LibraryCharacter[],
+): Promise<LibraryCharacter[]> {
+  const repo = await getRepo();
+  const have = new Set(listed.map((c) => c.characterId));
+  const loaded = new Map<string, ProjectData | null>();
+  const out: LibraryCharacter[] = [];
+  for (const actor of listed.filter((c) => c.actor))
+    for (const p of await repo.charactersPlayedBy(actor.characterId)) {
+      if (have.has(p.characterId)) continue;
+      if (!loaded.has(p.projectSlug)) loaded.set(p.projectSlug, await repo.loadProject(p.projectSlug));
+      const data = loaded.get(p.projectSlug);
+      const c = data?.characters.find((x) => x.id === p.characterId && !x.trashedAt);
+      if (!data || !c) continue;
+      have.add(c.id);
+      out.push(libraryCharacterOf(data, c, p.projectSlug, false, c.createdAt));
+    }
+  return out;
 }
 
 /** Copies pictures' bytes into the target project's own storage and returns the new asset rows (and what to undo). */
@@ -136,6 +170,8 @@ export async function copyIntoProject(
   };
   await copyPlanIntoProject(target, played, userId);
   await copyActorReferences(target, played.character.id, source, characterId, userId);
+  // one of the creator's characters: listed on the home page with its story
+  await keepInLibrary(target.project.id, [played.character.id]);
   return played;
 }
 

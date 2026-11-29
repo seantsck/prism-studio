@@ -149,8 +149,8 @@ export function isFromActor(ref: Pick<IdentityRef, "metadata">): boolean {
  * The references of a Character played by an Actor that are copies of the Actor's own pictures sitting in the
  * Character's OWN set (an Actor added from the library used to be copied in whole): views, photos. They are the
  * Actor's, so they are handed back as references the Actor lends (tagged with their view, unlocked, out of the
- * Character's slots), which leaves the Character's own set blank, to be made in its own style. Nothing is deleted.
- * Visual Bible roles (canonical identity, cutouts …) are left where they are.
+ * Character's slots, out of its Visual Bible), which leaves the Character's own set blank, to be made in its own
+ * style. Nothing is deleted.
  */
 export function planActorHandBack(
   data: ProjectData,
@@ -160,7 +160,6 @@ export function planActorHandBack(
   const assets = new Map(data.assets.map((a) => [a.id, a]));
   return data.identityRefs.flatMap((r) => {
     if (r.characterId !== characterId || !r.assetId || isFromActor(r) || isBorrowed(r)) return [];
-    if ((r.metadata as { visualRole?: unknown }).visualRole != null) return [];
     const copied = (
       assets.get(r.assetId)?.metadata as { copiedFrom?: { projectId?: unknown; assetId?: unknown } }
     )?.copiedFrom;

@@ -6,6 +6,7 @@ import { userPrice } from "@/domain/pricing/user-price";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
 import { getGenerationRepo } from "./generation";
+import { handBackActorCopies } from "./actor-copies";
 import { requireProjectFresh } from "./repo";
 import { hasOwnPhotos, prepareReferenceView } from "./reference-views";
 import { VIEWS_KEY_PREFIX, viewSlots } from "./auto-add-views";
@@ -24,7 +25,10 @@ const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 async function makeReferenceViews_impl(form: FormData) {
   const slug = str(form, "projectSlug");
   const user = await requireUser();
-  const data = await requireProjectFresh(slug);
+  let data = await requireProjectFresh(slug);
+  // a Character played by an Actor: copies of the Actor's pictures in its own set go back to the Actor first, so its
+  // own views are made fresh (from the Actor's) into empty slots
+  if (await handBackActorCopies(data, str(form, "characterId"))) data = await requireProjectFresh(slug);
   const character = data.characters.find((c) => c.id === str(form, "characterId"));
   if (!character) throw new UserFacingError("That character is not in this project.");
   const viewIds = [...new Set(str(form, "views").split(",").filter(Boolean))];

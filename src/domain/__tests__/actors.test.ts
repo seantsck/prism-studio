@@ -151,7 +151,7 @@ describe("Actors", () => {
 });
 
 describe("Copies of an Actor's pictures in a Character's own set", () => {
-  it("are handed back as the Actor's lent references (by view, unlocked, out of the slots); its own set is blank", () => {
+  it("are handed back as the Actor's lent references (by view, unlocked, out of the slots and the Visual Bible)", () => {
     const drama = seed();
     const sean = drama.characters.find((c) => c.name === "Sean")!;
     const libraryId = ids();
@@ -215,13 +215,14 @@ describe("Copies of an Actor's pictures in a Character's own set", () => {
       },
     );
     const back = planActorHandBack(drama, sean.id, { id: actorId, name: "Sean", projectId: libraryId });
-    // the three copies only: not the creator's own photo, not the Visual Bible's canonical picture
-    expect(back.map((r) => r.assetId)).toEqual([front.id, half.id, photo.id]);
-    expect(back.map((r) => actorViewOf(r))).toEqual(["front", "half_body", null]);
+    // the four copies only (the Visual Bible's copy of the actor's canonical picture too), not the creator's own photo
+    expect(back.map((r) => r.assetId)).toEqual([front.id, half.id, photo.id, canonical.id]);
+    expect(back.map((r) => actorViewOf(r))).toEqual(["front", "half_body", null, null]);
     expect(back.every((r) => r.slot === "additional" && !r.locked && isFromActor(r))).toBe(true);
     expect(back.map((r) => r.label)).toEqual([
       "Sean (actor): Front",
       "Sean (actor): Half body",
+      "Sean (actor): photo",
       "Sean (actor): photo",
     ]);
     // the same references, changed in place: nothing new, nothing deleted
