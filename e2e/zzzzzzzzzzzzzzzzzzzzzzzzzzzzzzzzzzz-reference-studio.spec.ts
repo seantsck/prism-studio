@@ -2035,7 +2035,7 @@ test("ZG: the views are made with the engine picked beside them, and what is add
   await expect(step4Front.getByTestId("reference-view-use-newer-button")).toBeVisible({ timeout: 90_000 });
   await expect(step4Front).toHaveAttribute("data-state", "in_set");
   const before = await step4Front.getByTestId("reference-view-picture").getAttribute("src");
-  page.once("dialog", (d) => void d.accept());
+  // no confirmation: the old picture stays among the Generations, one click away
   await step4Front.getByTestId("reference-view-use-newer-button").click();
   await expect(step4Front.getByTestId("reference-view-use-newer-button")).toHaveCount(0, { timeout: 30_000 });
   const after = await step4Front.getByTestId("reference-view-picture").getAttribute("src");
@@ -2049,7 +2049,6 @@ test("ZG: the views are made with the engine picked beside them, and what is add
   await options.getByTestId("reference-view-take").getByTestId("zoom-open").click();
   const zoom = page.getByTestId("zoom-dialog");
   await expect(zoom.getByTestId("zoom-image")).toBeVisible();
-  page.once("dialog", (d) => void d.accept());
   await zoom.getByTestId("reference-view-take-use").click();
   await expect
     .poll(async () => step4Front.getByTestId("reference-view-picture").getAttribute("src"), {
@@ -2068,7 +2067,6 @@ test("ZG: the views are made with the engine picked beside them, and what is add
   // canonical identity follows it (the old picture leaves the set and the Visual Bible)
   const replace = step4Front.getByTestId("reference-view-use-newer-button");
   await expect(replace).toHaveText("Replace with the new take");
-  page.once("dialog", (d) => void d.accept());
   await replace.click();
   await expect
     .poll(async () => step4Front.getByTestId("reference-view-picture").getAttribute("src"), {
@@ -2078,7 +2076,6 @@ test("ZG: the views are made with the engine picked beside them, and what is add
   await expect(step4Front.getByTestId("reference-view-lock")).toHaveAttribute("data-locked", "1");
   await expect(page.getByTestId("vb-canonical-image")).toHaveAttribute("src", after!);
   // "Use & lock" on the other take (the earlier front): in, locked, and the canonical follows
-  page.once("dialog", (d) => void d.accept());
   await step4Front.getByTestId("reference-view-take-use-lock").first().click();
   await expect
     .poll(async () => step4Front.getByTestId("reference-view-picture").getAttribute("src"), {
@@ -2087,6 +2084,17 @@ test("ZG: the views are made with the engine picked beside them, and what is add
     .toBe(before);
   await expect(step4Front.getByTestId("reference-view-lock")).toHaveAttribute("data-locked", "1");
   await expect(page.getByTestId("vb-canonical-image")).toHaveAttribute("src", before!);
+  // straight from the Generations: the other front take goes into the front view, locked, the canonical with it
+  const gen = page.locator(`[data-testid="character-picture"]:has([data-testid="picture-use-lock"])`);
+  const frontGen = gen.filter({ hasText: "Use & lock as front" }).first();
+  await frontGen.getByTestId("picture-use-lock").click();
+  await expect
+    .poll(async () => step4Front.getByTestId("reference-view-picture").getAttribute("src"), {
+      timeout: 30_000,
+    })
+    .toBe(after);
+  await expect(step4Front.getByTestId("reference-view-lock")).toHaveAttribute("data-locked", "1");
+  await expect(page.getByTestId("vb-canonical-image")).toHaveAttribute("src", after!);
 
   // any picture opens large; from there it can become the front view (the canonical)
   const tqRow = page.locator('[data-testid="reference-view"][data-view="three_quarter"]');
@@ -2190,7 +2198,6 @@ test("ZH: a character added to the story is merged into the script's character o
   await keptFront.getByTestId("reference-view-pick").check();
   await page.getByTestId("reference-views-make").click();
   await expect(keptFront.getByTestId("reference-view-use-newer-button")).toBeVisible({ timeout: 60_000 });
-  page.once("dialog", (d) => void d.accept());
   await keptFront.getByTestId("reference-view-use-newer-button").click();
   await expect(keptFront.getByTestId("reference-view-use-newer-button")).toHaveCount(0, { timeout: 30_000 });
   await page.reload();
@@ -2985,4 +2992,25 @@ test("ZW: the Character bible and the story Bible save as you type, and the last
   await expect(page.getByTestId("autosave-saved").first()).toBeVisible({ timeout: 15_000 });
   await page.reload();
   await expect(visual).toHaveValue("Hand-drawn watercolour, soft daylight.", { timeout: 30_000 });
+});
+
+test("ZX: with the browser's dialogs blocked, a confirmation is asked in the page instead of doing nothing", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await newStoryCharacter(page, "Temp Extra", "A passer-by in a grey coat.");
+  // no dialog handler: the browser answers "no" at once, as when the creator blocked this page's dialogs
+  await page.getByTestId("subject-delete-go").click();
+  const ask = page.getByTestId("action-confirm");
+  await expect(ask).toBeVisible({ timeout: 10_000 });
+  await expect(ask).toContainText("Move Temp Extra to the Trash?");
+  await ask.getByTestId("action-confirm-cancel").click();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Temp Extra", exact: true })).toBeVisible();
+  // asked again and confirmed in the page: it goes to the Trash
+  await page.getByTestId("subject-delete-go").click();
+  await page.getByTestId("action-confirm").getByTestId("action-confirm-yes").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Temp Extra", exact: true })).toHaveCount(0, {
+    timeout: 30_000,
+  });
 });
