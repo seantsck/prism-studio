@@ -40,10 +40,13 @@ export function ReferenceViewsPanel({
   photoUpload,
   photoPreviews = [],
   firstStep = 3,
+  title = "Reference pictures",
   fromActor = null,
 }: {
   /** the photos' step number on the page (1 on an Actor's page, which has no sheet before it) */
+  /** the number of its first inner step (0: its inner steps are not numbered, the page numbers its sections) */
   firstStep?: number;
+  title?: string;
   /** played by an Actor: its views start from the Actor's locked references (shown above), not from photos */
   fromActor?: { name: string; views: number; style: string } | null;
   slug: string;
@@ -85,7 +88,7 @@ export function ReferenceViewsPanel({
   return (
     <div id="reference-views" className="scroll-mt-4 xl:col-span-2">
       <Panel
-        title="Reference pictures"
+        title={title}
         actions={
           <Link href={studioHref} className="text-[12px] text-accent hover:underline">
             Open the Reference Studio
@@ -100,19 +103,21 @@ export function ReferenceViewsPanel({
             {fromActor ? (
               <div className="space-y-1" data-testid="reference-from-actor">
                 <div className="font-medium">
-                  {firstStep}. From {fromActor.name}&apos;s references
+                  {firstStep ? `${firstStep}. ` : ""}From {fromActor.name}&apos;s references
                 </div>
                 <p className="text-muted">
                   {!fromActor.views
                     ? `${fromActor.name} has no reference views yet: make them on ${fromActor.name}'s page first, so each view here is redrawn from the matching one.`
                     : fromActor.style
                       ? `Each view starts from ${fromActor.name}'s matching locked reference above, redrawn as ${fromActor.style}. No photos are needed.`
-                      : `Each view starts from ${fromActor.name}'s matching locked reference above. No art style is set yet, so they would be made as photographs: write one under "Art style" at the top first.`}
+                      : `Each view starts from ${fromActor.name}'s matching locked reference above, drawn as the Character bible describes (its Art style is empty, so as photographs).`}
                 </p>
               </div>
             ) : (
               <>
-                <div className="font-medium">{firstStep}. Photos (optional, best for a real face)</div>
+                <div className="font-medium">
+                  {firstStep ? `${firstStep}. ` : ""}Photos (optional, best for a real face)
+                </div>
                 <p className="text-muted">
                   {low} to {high} photos: face large, sharp and evenly lit; front, 3/4 and side; one full
                   body. No sunglasses, filters or group shots.
@@ -167,21 +172,18 @@ export function ReferenceViewsPanel({
               <div className="font-medium">Which engine?</div>
               <ul className="space-y-1.5">
                 {[...engines]
-                  .sort((a, b) => Number(b.available) - Number(a.available))
+                  // the suggested engine first, then the others that can be used
+                  .sort(
+                    (a, b) =>
+                      Number(b.value === suggestedEngine) - Number(a.value === suggestedEngine) ||
+                      Number(b.available) - Number(a.available),
+                  )
                   .map((e) => {
                     const note = VIEW_ENGINE_NOTES[e.value] ?? (e.paid ? null : TEST_ENGINE_NOTE);
                     if (!note) return null;
-                    return (
-                      <li
-                        key={e.value}
-                        className={cn(
-                          "rounded-[3px] border px-2 py-1",
-                          e.value === quote.model ? "border-accent/60 bg-accent/5" : "border-line",
-                          !e.available && "opacity-60",
-                        )}
-                        data-testid="reference-engine"
-                        data-engine={e.value}
-                      >
+                    const chosen = e.value === quote.model;
+                    const card = (
+                      <>
                         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                           <span className="font-medium">
                             {e.label}
@@ -195,6 +197,35 @@ export function ReferenceViewsPanel({
                         {!e.available ? (
                           <p className="text-[11px] text-warn">Not available: {e.unavailable}.</p>
                         ) : null}
+                      </>
+                    );
+                    return (
+                      <li
+                        key={e.value}
+                        className={cn(
+                          "rounded-[3px] border",
+                          chosen ? "border-accent/60 bg-accent/5" : "border-line",
+                          !e.available && "opacity-60",
+                        )}
+                        data-testid="reference-engine"
+                        data-engine={e.value}
+                        data-chosen={chosen ? "1" : "0"}
+                      >
+                        {e.available && !chosen ? (
+                          // choosing an engine here is the same as choosing it in the list beside the views
+                          <Link
+                            href={`?engine=${encodeURIComponent(e.value)}#reference-views`}
+                            scroll={false}
+                            replace
+                            className="block px-2 py-1 hover:bg-panel2"
+                            data-testid="reference-engine-choose"
+                            aria-label={`Use ${e.label} for the views`}
+                          >
+                            {card}
+                          </Link>
+                        ) : (
+                          <div className="px-2 py-1">{card}</div>
+                        )}
                       </li>
                     );
                   })}
@@ -206,7 +237,7 @@ export function ReferenceViewsPanel({
           </div>
 
           <ViewChecklist
-            step={firstStep + 1}
+            step={firstStep ? firstStep + 1 : 0}
             slug={slug}
             characterId={characterId}
             views={quote.views.map((v) => ({

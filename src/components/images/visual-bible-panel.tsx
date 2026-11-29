@@ -22,6 +22,8 @@ import {
  * expressions in the Reference Studio. Designations point at existing images (nothing is copied).
  */
 export function VisualBiblePanel(props: {
+  /** the section's title (numbered by the page) */
+  title?: string;
   data: ProjectData;
   characterId: string;
   slug: string;
@@ -81,12 +83,12 @@ export function VisualBiblePanel(props: {
   };
   const viewStateOf = (key: string) => props.views?.find((v) => v.id === ITEM_VIEW[key])?.state ?? null;
   const madeViews = (props.views ?? []).filter((v) => v.state === "made" && v.attemptId);
-  // Nothing is generated here: the reference views are made in "4. Six views" on this page, Look sheets and
+  // Nothing is generated here: the reference views are made in the Reference generator on this page, Look sheets and
   // expressions in the Reference Studio.
 
   return (
     <Panel
-      title="Visual Bible"
+      title={props.title ?? "Visual Bible"}
       actions={
         <span className="flex items-center gap-2">
           <Link

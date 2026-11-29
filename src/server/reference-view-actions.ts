@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { isGenerationSubmitError } from "@/data/generation-repository";
+import { referenceSetViewOf } from "@/domain/generation/reference-studio";
 import { userPrice } from "@/domain/pricing/user-price";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
@@ -42,6 +43,21 @@ async function makeReferenceViews_impl(form: FormData) {
   if (lockedView)
     throw new UserFacingError(
       `The ${lockedView.replace("_", " ")} view is locked, so it is not made again. Unlock it first. Nothing was started.`,
+    );
+  // a view already being made is never started again (a second press while it finishes would make and charge it twice)
+  const ACTIVE = new Set(["queued", "submitting", "submitted", "processing", "ingesting"]);
+  const inFlight = new Set<string>();
+  for (const v of await (
+    await getGenerationRepo()
+  ).listSubjectImageAttempts({ kind: "character", characterId: character.id }))
+    if (v.job && ACTIVE.has(v.job.status)) {
+      const view = referenceSetViewOf((v.attempt.modelSettings as { intent?: string }).intent);
+      if (view) inFlight.add(view);
+    }
+  const busyView = viewIds.find((id) => inFlight.has(id));
+  if (busyView)
+    throw new UserFacingError(
+      `The ${busyView.replace("_", " ")} view is already being made: it appears here when it finishes. Nothing was started.`,
     );
   // the engine the creator chose next to the views (Prism's suggestion when none was sent)
   const model = str(form, "model") || undefined;

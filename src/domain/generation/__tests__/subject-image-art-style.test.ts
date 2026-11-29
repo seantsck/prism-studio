@@ -158,3 +158,35 @@ describe("a view redrawn in a Character's style, matching its views made so far"
     expect(lines(plan, "continuity")).toEqual([]);
   });
 });
+
+describe("the clothes of a Character played by an Actor", () => {
+  it("come from its own written notes, not from the Actor's picture (which only shows who it is)", () => {
+    const data = seed();
+    const sean = data.characters.find((c) => c.name === "Sean")!;
+    sean.actorId = "00000000-0000-4000-8000-0000000000ff";
+    sean.physicalDescription = "Black and crimson basketball jersey, number 23.";
+    const p = photo(data);
+    const plan = buildSubjectImagePlan(data, {
+      subject: { kind: "character", characterId: sean.id, intent: "portrait" },
+      direction: "",
+      sourceAssetIds: [p.id],
+    });
+    expect(lines(plan, "wardrobe")).toEqual([
+      "Clothing and hair styling as written in the notes above (this character's own), unless the direction says otherwise; only where the notes say nothing about clothing, as in the reference image.",
+    ]);
+  });
+
+  it("a Character of its own keeps the clothes of its reference pictures, as before", () => {
+    const data = seed();
+    const sean = data.characters.find((c) => c.name === "Sean")!;
+    const p = photo(data);
+    const plan = buildSubjectImagePlan(data, {
+      subject: { kind: "character", characterId: sean.id, intent: "portrait" },
+      direction: "",
+      sourceAssetIds: [p.id],
+    });
+    expect(lines(plan, "wardrobe")).toEqual([
+      "Clothing and hair styling as in the reference image, unless the direction says otherwise.",
+    ]);
+  });
+});

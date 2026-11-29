@@ -470,7 +470,11 @@ export function buildSubjectImagePlan(
           key: "wardrobe",
           title: "Wardrobe",
           lines: [
-            `Clothing and hair styling as in the reference image${plural(sentIdentity)}, unless the direction says otherwise.`,
+            // played by an Actor, or made from another Character: the pictures show who it is, not what this character
+            // wears, so its own written notes decide the clothes
+            character.actorId || character.likenessFromId
+              ? `Clothing and hair styling as written in the notes above (this character's own), unless the direction says otherwise; only where the notes say nothing about clothing, as in the reference image${plural(sentIdentity)}.`
+              : `Clothing and hair styling as in the reference image${plural(sentIdentity)}, unless the direction says otherwise.`,
           ],
         });
     }

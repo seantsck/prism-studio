@@ -11,7 +11,10 @@ export function ActorReferences({
   name,
   actor,
   views,
+  title,
 }: {
+  /** the section's title (numbered by the page) */
+  title?: string;
   name: string;
   actor: { name: string; href: string };
   /** each of the six views, with the Actor's picture (null: the Actor has not made it) */
@@ -20,7 +23,7 @@ export function ActorReferences({
   const made = views.filter((v) => v.url).length;
   return (
     <Panel
-      title={`${actor.name}'s references`}
+      title={title ?? `${actor.name}'s references`}
       className="xl:col-span-2"
       actions={<Badge tone="pass">Locked</Badge>}
     >

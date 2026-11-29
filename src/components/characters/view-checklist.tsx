@@ -307,7 +307,11 @@ export function ViewChecklist({
           : !fresh || v?.state === "making"
             ? ("making" as const)
             : v?.state === "missing"
-              ? ("failed" as const)
+              ? // failed only when its newest try really failed; a take that finished a moment ago and is still
+                // being saved shows as being made until its picture is there
+                v.failed
+                ? ("failed" as const)
+                : ("making" as const)
               : ("finished" as const);
         return { id, label: v?.label ?? id, status };
       })
@@ -320,7 +324,7 @@ export function ViewChecklist({
     <div className="space-y-2">
       <RefreshWhileActive active={busy} intervalMs={3000} />
       <div className="flex items-baseline justify-between">
-        <div className="font-medium">{step}. Six views</div>
+        <div className="font-medium">{step ? `${step}. ` : ""}Six views</div>
         {missingOnes.length > 1 ? (
           <button
             type="button"

@@ -143,7 +143,7 @@ function actorViewFor(data: ProjectData, character: Character, viewId: string): 
 /** The instruction that restyles an Actor's view into a Character's view (with the sheet's appearance notes). */
 function restyleInstruction(style: string, notes = ""): string {
   const written = notes.trim().slice(0, 600);
-  return `Redraw this picture as ${style}: a stylised illustration in that style, not a photograph. Keep the same person (their recognisable face, eyes, hair, skin tone and build), the same pose, angle and framing, the same clothing, and the plain white background.${written ? ` Appearance notes (the picture wins where they differ): ${written}` : ""}`;
+  return `Redraw this picture as ${style}: a stylised illustration in that style, not a photograph. Keep the same person (their recognisable face, eyes, skin tone and build), the same pose, angle and framing, and the plain white background.${written ? ` This character's own appearance notes decide the clothing and hair styling (where they say nothing about them, keep the picture's): ${written}` : " Keep the clothing and hair."}`;
 }
 
 /**
