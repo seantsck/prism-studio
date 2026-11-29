@@ -40,9 +40,12 @@ export function ReferenceViewsPanel({
   photoUpload,
   photoPreviews = [],
   firstStep = 3,
+  fromActor = null,
 }: {
   /** the photos' step number on the page (1 on an Actor's page, which has no sheet before it) */
   firstStep?: number;
+  /** played by an Actor: its views start from the Actor's locked references (shown above), not from photos */
+  fromActor?: { name: string; views: number; style: string } | null;
   slug: string;
   characterId: string;
   name: string;
@@ -94,44 +97,61 @@ export function ReferenceViewsPanel({
           data-testid="reference-plan"
         >
           <div className="space-y-1">
-            <div className="font-medium">{firstStep}. Photos (optional, best for a real face)</div>
-            <p className="text-muted">
-              {low} to {high} photos: face large, sharp and evenly lit; front, 3/4 and side; one full body. No
-              sunglasses, filters or group shots.
-            </p>
-            <p
-              className={photos >= low && photos <= high ? "text-pass" : "text-faint"}
-              data-testid="reference-plan-photos"
-            >
-              You have {photos} photo{photos === 1 ? "" : "s"}.
-            </p>
-            {photoPreviews.length > 0 ? (
-              <div className="pt-1" data-testid="reference-photos">
-                <div className="text-[11.5px] text-muted">Every view is made from these:</div>
-                <ul className="mt-1 flex flex-wrap gap-1.5">
-                  {photoPreviews.map((p) => (
-                    <li
-                      key={p.assetId}
-                      className="h-20 overflow-hidden rounded-[3px] border border-line2 bg-[#1b1b1e]"
-                      title={p.label}
-                      data-testid="reference-photo"
-                      data-asset={p.assetId}
-                    >
-                      {p.url ? (
-                        <ZoomImage
-                          src={p.url}
-                          alt={p.label}
-                          wrapperClassName="block h-full"
-                          className="h-full w-auto object-contain"
-                          caption={p.label}
-                        />
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
+            {fromActor ? (
+              <div className="space-y-1" data-testid="reference-from-actor">
+                <div className="font-medium">
+                  {firstStep}. From {fromActor.name}&apos;s references
+                </div>
+                <p className="text-muted">
+                  {!fromActor.views
+                    ? `${fromActor.name} has no reference views yet: make them on ${fromActor.name}'s page first, so each view here is redrawn from the matching one.`
+                    : fromActor.style
+                      ? `Each view starts from ${fromActor.name}'s matching locked reference above, redrawn as ${fromActor.style}. No photos are needed.`
+                      : `Each view starts from ${fromActor.name}'s matching locked reference above. No art style is set yet, so they would be made as photographs: write one under "Art style" at the top first.`}
+                </p>
               </div>
-            ) : null}
-            {photoUpload ? <div className="pt-1.5">{photoUpload}</div> : null}
+            ) : (
+              <>
+                <div className="font-medium">{firstStep}. Photos (optional, best for a real face)</div>
+                <p className="text-muted">
+                  {low} to {high} photos: face large, sharp and evenly lit; front, 3/4 and side; one full
+                  body. No sunglasses, filters or group shots.
+                </p>
+                <p
+                  className={photos >= low && photos <= high ? "text-pass" : "text-faint"}
+                  data-testid="reference-plan-photos"
+                >
+                  You have {photos} photo{photos === 1 ? "" : "s"}.
+                </p>
+                {photoPreviews.length > 0 ? (
+                  <div className="pt-1" data-testid="reference-photos">
+                    <div className="text-[11.5px] text-muted">Every view is made from these:</div>
+                    <ul className="mt-1 flex flex-wrap gap-1.5">
+                      {photoPreviews.map((p) => (
+                        <li
+                          key={p.assetId}
+                          className="h-20 overflow-hidden rounded-[3px] border border-line2 bg-[#1b1b1e]"
+                          title={p.label}
+                          data-testid="reference-photo"
+                          data-asset={p.assetId}
+                        >
+                          {p.url ? (
+                            <ZoomImage
+                              src={p.url}
+                              alt={p.label}
+                              wrapperClassName="block h-full"
+                              className="h-full w-auto object-contain"
+                              caption={p.label}
+                            />
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {photoUpload ? <div className="pt-1.5">{photoUpload}</div> : null}
+              </>
+            )}
             <p className="pt-1 text-[11.5px] text-muted" data-testid="reference-views-start">
               {quote.restyled.length
                 ? `${quote.restyled.length === quote.views.length ? "Every view" : `${quote.restyled.length} of the views`} ${quote.restyled.length === 1 || quote.restyled.length === quote.views.length ? "is" : "are"} ${quote.restyledFrom ? `${quote.restyledFrom}'s` : "the actor's"} matching view, redrawn as ${quote.artStyle}: the same pose, angle and framing.${quote.restyled.length < quote.views.length ? " The others are made from the photos." : ""}`

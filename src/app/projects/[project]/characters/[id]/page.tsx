@@ -104,7 +104,13 @@ export default async function CharacterPage({
   // every picture of this Character (their photos, Look pictures, finished takes), each with Archive, and the archive
   const pictures = await referenceStudioState(data, `character:${c.id}`);
   const size = partSizeOf(c);
-  const ownPhotos = pictures.images.filter((i) => i.origin === "uploaded").length;
+  // pictures lent by the Actor playing it (or borrowed from the Character it was made from) are not its own photos
+  const lentToIt = new Set(
+    data.identityRefs
+      .filter((r) => r.characterId === c.id && r.assetId && (isFromActor(r) || isBorrowed(r)))
+      .map((r) => r.assetId!),
+  );
+  const ownPhotos = pictures.images.filter((i) => i.origin === "uploaded" && !lentToIt.has(i.assetId)).length;
   // each reference view: in the set, being made, made and waiting to be added, or still to make (and its price)
   const IN_FLIGHT = new Set([
     "queued",
@@ -331,8 +337,17 @@ export default async function CharacterPage({
       engines={engines}
       suggestedEngine={SUGGESTED_VIEWS_MODEL}
       photos={ownPhotos}
+      fromActor={
+        actorPlayed
+          ? {
+              name: playedBy!.name,
+              views: canonicalViews(libraryData!, c.actorId!).length,
+              style: (c.artStyle ?? "").trim(),
+            }
+          : null
+      }
       photoPreviews={pictures.images
-        .filter((i) => i.origin === "uploaded")
+        .filter((i) => i.origin === "uploaded" && !lentToIt.has(i.assetId))
         .map((i) => ({ assetId: i.assetId, url: i.url, label: i.label }))}
       photoUpload={
         pictures.selected ? (
@@ -385,6 +400,7 @@ export default async function CharacterPage({
             <AnimatedVersion
               slug={slug}
               character={c}
+              played={!!c.actorId}
               likenessFrom={(() => {
                 const from = c.likenessFromId
                   ? data.characters.find((x) => x.id === c.likenessFromId && !x.trashedAt)

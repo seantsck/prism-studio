@@ -92,21 +92,34 @@ async function ownStartingImages(data: ProjectData, character: Character) {
   const refs = data.identityRefs.filter(
     (r) => r.characterId === character.id && r.assetId && own.has(r.assetId),
   );
-  // the creator's photos, and the photos the Actor playing this Character lent it (its face); with no photo at all, the
-  // Actor's views it lent (front first)
+  const lent = (r: (typeof refs)[number]) => isFromActor(r) || isBorrowed(r);
+  // the creator's own photos (a lent picture is never one of them, whatever its origin)
   const uploaded = refs
-    .filter((r) => referenceOrigin(assets.get(r.assetId!)) === "uploaded")
+    .filter((r) => !lent(r) && referenceOrigin(assets.get(r.assetId!)) === "uploaded")
     .map((r) => r.assetId!);
-  // the views lent by the Actor or borrowed from the Character this one was made from
-  const actorViews = REFERENCE_SET_VIEWS.flatMap((v) =>
-    refs.filter((r) => (isFromActor(r) || isBorrowed(r)) && lentViewOf(r) === v.id).map((r) => r.assetId!),
-  );
-  const lentOther = refs.filter((r) => isFromActor(r) && !actorViewOf(r)).map((r) => r.assetId!);
-  const photos = [
-    ...new Set(uploaded.length ? [...uploaded, ...lentOther] : [...lentOther, ...actorViews]),
-  ].slice(0, REFERENCE_PHOTOS_BEST[1]);
+  // one view each, lent by the Actor or borrowed from the Character this one was made from (its locked references)
+  const actorViews = REFERENCE_SET_VIEWS.flatMap((v) => {
+    const r =
+      refs.find((x) => isBorrowed(x) && lentViewOf(x) === v.id) ??
+      refs.find((x) => isFromActor(x) && actorViewOf(x) === v.id);
+    return r ? [r.assetId!] : [];
+  });
+  const lentPhotos = refs.filter((r) => isFromActor(r) && !actorViewOf(r)).map((r) => r.assetId!);
+  // the same picture lent twice (or copied before) counts once
+  const seen = new Set<string>();
+  const unique = (ids: string[]) =>
+    ids.filter((id) => {
+      const key = assets.get(id)?.checksum ?? id;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  // with the Actor's (or the source Character's) views, those are the references; otherwise the photos
+  const photos = unique(
+    actorViews.length ? [...uploaded, ...actorViews] : [...uploaded, ...lentPhotos],
+  ).slice(0, REFERENCE_PHOTOS_BEST[1]);
   const front = refs.find((r) => r.slot === "front")?.assetId ?? null;
-  return { photos, front, viewsOnly: !uploaded.length && !lentOther.length };
+  return { photos, front, viewsOnly: !uploaded.length && (actorViews.length > 0 || !lentPhotos.length) };
 }
 
 /**

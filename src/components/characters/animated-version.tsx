@@ -14,16 +14,19 @@ export function AnimatedVersion({
   slug,
   character,
   likenessFrom,
+  played = false,
 }: {
   slug: string;
   character: Character;
+  /** played by an Actor: the style it is drawn in is always shown, so it can be set */
+  played?: boolean;
   /** the Character an animated one was made from, and how many of its views this one has not borrowed yet */
   likenessFrom: { id: string; name: string; newViews: number } | null;
 }) {
   const style = (character.artStyle ?? "").trim();
-  if (!style && !likenessFrom) return null;
+  if (!style && !likenessFrom && !played) return null;
   return (
-    <Panel title="Animated character" className="xl:col-span-2">
+    <Panel title={played && !likenessFrom ? "Art style" : "Animated character"} className="xl:col-span-2">
       <div className="space-y-2 text-[12.5px]" data-testid="animated-character">
         <p className="text-muted">
           {style ? (
@@ -34,7 +37,10 @@ export function AnimatedVersion({
               </span>
             </>
           ) : (
-            <>{character.name} is drawn as photographs</>
+            <>
+              {character.name} is drawn as photographs
+              {played ? " (write a style, such as Slam Dunk style, to draw them as an illustration)" : ""}
+            </>
           )}
           {likenessFrom ? (
             <>
