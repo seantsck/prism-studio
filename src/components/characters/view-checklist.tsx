@@ -124,9 +124,12 @@ export function ViewChecklist({
   atOnce,
   activeInProject,
   studioHref,
+  step = 4,
 }: {
   slug: string;
   characterId: string;
+  /** this panel's step number on the page (an Actor's page has no sheet before it) */
+  step?: number;
   views: ChecklistView[];
   paid: boolean;
   /** the engine the prices are for ("provider/modelId") */
@@ -317,7 +320,7 @@ export function ViewChecklist({
     <div className="space-y-2">
       <RefreshWhileActive active={busy} intervalMs={3000} />
       <div className="flex items-baseline justify-between">
-        <div className="font-medium">4. Six views</div>
+        <div className="font-medium">{step}. Six views</div>
         {missingOnes.length > 1 ? (
           <button
             type="button"

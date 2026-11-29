@@ -1634,6 +1634,32 @@ test("Y: a character is deleted to the Trash, restored, then deleted for good; o
   await expect(page.getByRole("heading", { name: "Yumeko" })).toBeVisible();
 });
 
+/**
+ * A new Character of a story, made on its project's Characters page (the story side: its sheet, Fill in with Prism,
+ * Looks). Actors, made on the home page, are their reference pictures only. The sheet tests use their own project, so
+ * Prism's requests for them (kept with its Episode 1) never mix into the drama's writing.
+ */
+async function newStoryCharacter(
+  page: import("@playwright/test").Page,
+  name: string,
+  description: string,
+  slug = "cast-room",
+) {
+  if (slug === "cast-room" && (await page.request.get("/projects/cast-room/characters")).status() === 404) {
+    await page.goto("/");
+    await page.getByTestId("new-series-title").fill("Cast Room");
+    await page.locator("#premise").fill("A drama school in Osaka where every new student hides a secret.");
+    await page.getByTestId("new-series-create").click();
+    await expect(page).toHaveURL(/\/projects\/cast-room\/start/, { timeout: 30_000 });
+  }
+  await page.goto(`/projects/${slug}/characters`);
+  const form = page.locator("form").filter({ has: page.locator('input[name="name"][required]') });
+  await form.locator('input[name="name"]').fill(name);
+  await form.locator('textarea[name="description"]').fill(description);
+  await form.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible({ timeout: 60_000 });
+}
+
 test("Z: a character created on its own from the home page is in Your library, not a project, and joins any project", async ({
   page,
 }) => {
@@ -1647,7 +1673,8 @@ test("Z: a character created on its own from the home page is in Your library, n
   await expect(page.getByRole("heading", { name: "Aiko Mori", exact: true })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByTestId("library-toggle")).toHaveAttribute("data-saved", "1");
+  // an Actor is always in the library: its page has no library toggle
+  await expect(page.getByTestId("library-toggle")).toHaveCount(0);
   // home: under Your actors (made on its own), and the library project is not among Your projects
   await page.goto("/");
   await expect(page.locator('[data-testid="home-actor"][data-name="Aiko Mori"]')).toBeVisible();
@@ -1697,7 +1724,7 @@ test("ZA: a location created on its own from the home page is in Your locations 
   });
 });
 
-test("ZB: a character made with photos opens on its own page, in no project, then starts a new project or joins one", async ({
+test("ZB: an actor made with photos opens on its own page, in no project: its reference pictures only", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -1721,48 +1748,22 @@ test("ZB: a character made with photos opens on its own page, in no project, the
   await expect(page.getByRole("heading", { name: "Takumi", exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("Not part of any project", { exact: true })).toBeVisible();
   await expect(page.getByTestId("character-picture")).toHaveCount(2);
-  const use = page.getByTestId("use-in-project");
-  await expect(use).toContainText("Takumi is ready");
-
-  // add to an existing project: the copy opens there
-  await use.getByTestId("use-in-project-select").selectOption("ojousama");
-  await use.getByTestId("use-in-project-add").click();
-  await expect(page).toHaveURL(/\/projects\/ojousama\/characters\//, { timeout: 30_000 });
-  // this story already has a Takumi of its own, so the copy is told apart
-  await expect(page.getByRole("heading", { name: "Takumi (2)", exact: true })).toBeVisible();
-
-  // or start a new project with him
-  await page.goto("/");
-  await page.locator('[data-testid="home-actor"][data-name="Takumi"]').click();
-  await page.getByTestId("use-in-new-project").click();
-  await expect(page.locator('[data-testid="new-series-cast-member"][data-name="Takumi"]')).toBeVisible();
-  await page.getByTestId("new-series-title").fill("Takumi Rising");
-  await page.locator("#premise").fill("A courier in Osaka is pulled into a family feud.");
-  await page.getByTestId("new-series-create").click();
-  await expect(page).toHaveURL(/\/projects\/takumi-rising\/start/, { timeout: 30_000 });
-  await page.goto("/projects/takumi-rising/characters");
-  await expect(
-    page.locator('a[href^="/projects/takumi-rising/characters/"]').filter({ hasText: "Takumi" }),
-  ).toHaveCount(1);
-  await page.goto("/projects/takumi-rising/bible");
-  await expect(page.locator('textarea[name="premise"]')).toHaveValue(/Starring: Takumi\./);
+  // an Actor's page is its reference pictures only: no story sheet, nothing to join a project with (a project's
+  // Characters choose their Actor under "Played by")
+  await expect(page.getByTestId("character-ai")).toHaveCount(0);
+  await expect(page.getByTestId("use-in-project")).toHaveCount(0);
+  await expect(page.getByTestId("reference-plan")).toBeVisible();
 });
 
 test("ZC: a new character's page starts with Fill in with Prism and the reference plan, then applies what Prism wrote", async ({
   page,
 }) => {
   test.setTimeout(120_000);
-  await page.goto("/");
-  const box = page.getByTestId("new-character");
-  await box
-    .getByTestId("new-character-prompt")
-    .fill("Japanese man in his mid-30s, jet-black hair swept back, tailored navy suit.");
-  await box.getByTestId("new-character-name").fill("Kenji");
-  // the box offers Prism's details at their price before anything is made; unticked here, to press it on the page
-  await expect(box.getByTestId("new-character-fill-price")).toHaveText("· free");
-  await box.getByTestId("new-character-fill").locator("input").uncheck();
-  await box.getByTestId("new-character-create").click();
-  await expect(page.getByRole("heading", { name: "Kenji", exact: true })).toBeVisible({ timeout: 60_000 });
+  await newStoryCharacter(
+    page,
+    "Kenji",
+    "Japanese man in his mid-30s, jet-black hair swept back, tailored navy suit.",
+  );
 
   // the empty picture list is not shown; the next steps are: fill in the sheet, then the references and their price
   await expect(page.getByTestId("character-pictures")).toHaveCount(0);
@@ -1772,8 +1773,6 @@ test("ZC: a new character's page starts with Fill in with Prism and the referenc
     "Japanese man in his mid-30s, jet-black hair swept back, tailored navy suit.",
   );
   await expect(ai).toContainText("Most of Kenji's sheet is empty.");
-  // a character made on its own is never given a role
-  await expect(ai).not.toContainText("role and relationships");
   const plan = page.getByTestId("reference-plan");
   await expect(plan.getByTestId("reference-plan-photos")).toHaveText("You have 0 photos.");
   await expect(plan.getByTestId("reference-view")).toHaveCount(6);
@@ -1787,7 +1786,7 @@ test("ZC: a new character's page starts with Fill in with Prism and the referenc
   await expect(page.locator('textarea[name="description"]').first()).toHaveValue(
     "Japanese man in his mid-30s, jet-black hair swept back, tailored navy suit.",
   );
-  // what was written is left to review: unticked, never a role for a library character
+  // what was written is left to review, unticked (what was empty is filled at once)
   const review = page.getByTestId("character-ai-review");
   await expect(review.locator('[data-testid="character-ai-field"][data-field="role"]')).toHaveCount(0);
   await expect(review.locator('[data-testid="character-ai-field"][data-field="personality"]')).toHaveCount(0);
@@ -1864,13 +1863,7 @@ test("ZE: a character's page makes the ticked reference views, one by one or all
   page,
 }) => {
   test.setTimeout(120_000);
-  await page.goto("/");
-  const box = page.getByTestId("new-character");
-  await box.getByTestId("new-character-prompt").fill("A young chef with a shaved head and a white jacket.");
-  await box.getByTestId("new-character-name").fill("Haru");
-  await box.getByTestId("new-character-fill").locator("input").uncheck();
-  await box.getByTestId("new-character-create").click();
-  await expect(page.getByRole("heading", { name: "Haru", exact: true })).toBeVisible({ timeout: 60_000 });
+  await newStoryCharacter(page, "Haru", "A young chef with a shaved head and a white jacket.");
 
   // the sheet and the character's details side by side at the top
   const ai = await page.getByTestId("character-ai").boundingBox();
@@ -1938,19 +1931,11 @@ test("ZG: the views are made with the engine picked beside them, and what is add
   page,
 }) => {
   test.setTimeout(150_000);
-  await page.goto("/");
-  const box = page.getByTestId("new-character");
-  await box
-    .getByTestId("new-character-prompt")
-    .fill("A tall fisherman with a grey beard and a yellow raincoat.");
-  await box.getByTestId("new-character-name").fill("Isamu");
-  await box.getByTestId("new-character-fill").locator("input").uncheck();
-  await box.getByTestId("new-character-create").click();
-  await expect(page.getByRole("heading", { name: "Isamu", exact: true })).toBeVisible({ timeout: 60_000 });
+  await newStoryCharacter(page, "Isamu", "A tall fisherman with a grey beard and a yellow raincoat.");
 
   // the panels are numbered in the order they are used
   await expect(page.getByRole("heading", { name: "1. Fill in the sheet with Prism" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "2. Actor", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "2. Character", exact: true })).toBeVisible();
   const plan = page.getByTestId("reference-plan");
   await expect(plan).toContainText("3. Photos");
   await expect(plan).toContainText("4. Six views");
@@ -2071,13 +2056,7 @@ test("ZG: the views are made with the engine picked beside them, and what is add
 
 test("ZF: the size of part decides what Prism fills in, and marks the rest optional", async ({ page }) => {
   test.setTimeout(120_000);
-  await page.goto("/");
-  const box = page.getByTestId("new-character");
-  await box.getByTestId("new-character-prompt").fill("A hotel doorman in a burgundy coat and white gloves.");
-  await box.getByTestId("new-character-name").fill("Doorman");
-  await box.getByTestId("new-character-fill").locator("input").uncheck();
-  await box.getByTestId("new-character-create").click();
-  await expect(page.getByRole("heading", { name: "Doorman", exact: true })).toBeVisible({ timeout: 60_000 });
+  await newStoryCharacter(page, "Doorman", "A hotel doorman in a burgundy coat and white gloves.");
 
   // every field says what Prism uses it for; a lead needs them all
   const physical = page.locator('[data-testid="sheet-field"][data-field="physicalDescription"]');
@@ -2103,25 +2082,16 @@ test("ZF: the size of part decides what Prism fills in, and marks the rest optio
   await expect(page.locator('textarea[name="personality"]')).toHaveValue("");
 });
 
-test("ZH: a character made on its own is merged into the script's character of the same person", async ({
+test("ZH: a character added to the story is merged into the script's character of the same person", async ({
   page,
 }) => {
   test.setTimeout(180_000);
-  await page.goto("/");
-  const box = page.getByTestId("new-character");
-  await box
-    .getByTestId("new-character-prompt")
-    .fill("Japanese man in his mid-30s, jet-black hair, navy suit.");
-  await box.getByTestId("new-character-name").fill("Takumi Saionji");
-  await box.getByTestId("new-character-fill").locator("input").uncheck();
-  await box.getByTestId("new-character-create").click();
-  await expect(page.getByRole("heading", { name: "Takumi Saionji", exact: true })).toBeVisible({
-    timeout: 60_000,
-  });
-  const use = page.getByTestId("use-in-project");
-  await use.getByTestId("use-in-project-select").selectOption("ojousama");
-  await use.getByTestId("use-in-project-add").click();
-  await expect(page).toHaveURL(/\/projects\/ojousama\/characters\//, { timeout: 30_000 });
+  await newStoryCharacter(
+    page,
+    "Takumi Saionji",
+    "Japanese man in his mid-30s, jet-black hair, navy suit.",
+    "ojousama",
+  );
 
   // a front view, made and in the set
   await page.getByTestId("reference-views-engine").selectOption("mock/mock-image-1");
@@ -2551,15 +2521,30 @@ test("ZO: a written episode can be rewritten from wherever its script is shown: 
   }).toPass({ timeout: 90_000 });
 });
 
-test("ZP: an animated character is made from a real one: drawn in the style written, from the real one's photos", async ({
+test("ZP: an anime version of a Character is made on its page, drawn in the style written, from its actor's photos", async ({
   page,
 }) => {
   test.setTimeout(150_000);
-  // Sean, with the two photos added in ZI
+  // the actor Sean (two photos, from ZI): his page is his pictures only, with no anime function
   await page.goto("/");
   await page.locator('[data-testid="home-actor"][data-name="Sean"] a').first().click();
   await expect(page.getByRole("heading", { name: "Sean", exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("animated-version")).toHaveCount(0);
+  // the drama's Sean is played by him: his photos become Sean's references
+  await page.goto("/projects/ojousama/characters");
+  await page
+    .getByRole("link", { name: /^Sean\b(?! \()/ })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { level: 1, name: "Sean", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
   const real = page.url();
+  const played = page.getByTestId("played-by");
+  await played.getByTestId("played-by-select").selectOption({ label: "Sean" });
+  await played.getByTestId("played-by-link").click();
+  await expect(played.getByTestId("played-by-actor")).toHaveText("Sean", { timeout: 30_000 });
+  // the anime version is made on the Character's page
   const make = page.getByTestId("animated-version");
   await expect(make).toContainText("Sean and their pictures stay as they are");
   await make.getByTestId("animated-version-style").fill("anime");
@@ -2573,8 +2558,9 @@ test("ZP: an animated character is made from a real one: drawn in the style writ
   const animated = page.getByTestId("animated-character");
   await expect(animated.getByTestId("animated-style")).toHaveText("anime");
   await expect(animated.getByTestId("animated-likeness")).toHaveText("Sean");
+  // his own photo and the actor's two
   await expect(page.getByTestId("reference-views-start")).toHaveText(
-    "Every view is made from Sean's 2 photos, drawn as anime.",
+    /^Every view is made from Sean's \d+ photos, drawn as anime\.$/,
   );
 
   // its front view is made from those photos (free here) and goes into its own set
