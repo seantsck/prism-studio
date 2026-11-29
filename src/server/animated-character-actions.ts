@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { MAX_ART_STYLE_CHARS } from "@/domain/generation/subject-image";
+import { canonicalViews, planBorrowedViews } from "@/domain/character-library";
 import { characterSchema, type Character } from "@/domain/schemas";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
@@ -13,8 +14,9 @@ import { getRepo, requireProjectFresh } from "./repo";
 /**
  * Animated Characters made from real ones (migration 0070). "Create animated character" copies a Character into a new
  * one drawn in the art style the creator writes, taking its likeness from the real Character's photos; the real
- * Character and its pictures are never changed. Nothing is generated here (free): the new Character's views are made
- * from its page, priced and confirmed as always.
+ * Character and its pictures are never changed. The new Character borrows the real one's canonical reference views,
+ * each as the view it is, so each of its own views is made by redrawing the matching one in its style. Nothing is
+ * generated here (free): the new Character's views are made from its page, priced and confirmed as always.
  */
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const NEEDS_0070 =
@@ -61,6 +63,13 @@ async function createAnimatedCharacter_impl(form: FormData) {
     updatedAt: at,
   });
   await save(data.project.id, character);
+  const borrowed = planBorrowedViews(
+    { ...data, characters: [...data.characters, character] },
+    source.id,
+    character.id,
+    randomUUID,
+  );
+  if (borrowed.length) await (await getRepo()).upsertMany(data.project.id, "identityRefs", borrowed);
   await keepInLibrary(data.project.id, [character.id]);
   revalidatePath(`/projects/${slug}`, "layout");
   redirect(`/projects/${slug}/characters/${character.id}`);
@@ -82,6 +91,37 @@ async function setArtStyle_impl(form: FormData) {
       ? `New pictures of ${character.name} are drawn as ${style}.`
       : `New pictures of ${character.name} are photographs again.`,
   };
+}
+
+/**
+ * An animated Character made before its views could be borrowed (or whose real Character has made new ones since):
+ * borrow the real Character's canonical views it does not have yet.
+ */
+async function bringInViews_impl(form: FormData) {
+  const slug = str(form, "projectSlug");
+  await requireUser();
+  const data = await requireProjectFresh(slug);
+  const character = data.characters.find((c) => c.id === str(form, "characterId") && !c.trashedAt);
+  if (!character) throw new UserFacingError("That character is not in this project.");
+  const source = character.likenessFromId
+    ? data.characters.find((c) => c.id === character.likenessFromId && !c.trashedAt)
+    : undefined;
+  if (!source) throw new UserFacingError("This character was not made from another one in this project.");
+  if (!canonicalViews(data, source.id).length)
+    throw new UserFacingError(`${source.name} has no reference views in their set yet.`);
+  const borrowed = planBorrowedViews(data, source.id, character.id, randomUUID);
+  if (borrowed.length) await (await getRepo()).upsertMany(data.project.id, "identityRefs", borrowed);
+  revalidatePath(`/projects/${slug}`, "layout");
+  return {
+    ok: true as const,
+    message: borrowed.length
+      ? `${borrowed.length === 1 ? "1 view" : `${borrowed.length} views`} of ${source.name} brought in.`
+      : `${character.name} already has every view of ${source.name}.`,
+  };
+}
+
+export async function bringInViews(form: FormData): Promise<ActionResult> {
+  return runAction(() => bringInViews_impl(form), { name: "bringInViews" });
 }
 
 export async function createAnimatedCharacter(form: FormData): Promise<ActionResult> {

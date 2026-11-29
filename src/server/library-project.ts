@@ -40,4 +40,3 @@ export async function characterStudio(): Promise<Project> {
   }
   return project;
 }
-

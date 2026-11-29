@@ -2750,3 +2750,66 @@ test("ZT: an anime character played by an actor makes each view by redrawing the
   await page.getByTestId("reference-views-make").click();
   await expect(front).toHaveAttribute("data-state", "in_set", { timeout: 60_000 });
 });
+
+test("ZU: a new character is made from a character's canonical references, each view redrawn from the matching one", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  // a character of the story with its front view in its set (made free here, from its description)
+  await page.goto("/");
+  const box = page.getByTestId("new-story-character");
+  await box
+    .getByTestId("new-story-character-project")
+    .selectOption({ label: "お嬢様、僕と結婚してください。" });
+  await box.getByTestId("new-story-character-name").fill("Ren Kaido");
+  await box.getByTestId("new-story-character-description").fill("A tall point guard with a buzz cut.");
+  await box.getByTestId("new-story-character-create").click();
+  await expect(page.getByRole("heading", { level: 1, name: "Ren Kaido", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.getByTestId("reference-views-engine").selectOption("mock/mock-image-1");
+  await page.getByTestId("reference-views-select-all").click();
+  const front = page.locator('[data-testid="reference-view"][data-view="front"]');
+  await front.getByTestId("reference-view-pick").check();
+  await page.getByTestId("reference-views-make").click();
+  await expect(front).toHaveAttribute("data-state", "in_set", { timeout: 60_000 });
+
+  // below its Visual Bible: its canonical references, and a new character made from them
+  await page.reload();
+  const section = page.getByTestId("animated-version");
+  await expect(section.locator('[data-testid="canonical-view"][data-view="front"]')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(section.getByTestId("canonical-view")).toHaveCount(1);
+  await expect(section).toContainText("Each of its views is made by redrawing the matching view above");
+  await section.getByTestId("animated-version-style").fill("anime");
+  await section.getByTestId("animated-version-create").click();
+
+  // the new character borrows the front view (same file, never deleted from here) and redraws it
+  await expect(page.getByRole("heading", { level: 1, name: "Ren Kaido (anime)", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("animated-likeness")).toHaveText("Ren Kaido");
+  await expect(page.getByTestId("reference-views-start")).toHaveText(
+    "1 of the views is Ren Kaido's matching view, redrawn as anime: the same pose, angle and framing. The others are made from the photos.",
+  );
+  const borrowed = page
+    .getByTestId("character-picture")
+    .filter({ has: page.getByTestId("picture-borrowed") });
+  await expect(borrowed).toHaveCount(1);
+  await expect(borrowed.getByTestId("picture-delete")).toHaveCount(0);
+  await expect(page.getByTestId("animated-bring-views")).toHaveCount(0);
+  await page.getByTestId("reference-views-engine").selectOption("mock/mock-image-1");
+  await page.getByTestId("reference-views-select-all").click();
+  const animeFront = page.locator('[data-testid="reference-view"][data-view="front"]');
+  await animeFront.getByTestId("reference-view-pick").check();
+  await page.getByTestId("reference-views-make").click();
+  await expect(animeFront).toHaveAttribute("data-state", "in_set", { timeout: 60_000 });
+  // the original keeps its front view
+  await page.getByTestId("animated-likeness").click();
+  await expect(page.locator('[data-testid="reference-view"][data-view="front"]')).toHaveAttribute(
+    "data-state",
+    "in_set",
+    { timeout: 30_000 },
+  );
+});

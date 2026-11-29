@@ -1,5 +1,5 @@
 import "server-only";
-import { actorViewOf, isFromActor } from "@/domain/character-library";
+import { actorViewOf, isBorrowed, isFromActor, lentViewOf } from "@/domain/character-library";
 import {
   CHARACTER_PRESETS,
   preferredFormat,
@@ -45,6 +45,8 @@ export interface ViewsQuote {
   artStyle: string;
   /** the views made by redrawing the matching view of the Actor that plays this Character, in its art style */
   restyled: string[];
+  /** whose views those are: the Character it was made from (its name), or null for the Actor playing it */
+  restyledFrom: string | null;
   views: ViewQuote[];
   /** the views still to make, and their total (Prism's cost; null when any is unknown) */
   missing: string[];
@@ -60,7 +62,7 @@ async function startingImages(
   character: Character,
 ): Promise<{ photos: string[]; front: string | null; from: string | null }> {
   const mine = await ownStartingImages(data, character);
-  if (mine.photos.length || mine.front) return { ...mine, from: null };
+  if ((mine.photos.length && !mine.viewsOnly) || mine.front) return { ...mine, from: null };
   // an animated Character made from a real one, with no pictures of its own yet: the real one's photos show who it is
   // (or its front view when it has no photos)
   const source = character.likenessFromId
@@ -68,7 +70,15 @@ async function startingImages(
     : undefined;
   if (!source) return { ...mine, from: null };
   const theirs = await ownStartingImages(data, source);
-  const photos = theirs.photos.length ? theirs.photos : theirs.front ? [theirs.front] : [];
+  // the real one's photos show who it is; with none, the views it borrowed from them (or the real one's front view)
+  const photos =
+    theirs.photos.length && !theirs.viewsOnly
+      ? theirs.photos
+      : mine.photos.length
+        ? mine.photos
+        : theirs.front
+          ? [theirs.front]
+          : theirs.photos;
   return { photos, front: null, from: photos.length ? source.name : null };
 }
 
@@ -87,15 +97,16 @@ async function ownStartingImages(data: ProjectData, character: Character) {
   const uploaded = refs
     .filter((r) => referenceOrigin(assets.get(r.assetId!)) === "uploaded")
     .map((r) => r.assetId!);
+  // the views lent by the Actor or borrowed from the Character this one was made from
   const actorViews = REFERENCE_SET_VIEWS.flatMap((v) =>
-    refs.filter((r) => isFromActor(r) && actorViewOf(r) === v.id).map((r) => r.assetId!),
+    refs.filter((r) => (isFromActor(r) || isBorrowed(r)) && lentViewOf(r) === v.id).map((r) => r.assetId!),
   );
   const lentOther = refs.filter((r) => isFromActor(r) && !actorViewOf(r)).map((r) => r.assetId!);
   const photos = [
     ...new Set(uploaded.length ? [...uploaded, ...lentOther] : [...lentOther, ...actorViews]),
   ].slice(0, REFERENCE_PHOTOS_BEST[1]);
   const front = refs.find((r) => r.slot === "front")?.assetId ?? null;
-  return { photos, front };
+  return { photos, front, viewsOnly: !uploaded.length && !lentOther.length };
 }
 
 /**
@@ -104,9 +115,11 @@ async function ownStartingImages(data: ProjectData, character: Character) {
  */
 function actorViewFor(data: ProjectData, character: Character, viewId: string): string | null {
   if (!(character.artStyle ?? "").trim()) return null;
-  const ref = data.identityRefs.find(
-    (r) => r.characterId === character.id && isFromActor(r) && actorViewOf(r) === viewId && r.assetId,
-  );
+  const lent = data.identityRefs.filter((r) => r.characterId === character.id && r.assetId);
+  // the Character it was made from first (the one chosen for it), then the Actor playing it
+  const ref =
+    lent.find((r) => isBorrowed(r) && lentViewOf(r) === viewId) ??
+    lent.find((r) => isFromActor(r) && actorViewOf(r) === viewId);
   const asset = ref ? data.assets.find((a) => a.id === ref.assetId) : undefined;
   return asset?.objectPath && asset.checksum ? asset.id : null;
 }
@@ -284,6 +297,13 @@ export async function quoteReferenceViews(
     likenessFrom: from,
     artStyle: (character.artStyle ?? "").trim(),
     restyled: REFERENCE_SET_VIEWS.filter((v) => actorViewFor(data, character, v.id)).map((v) => v.id),
+    restyledFrom: (() => {
+      const id = (
+        data.identityRefs.find((r) => r.characterId === character.id && isBorrowed(r))?.metadata as
+          { fromCharacter?: { characterId?: string } } | undefined
+      )?.fromCharacter?.characterId;
+      return id ? (data.characters.find((c) => c.id === id)?.name ?? null) : null;
+    })(),
     views,
     missing,
     totalUsd,
