@@ -2760,6 +2760,12 @@ test("ZT: an anime character played by an actor makes each view by redrawing the
     timeout: 30_000,
   });
   await expect(page.getByTestId("played-by-actor")).toHaveText("Sean");
+  // its views start from the actor's locked references, not from photos: none of his photos is shown as its own
+  await expect(page.getByTestId("reference-from-actor")).toContainText(
+    "Each view starts from Sean's matching locked reference above, redrawn as 90s basketball anime.",
+  );
+  await expect(page.getByTestId("reference-photo")).toHaveCount(0);
+  await expect(page.getByTestId("animated-style")).toHaveText("90s basketball anime");
   await expect(page.getByTestId("reference-views-start")).toHaveText(
     "1 of the views is the actor's matching view, redrawn as 90s basketball anime: the same pose, angle and framing. The others are made from the photos.",
     { timeout: 30_000 },
