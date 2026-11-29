@@ -157,6 +157,9 @@ async function addToReferenceSet_impl(form: FormData) {
   const view = REFERENCE_SET_VIEWS.find((v) => v.id === viewId)!;
   const assetId = await resolveSource(data, character.id, form);
   const confirmed = str(form, "confirmReplace") === "1";
+  // replacing a LOCKED view with a new take, asked for explicitly: the new picture goes in and stays locked (the
+  // canonical identity follows a replaced front view, locked or not); the old one stays among the Generations
+  const replaceLocked = confirmed && str(form, "replaceLocked") === "1";
   const refs = data.identityRefs.filter((r) => r.characterId === character.id);
   const holds = (r: IdentityRef | undefined) =>
     !!r?.assetId && hasStoredImage(data.assets.find((a) => a.id === r.assetId));
@@ -169,7 +172,7 @@ async function addToReferenceSet_impl(form: FormData) {
 
   for (const r of [slotRef, canonicalRef]) {
     if (!holds(r) || r!.assetId === assetId) continue;
-    if (r!.locked)
+    if (r!.locked && !replaceLocked)
       throw new UserFacingError(
         `${character.name}'s ${view.label.toLowerCase()} is locked. Unlock the identity references first.`,
       );
@@ -193,7 +196,7 @@ async function addToReferenceSet_impl(form: FormData) {
       source,
       ...(str(form, "attemptId") ? { attemptId: str(form, "attemptId") } : {}),
     },
-    locked: false,
+    locked: replaceLocked ? !!slotRef?.locked : false,
   });
   if (view.canonical && canonicalRef?.assetId !== assetId)
     await repo.upsert(data.project.id, "identityRefs", {
@@ -203,9 +206,40 @@ async function addToReferenceSet_impl(form: FormData) {
       assetId,
       label: "Canonical identity",
       metadata: { visualRole: "canonical", source: "visual_bible" },
-      locked: false,
+      locked: replaceLocked ? !!canonicalRef?.locked || !!slotRef?.locked : false,
     });
   refresh(slug);
+}
+
+/**
+ * "Use all new takes": every view that has a newer take than the picture in its set is replaced by it, as "Replace with
+ * the new take" does one by one (asked first on the page): a locked view stays locked, the canonical identity follows a
+ * replaced front view, and the old pictures stay among the Generations.
+ */
+async function replaceWithNewerViews_impl(form: FormData) {
+  const pairs = form
+    .getAll("viewTake")
+    .map(String)
+    .map((x) => x.split(":"))
+    .filter((x): x is [string, string] => x.length === 2 && !!x[0] && !!x[1]);
+  if (!pairs.length) throw new UserFacingError("There is no new take to use.");
+  for (const [view, attemptId] of pairs) {
+    const one = new FormData();
+    for (const k of ["projectSlug", "characterId"]) one.set(k, str(form, k));
+    one.set("view", view);
+    one.set("attemptId", attemptId);
+    one.set("confirmReplace", "1");
+    one.set("replaceLocked", "1");
+    await addToReferenceSet_impl(one);
+  }
+  return {
+    ok: true as const,
+    message: `${pairs.length === 1 ? "1 view" : `${pairs.length} views`} replaced with the new take${pairs.length === 1 ? "" : "s"}.`,
+  };
+}
+
+export async function replaceWithNewerViews(form: FormData): Promise<ActionResult> {
+  return runAction(() => replaceWithNewerViews_impl(form), { name: "replaceWithNewerViews" });
 }
 
 export async function addToReferenceSet(form: FormData): Promise<ActionResult> {

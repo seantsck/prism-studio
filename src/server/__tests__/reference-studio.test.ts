@@ -102,6 +102,7 @@ import {
   addToReferenceSet,
   approveCharacter,
   saveCharacterAppearance,
+  replaceWithNewerViews,
   setCanonicalIdentity,
   setViewLocked,
 } from "../visual-bible-actions";
@@ -1116,6 +1117,50 @@ describe("a Character's reference set", () => {
     )!;
     expect(right.attempt.inputAssetIds).toContain(left.outputs[0]!.asset.id);
     expect(right.attempt.prompt).toContain("mirror image of the left profile");
+  });
+
+  it("a locked view is replaced by a new take only when asked: it stays locked, and the canonical follows the front", async () => {
+    const { yumeko, photo, front, threeQuarter } = await scene();
+    expect(await put(yumeko.id, "front", { assetId: photo })).toEqual({ ok: true });
+    expect(await put(yumeko.id, "three_quarter", { assetId: photo })).toEqual({ ok: true });
+    for (const view of ["front", "three_quarter"])
+      expect(
+        await setViewLocked(form({ projectSlug: "ojousama", characterId: yumeko.id, view, locked: "true" })),
+      ).toEqual({ ok: true });
+    const refsOf = async () => (await data()).identityRefs.filter((r) => r.characterId === yumeko.id);
+    const canonicalOf = async () =>
+      (await refsOf()).find((r) => (r.metadata as { visualRole?: string }).visualRole === "canonical")!;
+    // locking the front locked its canonical identity too
+    expect((await canonicalOf()).locked).toBe(true);
+    // a plain "use the new take" is still refused on a locked view
+    expect(await put(yumeko.id, "front", { attemptId: front.attempt.id, confirmReplace: "1" })).toMatchObject(
+      { ok: false },
+    );
+    // asked for: replaced, still locked, and the canonical follows the front
+    expect(
+      await put(yumeko.id, "front", { attemptId: front.attempt.id, confirmReplace: "1", replaceLocked: "1" }),
+    ).toEqual({ ok: true });
+    const frontTake = front.outputs[0]!.asset.id;
+    expect((await refsOf()).find((r) => r.slot === "front")).toMatchObject({
+      assetId: frontTake,
+      locked: true,
+    });
+    expect(await canonicalOf()).toMatchObject({ assetId: frontTake, locked: true });
+    // "Use all new takes": every view named, each replaced and still locked; the old pictures stay in the project
+    expect(
+      await replaceWithNewerViews(
+        form({
+          projectSlug: "ojousama",
+          characterId: yumeko.id,
+          viewTake: `three_quarter:${threeQuarter.attempt.id}`,
+        }),
+      ),
+    ).toEqual({ ok: true, message: "1 view replaced with the new take." });
+    expect((await refsOf()).find((r) => r.slot === "three_quarter")).toMatchObject({
+      assetId: threeQuarter.outputs[0]!.asset.id,
+      locked: true,
+    });
+    expect((await data()).assets.some((a) => a.id === photo)).toBe(true);
   });
 
   it("a locked view is not made again", async () => {

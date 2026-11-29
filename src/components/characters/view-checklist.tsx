@@ -8,7 +8,11 @@ import { Button } from "@/components/ui";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { userPrice } from "@/domain/pricing/user-price";
 import { makeReferenceViews, stopReferenceViews } from "@/server/reference-view-actions";
-import { addToReferenceSet, addViewsToReferenceSet } from "@/server/visual-bible-actions";
+import {
+  addToReferenceSet,
+  addViewsToReferenceSet,
+  replaceWithNewerViews,
+} from "@/server/visual-bible-actions";
 import { ViewLock } from "./picture-actions";
 import { ZoomImage } from "@/components/zoom-image";
 import { cn } from "@/lib/utils";
@@ -309,6 +313,8 @@ export function ViewChecklist({
 
   // finished views not yet in the set, each with the take to add
   const madeToAdd = views.filter((v) => v.state === "made" && v.attemptId && !waitingIds.has(v.id));
+  // views in the set with a newer take beside them (locked or not): "Use all new takes" swaps them in one go
+  const newerToUse = views.filter((v) => v.state === "in_set" && v.newer && !waitingIds.has(v.id));
   const stateOf = (id: string) => views.find((x) => x.id === id)?.state;
   const count = (s: ViewState) => views.filter((v) => v.state === s).length;
   const done = count("in_set") + count("made");
@@ -535,6 +541,31 @@ export function ViewChecklist({
         </ActionForm>
       ) : null}
 
+      {newerToUse.length > 1 ? (
+        <ActionForm
+          action={replaceWithNewerViews}
+          successMessage=""
+          className="flex flex-wrap items-center gap-2"
+          confirmMessage={`Replace ${newerToUse.length} views with their new takes? Locked views stay locked, the front's new take becomes the canonical identity, and the old pictures stay in Generations.`}
+          data-testid="reference-views-use-all-newer"
+        >
+          <input type="hidden" name="projectSlug" value={slug} />
+          <input type="hidden" name="characterId" value={characterId} />
+          {newerToUse.map((v) => (
+            <input key={v.id} type="hidden" name="viewTake" value={`${v.id}:${v.newer!.attemptId}`} />
+          ))}
+          <Button
+            type="submit"
+            variant="primary"
+            size="sm"
+            data-testid="reference-views-use-all-newer-button"
+          >
+            Use all {newerToUse.length} new takes
+          </Button>
+          <span className="text-[11px] text-muted">The old pictures leave the set and the Visual Bible.</span>
+        </ActionForm>
+      ) : null}
+
       <ul className="space-y-1" data-testid="reference-plan-views">
         {views.map((v) => {
           const isWaiting =
@@ -600,13 +631,17 @@ export function ViewChecklist({
                         again: {priceOf(v.costUsd)}
                       </span>
                     ) : null}
-                    {v.newer && !v.locked ? (
+                    {v.newer ? (
                       <ActionForm
                         action={addToReferenceSet}
                         successMessage=""
                         quiet
                         className="flex items-center gap-1.5"
-                        confirmMessage={`Use the new take as the ${v.label.toLowerCase()}? The one in the set now stays in your pictures.`}
+                        confirmMessage={
+                          v.locked
+                            ? `Replace the locked ${v.label.toLowerCase()} with the new take? The new one goes in locked; the old one leaves the set and the Visual Bible and stays in Generations.`
+                            : `Use the new take as the ${v.label.toLowerCase()}? The one in the set now stays in your pictures.`
+                        }
                         data-testid="reference-view-use-newer"
                       >
                         {v.newer.url ? (
@@ -622,8 +657,9 @@ export function ViewChecklist({
                         <input type="hidden" name="attemptId" value={v.newer.attemptId} />
                         <input type="hidden" name="view" value={v.id} />
                         <input type="hidden" name="confirmReplace" value="1" />
+                        {v.locked ? <input type="hidden" name="replaceLocked" value="1" /> : null}
                         <Button type="submit" size="sm" data-testid="reference-view-use-newer-button">
-                          Use the new take
+                          {v.locked ? "Replace with the new take" : "Use the new take"}
                         </Button>
                       </ActionForm>
                     ) : (
