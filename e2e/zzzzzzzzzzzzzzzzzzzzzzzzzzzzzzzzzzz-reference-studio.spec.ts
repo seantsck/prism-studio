@@ -3041,3 +3041,34 @@ test("ZX: with the browser's dialogs blocked, a confirmation is asked in the pag
     timeout: 30_000,
   });
 });
+
+test("ZY: every new episode draft is accepted together in one click, after a confirmation that lists them", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  // the series written in M: its drafts still wait for review
+  await page.goto("/projects/night-counter/start");
+  const waiting = page.locator('[data-testid="start-writing-row"][data-state="ready"]');
+  const n = await waiting.count();
+  expect(n).toBeGreaterThanOrEqual(2);
+  const all = page.getByTestId("start-accept-all");
+  await expect(all).toHaveText(`Accept all ${n} new drafts`);
+  // the confirmation names each episode and how long its draft runs; nothing happens on Cancel
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.dismiss();
+  });
+  await all.click();
+  await expect.poll(() => asked).toContain(`Accept all ${n} new drafts?`);
+  expect(asked).toMatch(/\d+\. about \d+ min · \d+ scenes?/);
+  await expect(waiting).toHaveCount(n);
+  page.once("dialog", (d) => void d.accept());
+  await all.click();
+  await expect(async () => {
+    await page.reload();
+    await expect(waiting).toHaveCount(0, { timeout: 1000 });
+  }).toPass({ timeout: 60_000 });
+  await expect(page.locator('[data-testid="start-writing-row"][data-state="written"]')).toHaveCount(6);
+  await expect(page.getByTestId("start-accept-all")).toHaveCount(0);
+});

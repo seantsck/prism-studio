@@ -14,7 +14,8 @@ import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { SetAllMinutes } from "@/components/projects/set-all-minutes";
 import { isSeasonPlanRequest, MAX_MINUTES, PREMISE_MAX, REFINE_NOTE_MAX } from "@/domain/series-start";
 import { PLAN_BATCH } from "@/domain/story/writing";
-import { runsLine, WaitingDraft } from "@/components/writing/waiting-draft";
+import { draftTextOf, runsLine, WaitingDraft } from "@/components/writing/waiting-draft";
+import { acceptAllDrafts } from "@/server/writing-actions";
 import { cn } from "@/lib/utils";
 import { startFromPremise } from "@/server/actions";
 import { requireProject } from "@/server/repo";
@@ -280,7 +281,13 @@ export default async function StartPage({ params }: { params: Promise<{ project:
           ) : (
             <div className="space-y-4">
               {!series && first ? <Runtime slug={slug} episode={first} kind={kind} /> : null}
-              <WritingStatus episodes={episodes} wholeOf={wholeOf} link={sessionLink} base={base} />
+              <WritingStatus
+                slug={slug}
+                episodes={episodes}
+                wholeOf={wholeOf}
+                link={sessionLink}
+                base={base}
+              />
               {written && !series ? null : recommended ? (
                 <WriteIt
                   slug={slug}
@@ -545,11 +552,13 @@ const rowState = (e: Episode, p: WritingProposal | null) =>
 
 /** Where each Episode stands: written, waiting for review, being written, or failed. */
 function WritingStatus({
+  slug,
   episodes,
   wholeOf,
   link,
   base,
 }: {
+  slug: string;
   episodes: Episode[];
   wholeOf: (e: Episode) => WritingProposal | null;
   link: (e: Episode, p: WritingProposal) => string;
@@ -557,53 +566,76 @@ function WritingStatus({
 }) {
   const rows = episodes.map((e) => ({ e, p: wholeOf(e) })).filter((r) => r.e.scriptText.trim() || r.p);
   if (rows.length === 0) return null;
+  // every new draft waiting for review, accepted together in one click (each exactly like its own Accept)
+  const ready = rows.filter(
+    (r): r is { e: Episode; p: WritingProposal } => r.p?.status === "ready" && !!draftTextOf(r.p),
+  );
   return (
-    <ul className="space-y-1 text-[13px]" data-testid="start-writing-status">
-      {rows.map(({ e, p }) => (
-        <li
-          key={e.id}
-          className="flex flex-wrap gap-x-2"
-          data-testid="start-writing-row"
-          data-state={rowState(e, p)}
-        >
-          <span className="font-medium">
-            {episodes.length > 1 ? `${e.number}. ` : ""}
-            {e.title}
-          </span>
-          {e.scriptText.trim() ? (
-            <>
-              <Link href={`${base}/episodes/${e.slug}/script`} className="text-pass hover:underline">
-                Written
-              </Link>
-              <span className="text-muted" data-testid="start-writing-runs">
-                {runsLine(e.scriptText)}
-              </span>
-              {/* a rewrite of a written Episode: being written, or waiting for review (never applied on its own) */}
-              <WaitingDraft draft={p ?? undefined} writeHref={`${base}/episodes/${e.slug}/write`} />
+    <div className="space-y-2">
+      <ul className="space-y-1 text-[13px]" data-testid="start-writing-status">
+        {rows.map(({ e, p }) => (
+          <li
+            key={e.id}
+            className="flex flex-wrap gap-x-2"
+            data-testid="start-writing-row"
+            data-state={rowState(e, p)}
+          >
+            <span className="font-medium">
+              {episodes.length > 1 ? `${e.number}. ` : ""}
+              {e.title}
+            </span>
+            {e.scriptText.trim() ? (
+              <>
+                <Link href={`${base}/episodes/${e.slug}/script`} className="text-pass hover:underline">
+                  Written
+                </Link>
+                <span className="text-muted" data-testid="start-writing-runs">
+                  {runsLine(e.scriptText)}
+                </span>
+                {/* a rewrite of a written Episode: being written, or waiting for review (never applied on its own) */}
+                <WaitingDraft draft={p ?? undefined} writeHref={`${base}/episodes/${e.slug}/write`} />
+                <Link
+                  href={`${base}/episodes/${e.slug}/script#rewrite`}
+                  className="text-accent hover:underline"
+                  data-testid="start-writing-rewrite"
+                >
+                  Rewrite…
+                </Link>
+              </>
+            ) : p && (p.status === "queued" || p.status === "running") ? (
+              <span className="text-muted">Prism is writing it…</span>
+            ) : p && p.status === "ready" ? (
               <Link
-                href={`${base}/episodes/${e.slug}/script#rewrite`}
+                href={link(e, p)}
                 className="text-accent hover:underline"
-                data-testid="start-writing-rewrite"
+                data-testid="start-writing-review"
               >
-                Rewrite…
+                Ready to review
               </Link>
-            </>
-          ) : p && (p.status === "queued" || p.status === "running") ? (
-            <span className="text-muted">Prism is writing it…</span>
-          ) : p && p.status === "ready" ? (
-            <Link
-              href={link(e, p)}
-              className="text-accent hover:underline"
-              data-testid="start-writing-review"
-            >
-              Ready to review
-            </Link>
-          ) : p && p.status === "failed" ? (
-            <span className="text-fail">Failed{p.error ? `: ${p.error.message}` : ""}</span>
-          ) : null}
-        </li>
-      ))}
-    </ul>
+            ) : p && p.status === "failed" ? (
+              <span className="text-fail">Failed{p.error ? `: ${p.error.message}` : ""}</span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {ready.length >= 2 ? (
+        <ActionForm
+          action={acceptAllDrafts}
+          quiet
+          confirmMessage={`Accept all ${ready.length} new drafts? Each replaces its episode's screenplay (the one before stays in its history): ${ready
+            .map(({ e, p }) => `${e.number}. ${runsLine(draftTextOf(p)!)}`)
+            .join("; ")}.`}
+        >
+          <input type="hidden" name="projectSlug" value={slug} />
+          {ready.map(({ p }) => (
+            <input key={p.id} type="hidden" name="proposalId" value={p.id} />
+          ))}
+          <Button type="submit" size="sm" variant="primary" data-testid="start-accept-all">
+            Accept all {ready.length} new drafts
+          </Button>
+        </ActionForm>
+      ) : null}
+    </div>
   );
 }
 

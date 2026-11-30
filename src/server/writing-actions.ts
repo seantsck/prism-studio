@@ -377,13 +377,28 @@ async function loadProposal(form: FormData) {
 async function accept_impl(form: FormData): Promise<ActionResult> {
   const actor = await actorId();
   const { slug, data, repo, proposal, episode } = await loadProposal(form);
+  const message = await acceptOne(data, repo, proposal, episode, Number(str(form, "alternative")), actor);
+  refresh(slug);
+  return { ok: true, message };
+}
+
+type Loaded = Awaited<ReturnType<typeof loadProposal>>;
+
+/** Accept one version of one proposal (every check of a single Accept); the message says what became the screenplay. */
+async function acceptOne(
+  data: Loaded["data"],
+  repo: Loaded["repo"],
+  proposal: Loaded["proposal"],
+  episode: Loaded["episode"],
+  index: number,
+  actor: Awaited<ReturnType<typeof actorId>>,
+): Promise<string> {
   if (proposal.mode === "brainstorm")
     throw new UserFacingError("A brainstorm has no text to accept. Write one of its ideas first.");
   if (proposal.status === "accepted" || proposal.status === "rejected")
     throw new UserFacingError(`This proposal was already ${proposal.status}.`);
   if (proposal.status !== "ready" || !proposal.result)
     throw new UserFacingError("This proposal is not ready yet.");
-  const index = Number(str(form, "alternative"));
   const alt = proposal.result.alternatives[index];
   if (!Number.isInteger(index) || !alt) throw new UserFacingError("Choose one of the versions.");
   const base = canonical(episode.scriptText);
@@ -421,15 +436,55 @@ async function accept_impl(form: FormData): Promise<ActionResult> {
     }),
   );
   await syncEpisodeScript(data, await getRepo(), episode, next.text);
+  return `Version ${alt.label} accepted — revision ${revision.number} is now the screenplay.${
+    scenes.withBreakdown.length
+      ? ` ${scenes.withBreakdown.length} Scene${scenes.withBreakdown.length === 1 ? "" : "s"} marked "Story changed after production breakdown".`
+      : ""
+  }`;
+}
+
+/**
+ * ACCEPT ALL: the whole-Episode drafts the creator was shown (their ids are sent), each accepted exactly as a single
+ * Accept would be, one after another. One that can no longer be applied (the screenplay changed, it was decided
+ * meanwhile) is left as it is and named; the others are still accepted.
+ */
+async function acceptAllDrafts_impl(form: FormData): Promise<ActionResult> {
+  const actor = await actorId();
+  const slug = str(form, "projectSlug");
+  const ids = [...new Set(form.getAll("proposalId").map(String).filter(Boolean))].slice(0, 100);
+  if (ids.length === 0) throw new UserFacingError("There are no new drafts to accept.");
+  const accepted: number[] = [];
+  const skipped: string[] = [];
+  for (const id of ids) {
+    // fresh each time: an Episode accepted before changes the project's scenes
+    const data = await requireProjectFresh(slug);
+    const repo = await getWritingRepo();
+    const proposal = await repo.getProposal(data.project.id, id);
+    const episode = proposal ? data.episodes.find((e) => e.id === proposal.episodeId) : undefined;
+    if (!proposal || !episode || !proposal.context.longForm) {
+      skipped.push("a draft that no longer exists");
+      continue;
+    }
+    try {
+      await acceptOne(data, repo, proposal, episode, 0, actor);
+      accepted.push(episode.number);
+    } catch (err) {
+      if (!(err instanceof UserFacingError)) throw err;
+      skipped.push(`Episode ${episode.number} (${err.message})`);
+    }
+  }
   refresh(slug);
-  return {
-    ok: true,
-    message: `Version ${alt.label} accepted — revision ${revision.number} is now the screenplay.${
-      scenes.withBreakdown.length
-        ? ` ${scenes.withBreakdown.length} Scene${scenes.withBreakdown.length === 1 ? "" : "s"} marked "Story changed after production breakdown".`
-        : ""
-    }`,
-  };
+  const list = (n: number[]) => n.sort((a, b) => a - b).join(", ");
+  const done = accepted.length
+    ? `Accepted ${accepted.length} draft${accepted.length === 1 ? "" : "s"} (episode${accepted.length === 1 ? "" : "s"} ${list(accepted)}); each is now its episode's screenplay.`
+    : "No draft was accepted.";
+  if (skipped.length === 0) return { ok: true, message: done };
+  if (accepted.length === 0) throw new UserFacingError(`${done} Not accepted: ${skipped.join("; ")}`);
+  return { ok: true, message: `${done} Not accepted: ${skipped.join("; ")}` };
+}
+
+export async function acceptAllDrafts(form: FormData): Promise<ActionResult> {
+  return runAction(() => acceptAllDrafts_impl(form), { name: "acceptAllDrafts" });
 }
 
 export async function acceptWritingProposal(form: FormData): Promise<ActionResult> {
