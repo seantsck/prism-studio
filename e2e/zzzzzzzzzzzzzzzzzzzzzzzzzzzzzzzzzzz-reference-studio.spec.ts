@@ -3168,3 +3168,43 @@ test("ZZA: a location's sheet saves as you type, and the Reference Studio shows 
     `/projects/ojousama/locations?open=${id}#location-${id}`,
   );
 });
+
+test("ZZB: a location's four pictures are made together: the main view first, the others from it, each shown with its progress, then kept", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto("/projects/ojousama/locations");
+  const row = page
+    .locator('[data-testid="location-row"]')
+    .filter({ has: page.locator("summary").getByText("open", { exact: true }) })
+    .first();
+  const id = (await row.getAttribute("id"))!.replace(/^location-/, "");
+  await page.goto(`/projects/ojousama/locations?open=${id}`);
+  const set = page.locator(`#location-${id}`).getByTestId("location-set");
+  await expect(set.getByTestId("location-set-view")).toHaveCount(4);
+  // every picture not made yet is ticked to start; one click makes them all, after one confirmation
+  await set.getByTestId("location-set-all").click();
+  await set.getByTestId("location-set-engine").selectOption({ label: "Mock Image 1 (test pattern)" });
+  const make = set.getByTestId("location-set-make");
+  await expect(make).toHaveText(/^Make (all )?\d pictures? · free$/);
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await make.click();
+  await expect.poll(() => asked).toContain("The main view is made first; the others are made from it.");
+  // the main view is drawn first, with its progress; the others wait for it
+  await expect(set.locator('[data-view="main"]')).toHaveAttribute("data-state", /making|done/, { timeout: 30_000 });
+  await expect(set.getByTestId("location-set-message")).toContainText("Making the main view");
+  // then all four are made, and kept in the Visual Bible (no click to add them)
+  await expect(async () => {
+    await page.reload();
+    await expect(page.locator(`#location-${id}`).locator('[data-testid="location-set-view"][data-state="done"]')).toHaveCount(4, {
+      timeout: 1000,
+    });
+  }).toPass({ timeout: 120_000 });
+  await expect(page.locator(`#location-${id}`).getByTestId("location-set-make")).toHaveText(
+    "Tick the pictures to make",
+  );
+});

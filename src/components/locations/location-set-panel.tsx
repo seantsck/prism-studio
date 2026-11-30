@@ -1,0 +1,345 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActionForm } from "@/components/action-form";
+import { MakingProgress } from "@/components/images/making-progress";
+import { RefreshWhileActive } from "@/components/images/refresh-while-active";
+import { Button } from "@/components/ui";
+import type { LocationSetViewId } from "@/domain/location-set";
+import { priceText } from "@/domain/pricing/user-price";
+import { makeLocationSet, stopLocationSet } from "@/server/location-set-actions";
+
+export interface SetView {
+  id: LocationSetViewId;
+  label: string;
+  hint: string;
+  picture: { url: string | null; assetId: string } | null;
+  making: {
+    attemptId: string;
+    status: string;
+    startedAt: string | null;
+    createdAt: string;
+    engine: string;
+    retrying: string | null;
+  } | null;
+  failed: string | null;
+}
+
+export interface SetEngine {
+  value: string;
+  label: string;
+  paid: boolean;
+  test: boolean;
+}
+
+/** Pictures confirmed that have not started yet (waiting for the main view, or a free slot). */
+interface Waiting {
+  batch: string;
+  model: string;
+  views: LocationSetViewId[];
+  confirmedTotalUsd: string;
+  afterMain?: string;
+}
+const storeKey = (locationId: string) => `prism-location-set-waiting:${locationId}`;
+
+/**
+ * A Location's pictures, made together: the four views a Location needs, each ticked to start (every one not made
+ * yet), one engine, one total price and one confirmation. The main view goes first and the others are made from it;
+ * each picture being made shows how far along it is, and each finished one goes into the Visual Bible by itself.
+ */
+export function LocationSetPanel({
+  slug,
+  locationId,
+  name,
+  views,
+  engines,
+  suggested,
+  prices,
+  problems,
+  locked,
+}: {
+  slug: string;
+  locationId: string;
+  name: string;
+  views: SetView[];
+  engines: SetEngine[];
+  suggested: string;
+  /** per engine, per view: dollars (null: cannot be priced) */
+  prices: Record<string, Record<string, number | null>>;
+  problems: Record<string, Record<string, string>>;
+  locked: boolean;
+}) {
+  const [engine, setEngine] = useState(
+    engines.find((e) => e.value === suggested)?.value ??
+      engines.find((e) => !e.test)?.value ??
+      engines[0]?.value ??
+      "",
+  );
+  const chosen = engines.find((e) => e.value === engine);
+  const [ticked, setTicked] = useState<Set<LocationSetViewId>>(
+    () => new Set(views.filter((v) => !v.picture && !v.making).map((v) => v.id)),
+  );
+  const [waiting, setWaitingState] = useState<Waiting | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [sending, setSending] = useState(false);
+  const setWaiting = useCallback(
+    (w: Waiting | null) => {
+      setWaitingState(w && w.views.length ? w : null);
+      try {
+        if (w && w.views.length) sessionStorage.setItem(storeKey(locationId), JSON.stringify(w));
+        else sessionStorage.removeItem(storeKey(locationId));
+      } catch {
+        /* storage unavailable: the waiting pictures live only in this page */
+      }
+    },
+    [locationId],
+  );
+  // what was waiting when the page was left (same tab), read after hydration
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(storeKey(locationId));
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (raw) setWaitingState(JSON.parse(raw) as Waiting);
+    } catch {
+      /* nothing kept */
+    }
+  }, [locationId]);
+
+  const priceOf = (id: string) => prices[engine]?.[id] ?? null;
+  const waitingIds = new Set(waiting?.views ?? []);
+  const picked = views.filter((v) => ticked.has(v.id) && !v.making && !waitingIds.has(v.id));
+  const total = picked.some((v) => priceOf(v.id) == null)
+    ? null
+    : picked.reduce((s, v) => s + priceOf(v.id)!, 0);
+  const problem = picked.map((v) => problems[engine]?.[v.id]).find(Boolean);
+  const making = views.filter((v) => v.making);
+
+  const send = useCallback(
+    async (w: Waiting, auto: boolean) => {
+      setSending(true);
+      const form = new FormData();
+      form.set("projectSlug", slug);
+      form.set("locationId", locationId);
+      form.set("views", w.views.join(","));
+      form.set("model", w.model);
+      form.set("batchId", w.batch);
+      form.set("confirmedTotalUsd", w.confirmedTotalUsd);
+      if (w.afterMain) form.set("fromMain", w.afterMain);
+      try {
+        const res = await makeLocationSet(form);
+        if (res.ok) {
+          setWaiting(
+            res.waiting.length ? { ...w, views: res.waiting, afterMain: res.afterMain ?? w.afterMain } : null,
+          );
+          if (!auto) setMessage({ ok: true, text: res.message });
+        } else {
+          setWaiting(null);
+          setMessage({ ok: false, text: res.error });
+        }
+      } catch {
+        // a network blip: what was waiting stays, and the next refresh tries again
+      } finally {
+        setSending(false);
+      }
+    },
+    [slug, locationId, setWaiting],
+  );
+
+  // the pictures waiting their turn are sent again as the page refreshes: once the main view is done, or a slot frees
+  const mainView = views.find((v) => v.id === "main");
+  const lastTry = useRef("");
+  useEffect(() => {
+    if (!waiting || sending) return;
+    const mainDone = !!mainView?.picture && !mainView.making;
+    const mainGone = !!mainView?.failed && !mainView.making;
+    if (waiting.afterMain && !mainDone && !mainGone) return;
+    // one try per change of what is being made (no retry storm while every slot is busy)
+    const now = `${making.map((v) => v.id).join(",")}|${mainDone}|${mainGone}`;
+    if (lastTry.current === now) return;
+    lastTry.current = now;
+    void send(waiting, true);
+  }, [waiting, sending, mainView, making, send]);
+
+  const active = making.length > 0 || !!waiting;
+
+  const go = () => {
+    const ids = views.filter((v) => ticked.has(v.id) && !v.making && !waitingIds.has(v.id)).map((v) => v.id);
+    if (!ids.length || !chosen) return;
+    const totalText = total == null ? "an unknown price" : chosen.paid ? priceText(total) : "free";
+    if (
+      !window.confirm(
+        `Make ${ids.length === 1 ? "this picture" : `these ${ids.length} pictures`} of ${name} with ${chosen.label} for ${totalText}?${ids.includes("main") && ids.length > 1 ? " The main view is made first; the others are made from it." : ""}`,
+      )
+    )
+      return;
+    setMessage(null);
+    void send(
+      {
+        batch: crypto.randomUUID().slice(0, 12),
+        model: engine,
+        views: ids,
+        confirmedTotalUsd: total == null ? "" : total.toFixed(4),
+      },
+      false,
+    );
+  };
+
+  const toggle = (id: LocationSetViewId) =>
+    setTicked((t) => {
+      const n = new Set(t);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const makeable = views.filter((v) => !v.making && !waitingIds.has(v.id));
+
+  return (
+    <div className="space-y-3 text-[12.5px]" data-testid="location-set">
+      {/* the page re-reads itself while anything is being made or waits: finished pictures appear on their own */}
+      <RefreshWhileActive active={active} intervalMs={1500} />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {views.map((v) => {
+          const isWaiting = waitingIds.has(v.id);
+          return (
+            <div
+              key={v.id}
+              className="space-y-1.5"
+              data-testid="location-set-view"
+              data-view={v.id}
+              data-state={v.making ? "making" : isWaiting ? "waiting" : v.picture ? "done" : "missing"}
+            >
+              {v.making ? (
+                <MakingProgress
+                  status={v.making.status}
+                  startedAt={v.making.startedAt}
+                  createdAt={v.making.createdAt}
+                  engine={v.making.engine}
+                  ratio="16:9"
+                  retrying={v.making.retrying}
+                  noun="picture"
+                  testId="location-set-making"
+                  compact
+                />
+              ) : v.picture?.url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={v.picture.url}
+                  alt={`${name}: ${v.label}`}
+                  className="aspect-video w-full rounded-[3px] border border-line object-cover"
+                />
+              ) : (
+                <div className="flex aspect-video items-center justify-center rounded-[3px] border border-dashed border-line2 px-2 text-center text-[11.5px] text-muted">
+                  {isWaiting
+                    ? waiting?.afterMain && v.id !== "main"
+                      ? "Waiting for the main view"
+                      : "Waiting for a free slot"
+                    : v.failed
+                      ? v.failed
+                      : "Not made yet"}
+                </div>
+              )}
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={ticked.has(v.id)}
+                  disabled={!!v.making || isWaiting || locked}
+                  onChange={() => toggle(v.id)}
+                  data-testid="location-set-tick"
+                />
+                <span>
+                  <span className="font-medium">{v.label}</span>
+                  {v.picture && !v.making ? <span className="text-pass"> ✓</span> : null}
+                  <span className="block text-[11px] text-muted">
+                    {v.hint}
+                    {priceOf(v.id) != null && chosen?.paid ? ` · ${priceText(priceOf(v.id)!)}` : ""}
+                  </span>
+                </span>
+              </label>
+            </div>
+          );
+        })}
+      </div>
+
+      {locked ? (
+        <p className="text-warn">{name} is locked: unlock it to make its pictures.</p>
+      ) : engines.length === 0 ? (
+        <p className="text-warn">No image engine is switched on for this server.</p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="text-accent hover:underline"
+            onClick={() => setTicked(new Set(makeable.map((v) => v.id)))}
+            data-testid="location-set-all"
+          >
+            Tick all
+          </button>
+          <span className="text-faint">·</span>
+          <select
+            value={engine}
+            onChange={(e) => setEngine(e.target.value)}
+            aria-label="Engine"
+            className="w-auto"
+            data-testid="location-set-engine"
+          >
+            {engines.map((e) => (
+              <option key={e.value} value={e.value}>
+                {e.label}
+                {e.value === suggested ? " (suggested)" : ""}
+                {e.test ? " (test pattern)" : ""}
+              </option>
+            ))}
+          </select>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={go}
+            disabled={sending || picked.length === 0 || !!problem}
+            data-testid="location-set-make"
+          >
+            {picked.length === 0
+              ? making.length || waiting
+                ? "Making the pictures…"
+                : "Tick the pictures to make"
+              : `Make ${picked.length === views.length ? "all " : ""}${picked.length} picture${picked.length === 1 ? "" : "s"} · ${
+                  total == null ? "price unknown" : chosen?.paid ? priceText(total) : "free"
+                }`}
+          </Button>
+          {making.length ? (
+            <ActionForm
+              action={stopLocationSet}
+              quiet
+              confirmMessage="Stop making these pictures? One the engine already started may still be charged by it."
+            >
+              <input type="hidden" name="projectSlug" value={slug} />
+              <input type="hidden" name="locationId" value={locationId} />
+              <Button
+                type="submit"
+                size="sm"
+                data-testid="location-set-stop"
+                onClick={() => setWaiting(null)}
+              >
+                Stop
+              </Button>
+            </ActionForm>
+          ) : null}
+        </div>
+      )}
+      {problem ? <p className="text-warn">{problem}</p> : null}
+      {message ? (
+        <p
+          className={message.ok ? "text-pass" : "text-fail"}
+          role="status"
+          data-testid="location-set-message"
+        >
+          {message.text}
+        </p>
+      ) : null}
+      <p className="text-[11.5px] text-muted">
+        Each picture is drawn from {name}&apos;s description in the story&apos;s visual style. The main view
+        is made first and the others from it, so they show the same place; each finished picture goes into the
+        Visual Bible below.
+      </p>
+    </div>
+  );
+}
