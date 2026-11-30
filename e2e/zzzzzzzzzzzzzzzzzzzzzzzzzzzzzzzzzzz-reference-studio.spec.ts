@@ -3072,3 +3072,44 @@ test("ZY: every new episode draft is accepted together in one click, after a con
   await expect(page.locator('[data-testid="start-writing-row"][data-state="written"]')).toHaveCount(6);
   await expect(page.getByTestId("start-accept-all")).toHaveCount(0);
 });
+
+test("ZZ: an episode is got ready to film: its places become locations and its speakers characters, in one free click", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  // reached from the Episodes list
+  await page.goto("/projects/ojousama/episodes");
+  await page.locator('[data-testid="episode-row"][data-episode="ep-1"]').getByTestId("episode-prepare").click();
+  await expect(page).toHaveURL(/\/projects\/ojousama\/prepare\?ep=ep-1$/);
+  const form = page.getByTestId("prep-form");
+  const places = form.getByTestId("prep-place");
+  await expect(places.first()).toBeVisible();
+  const placeCount = await places.count();
+  // every place is offered as something; a new one can be renamed
+  const firstNew = form.locator('[data-testid="prep-place"]:has([data-testid="prep-place-name"])').first();
+  const renamed = (await firstNew.count()) > 0;
+  if (renamed) await firstNew.getByTestId("prep-place-name").fill("Ojousama place (test)");
+  const people = form.getByTestId("prep-person");
+  const peopleCount = await people.count();
+  await expect(form.getByTestId("prep-summary")).toContainText("free, nothing is generated");
+  await form.getByTestId("prep-apply").click();
+  await expect(page.getByTestId("prep-done")).toHaveText(/scenes? placed and \d+ lines? linked/, {
+    timeout: 30_000,
+  });
+
+  // every scene now has its place: step 1 is done when everyone with lines enough is a character too
+  const step1 = page.getByTestId("prep-step").first();
+  await expect(step1).toContainText(/(\d+)\/\1 scenes placed/, { timeout: 30_000 });
+  // what each place and person still needs, with a link to make it
+  const pictured = page.getByTestId("prep-pictures");
+  if (renamed) await expect(pictured).toContainText("Ojousama place (test)");
+  await expect(page.getByTestId("prep-location").first()).toBeVisible();
+  if (peopleCount > 0) await expect(page.getByTestId("prep-character").first()).toBeVisible();
+  // the choices now show as set
+  await expect(places).toHaveCount(placeCount);
+  await expect(places.first()).toContainText("set to");
+  await expect(page.getByTestId("prep-breakdown")).toHaveAttribute(
+    "href",
+    "/projects/ojousama/episodes/ep-1/breakdown",
+  );
+});

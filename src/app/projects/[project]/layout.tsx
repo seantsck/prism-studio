@@ -36,6 +36,7 @@ const AREAS = [
   {
     title: "Shots",
     items: [
+      ["/prepare", "Get ready to film"],
       ["/storyboard", "Storyboard"],
       ["/sequence", "Sequence"],
       ["/animatic", "Animatic"],

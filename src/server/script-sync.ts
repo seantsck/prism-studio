@@ -11,6 +11,7 @@ import {
   type ProjectData,
 } from "@/domain/schemas";
 import { changedSceneIds } from "@/domain/story/revisions";
+import { castMatcher, placeMatcher } from "@/domain/episode-prep";
 import { sourceFingerprint } from "@/domain/story/source";
 import { requireUser } from "./auth";
 import { getWritingRepo } from "./story";
@@ -34,9 +35,10 @@ export async function syncEpisodeScript(data: ProjectData, repo: Repository, epi
   const epActions = data.actionBlocks.filter((a) => a.episodeId === episode.id);
   const sync = syncScript(parsed, epScenes, epLines, nameOf, epActions);
 
-  const characterByCue = new Map(data.characters.map((c) => [c.name.toUpperCase(), c.id]));
-  const locationByName = (name: string) =>
-    data.locations.find((l) => l.name.toLowerCase() === name.toLowerCase())?.id ?? null;
+  // who speaks and where a scene is: by name, or as the creator already set it for the same cue / place elsewhere
+  // ("SEAN (CONT'D)" is Sean; a gym set once is that gym in every Episode)
+  const castOf = castMatcher(data);
+  const placeOf = placeMatcher(data);
   let lineOrder = 0;
 
   for (const [index, s] of sync.scenes.entries()) {
@@ -48,7 +50,7 @@ export async function syncEpisodeScript(data: ProjectData, repo: Repository, epi
       sceneNumber: prev?.sceneNumber ?? String(index + 1),
       slugline: s.parsed.slugline,
       intExt: s.parsed.intExt,
-      locationId: locationByName(s.parsed.location) ?? prev?.locationId ?? null,
+      locationId: placeOf.named(s.parsed.slugline) ?? prev?.locationId ?? placeOf.seen(s.parsed.slugline),
       timeOfDay: s.parsed.timeOfDay,
       summary: prev?.summary ?? "",
       dramaticPurpose: prev?.dramaticPurpose ?? "",
@@ -64,7 +66,7 @@ export async function syncEpisodeScript(data: ProjectData, repo: Repository, epi
 
     for (const l of s.lines) {
       const prevLine = epLines.find((x) => x.id === l.existingId);
-      const characterId = characterByCue.get(l.parsed.speaker.toUpperCase()) ?? null;
+      const characterId = castOf(l.parsed.speaker);
       const line = dialogueLineSchema.parse({
         id: prevLine?.id ?? randomUUID(),
         projectId: data.project.id,
