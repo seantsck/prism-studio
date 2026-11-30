@@ -3,7 +3,16 @@ import { Badge, Button, Field, PageHeader, Panel } from "@/components/ui";
 import { DeleteSubjectButton } from "@/components/studio/archive";
 import { saveLocation, setLocationLocked } from "@/server/actions";
 import { createLocationViewFromReference, uploadLocationView } from "@/server/location-view-actions";
-import { requireProject } from "@/server/repo";
+import { requireProject, requireProjectFresh } from "@/server/repo";
+import { LocationSetPanel } from "@/components/locations/location-set-panel";
+import { locationSetSlots } from "@/domain/location-set";
+import {
+  autoAddLocationSet,
+  locationAttempts,
+  locationSetState,
+  quoteLocationSet,
+  SUGGESTED_LOCATION_MODEL,
+} from "@/server/location-set";
 import { ActionForm } from "@/components/action-form";
 import { LocationViewCard, LocationViewSpecFields } from "@/components/location-views/location-view-ui";
 import { checkLocationViewImage } from "@/domain/location-view";
@@ -34,7 +43,12 @@ export default async function LocationsPage({
 }) {
   const { project: slug } = await params;
   const { open, new: isNew } = await searchParams;
-  const data = await requireProject(slug);
+  let data = await requireProject(slug);
+  // the pictures made from each Location's set go into its Visual Bible as they finish (an empty place only)
+  let added = 0;
+  for (const l of data.locations)
+    if (!l.trashedAt) added += (await autoAddLocationSet(data, l, await locationAttempts(l.id))).length;
+  if (added) data = await requireProjectFresh(slug);
   const library = await loadLocationLibrary();
   const inLibrary = data.project.purpose === "library";
   const projects = inLibrary
@@ -79,9 +93,9 @@ export default async function LocationsPage({
     const views = viewsOf(l.id);
     const done = new Set<string>();
     if (bible.canonicalAssetId) done.add("canonical");
-    if (bible.entries.some((e) => e.role === "establishing") || views.some((v) => v.kind === "establishing"))
-      done.add("establishing");
-    if (views.some((v) => v.kind === "reverse")) done.add("reverse");
+    const slots = locationSetSlots(l);
+    if (slots.establishing || views.some((v) => v.kind === "establishing")) done.add("establishing");
+    if (slots.reverse || views.some((v) => v.kind === "reverse")) done.add("reverse");
     if (bible.entries.some((e) => e.role === "variant")) done.add("variant");
     const photos = l.referenceAssetIds.filter((id) => assets.get(id)?.source === "upload").length;
     return { plan: referencePlan(done, photos, LOCATION_PLAN_VIEWS), photos };
@@ -100,6 +114,16 @@ export default async function LocationsPage({
       data.locations.map(
         async (l) => [l.id, await subjectImageState({ kind: "location", locationId: l.id }, data)] as const,
       ),
+    ),
+  );
+
+  // each Location's set of pictures: where each view stands, and its price with each engine
+  const sets = new Map(
+    await Promise.all(
+      data.locations.map(async (l) => {
+        const quote = await quoteLocationSet(data, l);
+        return [l.id, { views: locationSetState(data, l, images.get(l.id)?.attempts ?? []), quote }] as const;
+      }),
     ),
   );
 
@@ -174,6 +198,23 @@ export default async function LocationsPage({
                       </div>
                     ) : null}
                   </div>
+                ) : null}
+                {l && sets.get(l.id) ? (
+                  <Panel title="Pictures of this place" className="mb-4 max-w-4xl">
+                    <div className="p-3">
+                      <LocationSetPanel
+                        slug={slug}
+                        locationId={l.id}
+                        name={l.name}
+                        views={sets.get(l.id)!.views}
+                        engines={sets.get(l.id)!.quote.engines}
+                        suggested={SUGGESTED_LOCATION_MODEL}
+                        prices={sets.get(l.id)!.quote.prices}
+                        problems={sets.get(l.id)!.quote.problems}
+                        locked={l.locked}
+                      />
+                    </div>
+                  </Panel>
                 ) : null}
                 {l ? (
                   <div className="mb-4">
