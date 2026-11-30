@@ -101,32 +101,43 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
           {locations.length + cast.length === 0 ? (
             <p className="text-[12.5px] text-muted">Set up the places and people first.</p>
           ) : (
-            <ul className="space-y-1 text-[12.5px]" data-testid="prep-pictures">
-              {locations.map(({ l, scenes: n, pictured }) => (
-                <Need
-                  key={l.id}
-                  done={pictured}
-                  testId="prep-location"
-                  what={l.name}
-                  detail={`location · ${n} scene${n === 1 ? "" : "s"}`}
-                  href={`${base}/locations?open=${l.id}#location-${l.id}`}
-                  todo="Make its pictures"
-                  doneText="Has pictures"
-                />
-              ))}
-              {cast.map(({ c, lines: n, pictured }) => (
-                <Need
-                  key={c.id}
-                  done={pictured}
-                  testId="prep-character"
-                  what={c.name}
-                  detail={`character · ${n} line${n === 1 ? "" : "s"}`}
-                  href={`${base}/characters/${c.id}`}
-                  todo="Make their pictures"
-                  doneText="Has pictures"
-                />
-              ))}
-            </ul>
+            <>
+              <p className="mb-2 text-[12.5px]">
+                <Link
+                  href={`${base}/locations#all-locations`}
+                  className="font-medium text-accent hover:underline"
+                  data-testid="prep-all-locations"
+                >
+                  Describe every location and make the pictures their scripts need, all at once
+                </Link>
+              </p>
+              <ul className="space-y-1 text-[12.5px]" data-testid="prep-pictures">
+                {locations.map(({ l, scenes: n, pictured }) => (
+                  <Need
+                    key={l.id}
+                    done={pictured}
+                    testId="prep-location"
+                    what={l.name}
+                    detail={`location · ${n} scene${n === 1 ? "" : "s"}`}
+                    href={`${base}/locations?open=${l.id}#location-${l.id}`}
+                    todo="Make its pictures"
+                    doneText="Has pictures"
+                  />
+                ))}
+                {cast.map(({ c, lines: n, pictured }) => (
+                  <Need
+                    key={c.id}
+                    done={pictured}
+                    testId="prep-character"
+                    what={c.name}
+                    detail={`character · ${n} line${n === 1 ? "" : "s"}`}
+                    href={`${base}/characters/${c.id}`}
+                    todo="Make their pictures"
+                    doneText="Has pictures"
+                  />
+                ))}
+              </ul>
+            </>
           )}
         </Panel>
 

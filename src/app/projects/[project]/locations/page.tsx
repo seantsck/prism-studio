@@ -5,6 +5,7 @@ import { saveLocation, setLocationLocked } from "@/server/actions";
 import { createLocationViewFromReference, uploadLocationView } from "@/server/location-view-actions";
 import { requireProject, requireProjectFresh } from "@/server/repo";
 import { LocationSetPanel } from "@/components/locations/location-set-panel";
+import { AllLocationsPanel } from "@/components/locations/all-locations-panel";
 import { misplacedScenes } from "@/domain/location-set";
 import {
   autoAddLocationSet,
@@ -103,6 +104,14 @@ export default async function LocationsPage({
     ),
   );
 
+  // what Prism filling in each Location costs, and with which writer (the all-locations step)
+  const fills = new Map<string, number | null>();
+  let fillWriter: { model: string; label: string; paid: boolean } | null = null;
+  for (const l of data.locations) {
+    const q = quoteLocationFill(data, l.id);
+    fills.set(l.id, q.ok ? (q.paid ? q.usd : 0) : null);
+    if (q.ok && !fillWriter) fillWriter = { model: q.model, label: q.label, paid: q.paid };
+  }
   // each Location's set of pictures: where each view stands, and its price with each engine
   const sets = new Map(
     await Promise.all(
@@ -130,6 +139,37 @@ export default async function LocationsPage({
       />
       <div className="grid gap-6 p-6 xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-3">
+          {!inLibrary && locations.some((l) => !l.trashedAt) ? (
+            <Panel title="All locations: descriptions and pictures" className="max-w-4xl">
+              <div className="p-3" id="all-locations">
+                <AllLocationsPanel
+                  slug={slug}
+                  items={locations
+                    .filter((l) => !l.trashedAt)
+                    .map((l) => {
+                      const set = sets.get(l.id)!;
+                      const open = latestFor(l.id);
+                      return {
+                        id: l.id,
+                        name: l.name,
+                        locked: l.locked,
+                        described: !!l.description.trim(),
+                        describing: !!open && (open.status === "queued" || open.status === "running"),
+                        fillUsd: fills.get(l.id) ?? null,
+                        missing: set.views
+                          .filter((v) => v.needed && !v.picture && !v.making)
+                          .map((v) => ({ id: v.id, label: v.label })),
+                        making: set.views.filter((v) => v.making).length,
+                        prices: set.quote.prices,
+                      };
+                    })}
+                  engines={sets.values().next().value?.quote.engines ?? []}
+                  suggested={SUGGESTED_LOCATION_MODEL}
+                  fill={fillWriter}
+                />
+              </div>
+            </Panel>
+          ) : null}
           {[...locations, null].map((l) => (
             <details
               key={l?.id ?? "new"}

@@ -40,6 +40,37 @@ const PAID_MODEL = "openai-image/gpt-image-2.5-flare";
 const priced = async (page: Page) =>
   expect(page.getByTestId("studio-price")).toHaveAttribute("data-state", "ready", { timeout: 20_000 });
 
+/** A Location of the page with no main view yet and more than one picture planned (unlocked first): its id. */
+async function freshLocation(page: Page): Promise<string> {
+  const all = page.locator('[data-testid="location-row"]');
+  const open = all.filter({ has: page.locator("summary").getByText("open", { exact: true }) });
+  const locked = all.filter({ hasNot: page.locator("summary").getByText("open", { exact: true }) });
+  const rows = [
+    ...Array.from({ length: await open.count() }, (_, i) => open.nth(i)),
+    ...Array.from({ length: await locked.count() }, (_, i) => locked.nth(i)),
+  ];
+  for (const row of rows) {
+    const missing = row.locator('[data-testid="location-set-view"][data-view="main"][data-state="missing"]');
+    if (!(await missing.count()) || (await row.getByTestId("location-set-view").count()) < 2) continue;
+    const id = (await row.getAttribute("id"))!.replace(/^location-/, "");
+    // a closed row's buttons are hidden: open it to see whether it is locked
+    await row.evaluate((el) => ((el as HTMLDetailsElement).open = true));
+    const unlock = row.getByRole("button", { name: "Unlock location" });
+    if (await unlock.count()) {
+      await unlock.click();
+      await expect(row.getByRole("button", { name: "Lock location" })).toBeVisible({ timeout: 30_000 });
+      await expect(async () => {
+        await page.goto(`/projects/ojousama/locations?open=${id}`);
+        await expect(page.locator(`#location-${id}`).getByTestId("location-set-all")).toBeVisible({
+          timeout: 1000,
+        });
+      }).toPass({ timeout: 30_000 });
+    }
+    return id;
+  }
+  throw new Error("No location without a main view");
+}
+
 /** The focused take is number `n` and finished. */
 const finished = async (page: Page, n: number) => {
   const take = page.getByTestId("studio-take");
@@ -3182,11 +3213,8 @@ test("ZZB: a location's four pictures are made together: the main view first, th
 }) => {
   test.setTimeout(180_000);
   await page.goto("/projects/ojousama/locations");
-  const row = page
-    .locator('[data-testid="location-row"]')
-    .filter({ has: page.locator("summary").getByText("open", { exact: true }) })
-    .first();
-  const id = (await row.getAttribute("id"))!.replace(/^location-/, "");
+  // an unlocked location with no main view yet, whose script needs more than its main view
+  const id = await freshLocation(page);
   await page.goto(`/projects/ojousama/locations?open=${id}`);
   const set = page.locator(`#location-${id}`).getByTestId("location-set");
   const total = await set.getByTestId("location-set-view").count();
@@ -3256,11 +3284,8 @@ test("ZZC: a picture of a location already made becomes its main view, and the o
 }) => {
   test.setTimeout(180_000);
   await page.goto("/projects/ojousama/locations");
-  // an unlocked location with no pictures yet (ZZB made the first one's)
-  const rows = page
-    .locator('[data-testid="location-row"]')
-    .filter({ has: page.locator("summary").getByText("open", { exact: true }) });
-  const id = (await rows.nth(1).getAttribute("id"))!.replace(/^location-/, "");
+  // an unlocked location with no pictures yet (ZZB made another one's)
+  const id = await freshLocation(page);
   // one picture made by hand in the Reference Studio
   await page.goto(`/projects/ojousama/studio?subject=location:${id}`);
   await priced(page);
@@ -3289,12 +3314,17 @@ test("ZZC: a picture of a location already made becomes its main view, and the o
     { timeout: 30_000 },
   );
   await expect(set.getByTestId("location-set-made")).toHaveCount(0);
-  // the others its scenes need are made from it, in one click
+  // the others its scenes need are made from it, in one click (the optional ones are not ticked)
   const total = await set.getByTestId("location-set-view").count();
-  expect(total).toBeGreaterThanOrEqual(2);
+  const needed = await set
+    .locator('[data-testid="location-set-view"][data-needed="true"]:not([data-view="main"])')
+    .count();
+  if (needed === 0) await set.getByTestId("location-set-all").click();
+  const ticked = needed || total - 1;
+  expect(ticked).toBeGreaterThanOrEqual(1);
   await set.getByTestId("location-set-engine").selectOption({ label: "Mock Image 1 (test pattern)" });
   await expect(set.getByTestId("location-set-make")).toHaveText(
-    `Make ${total - 1} picture${total - 1 === 1 ? "" : "s"} · free`,
+    `Make ${ticked} picture${ticked === 1 ? "" : "s"} · free`,
   );
   page.once("dialog", (d) => void d.accept());
   await set.getByTestId("location-set-make").click();
@@ -3302,6 +3332,55 @@ test("ZZC: a picture of a location already made becomes its main view, and the o
     await page.reload();
     await expect(
       page.locator(`#location-${id}`).locator('[data-testid="location-set-view"][data-state="done"]'),
-    ).toHaveCount(total, { timeout: 1000 });
+    ).toHaveCount(ticked + 1, { timeout: 1000 });
   }).toPass({ timeout: 120_000 });
+});
+
+test("ZZD: every location at once: the empty ones described by Prism, then the pictures each one's script needs, one price, one click", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.goto("/projects/ojousama/locations");
+  const all = page.getByTestId("all-locations");
+  await expect(all).toBeVisible();
+  // 1. an empty location is described first (its pictures would otherwise come from its name alone)
+  const fill = all.getByTestId("all-locations-fill");
+  if (await fill.count()) {
+    await fill.click();
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByTestId("all-locations-fill")).toHaveCount(0, { timeout: 1000 });
+      await expect(page.getByTestId("all-locations-describing")).toHaveCount(0, { timeout: 1000 });
+    }).toPass({ timeout: 90_000 });
+  }
+  await expect(page.getByTestId("all-locations-describe")).toContainText("Every location has a description");
+  // 2. the needed pictures of every location, one confirmation
+  const make = page.getByTestId("all-locations-make");
+  if (await make.count()) {
+    await page.getByTestId("all-locations-engine").selectOption({ label: "Mock Image 1 (test pattern)" });
+    await expect(make).toHaveText(/^Make \d+ pictures? for \d+ locations? · free$/);
+    let asked = "";
+    page.once("dialog", (d) => {
+      asked = d.message();
+      void d.accept();
+    });
+    await make.click();
+    await expect.poll(() => asked).toContain("Each location's main view is made first");
+    await expect(page.getByTestId("all-locations-message")).toContainText("Making the pictures of", {
+      timeout: 30_000,
+    });
+  }
+  // every unlocked location ends with all its needed pictures made (the waiting ones start from each one's own
+  // panel); a locked one is left as it is
+  await expect(async () => {
+    await page.reload();
+    await expect(
+      page
+        .locator('[data-testid="all-locations-row"]')
+        .filter({ hasText: "to make (" })
+        .filter({ hasNotText: "· locked" }),
+    ).toHaveCount(0, {
+      timeout: 1000,
+    });
+  }).toPass({ timeout: 180_000 });
 });

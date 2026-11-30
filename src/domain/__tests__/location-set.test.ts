@@ -98,6 +98,42 @@ describe("the pictures a location's script needs", () => {
     expect(plan.find((v) => v.id === "area:gate")!.direction).toMatch(/^Show the gate of this place/);
   });
 
+  it("what the script needs is ticked; a light one scene needs, or a short exchange, is optional", () => {
+    const by = Object.fromEntries(plan.map((v) => [v.id, v.needed]));
+    expect(by).toMatchObject({
+      main: true,
+      establishing: true,
+      "area:courtyard": true,
+      "time:morning": true, // 1.1, 2.1
+      "time:late afternoon": true, // 1.12, 5.1
+      "time:dusk": true,
+      reverse: false, // one conversation
+    });
+  });
+
+  it("a whole location that is a part of another is offered to move there (School Courtyard: the school's courtyard)", () => {
+    const yard = { id: "yard", name: "School Courtyard" } as Location;
+    const s = [...scenes, scene("e1", 2, "EXT. SCHOOL COURTYARD - LUNCHTIME", "yard")];
+    expect(misplacedScenes({ scenes: s, episodes, locations: [school, gym, yard] }, yard)).toEqual([
+      {
+        toId: "school",
+        toName: "Coastal High School",
+        area: "courtyard",
+        sceneIds: [s.at(-1)!.id],
+        refs: ["1.3"],
+      },
+    ]);
+  });
+
+  it("a heading naming the place itself as its part is not a part of it (GYMNASIUM in the gym)", () => {
+    const moved = scenes.map((x) => (x.slugline.includes("GYMNASIUM") ? { ...x, locationId: "gym" } : x));
+    expect(locationPlan({ scenes: moved, episodes, dialogueLines: [] }, gym).map((v) => v.id)).toEqual([
+      "main",
+      "time:morning",
+      "time:dusk",
+    ]);
+  });
+
   it("a place inside, seen in one scene, opening nothing, with no talk: just its main view (and its light)", () => {
     expect(locationPlan({ scenes, episodes, dialogueLines: [] }, gym).map((v) => v.id)).toEqual([
       "main",
