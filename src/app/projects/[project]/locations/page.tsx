@@ -5,7 +5,7 @@ import { saveLocation, setLocationLocked } from "@/server/actions";
 import { createLocationViewFromReference, uploadLocationView } from "@/server/location-view-actions";
 import { requireProject, requireProjectFresh } from "@/server/repo";
 import { LocationSetPanel } from "@/components/locations/location-set-panel";
-import { locationSetSlots } from "@/domain/location-set";
+import { misplacedScenes } from "@/domain/location-set";
 import {
   autoAddLocationSet,
   locationAttempts,
@@ -25,11 +25,8 @@ import { loadLocationLibrary } from "@/server/character-library";
 import { getRepo } from "@/server/repo";
 import { UseInProject } from "@/components/library/use-in-project";
 import { LocationAi } from "@/components/locations/location-ai";
-import { ReferencePlanPanel } from "@/components/characters/reference-plan";
 import type { WritingProposal } from "@/data/writing-repository";
 import { isLocationRequest, locationSheetThin } from "@/domain/location-ai";
-import { LOCATION_PLAN_VIEWS, referencePlan } from "@/domain/generation/reference-plan";
-import { locationBibleOf } from "@/domain/location-visual-bible";
 import type { Location } from "@/domain/schemas";
 import { quoteLocationFill } from "@/server/series-start";
 import { getWritingRepo } from "@/server/story";
@@ -89,18 +86,6 @@ export default async function LocationsPage({
     if (auto.proposalDone) closed.add(l.id);
   }
   const latestFor = (id: string) => (closed.has(id) ? null : latestOpen(id));
-  const planFor = (l: Location) => {
-    const bible = locationBibleOf(l);
-    const views = viewsOf(l.id);
-    const done = new Set<string>();
-    if (bible.canonicalAssetId) done.add("canonical");
-    const slots = locationSetSlots(l);
-    if (slots.establishing || views.some((v) => v.kind === "establishing")) done.add("establishing");
-    if (slots.reverse || views.some((v) => v.kind === "reverse")) done.add("reverse");
-    if (bible.entries.some((e) => e.role === "variant")) done.add("variant");
-    const photos = l.referenceAssetIds.filter((id) => assets.get(id)?.source === "upload").length;
-    return { plan: referencePlan(done, photos, LOCATION_PLAN_VIEWS), photos };
-  };
   const hidden = <input type="hidden" name="projectSlug" value={slug} />;
   const named = (xs: Array<{ name: string; description: string }>) =>
     xs.map((x) => (x.description ? `${x.name}: ${x.description}` : x.name)).join("\n");
@@ -129,6 +114,7 @@ export default async function LocationsPage({
           {
             views: locationSetState(data, l, attempts),
             made: locationPicturesMade(data, l, attempts),
+            misplaced: misplacedScenes(data, l),
             quote,
           },
         ] as const;
@@ -186,14 +172,7 @@ export default async function LocationsPage({
                       prominent={locationSheetThin(l)}
                       filled={filledFor.get(l.id)}
                     />
-                    <ReferencePlanPanel
-                      kind="location"
-                      className="max-w-4xl"
-                      name={l.name}
-                      photos={planFor(l).photos}
-                      plan={planFor(l).plan}
-                      studioHref={`/projects/${slug}/studio?subject=location:${l.id}`}
-                    />
+
                     {inLibrary ? (
                       <div className="max-w-4xl">
                         <UseInProject
@@ -218,6 +197,7 @@ export default async function LocationsPage({
                           .views.map((v) => v.picture?.assetId ?? "")
                           .join("|")}
                         made={sets.get(l.id)!.made}
+                        misplaced={sets.get(l.id)!.misplaced}
                         slug={slug}
                         locationId={l.id}
                         name={l.name}

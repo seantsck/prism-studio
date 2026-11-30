@@ -7,7 +7,12 @@ import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
 import type { LocationSetViewId } from "@/domain/location-set";
 import { priceText } from "@/domain/pricing/user-price";
-import { makeLocationSet, stopLocationSet, chooseLocationView } from "@/server/location-set-actions";
+import {
+  chooseLocationView,
+  makeLocationSet,
+  moveScenesToLocation,
+  stopLocationSet,
+} from "@/server/location-set-actions";
 
 export interface SetView {
   id: LocationSetViewId;
@@ -58,6 +63,7 @@ export function LocationSetPanel({
   problems,
   locked,
   made = [],
+  misplaced = [],
 }: {
   slug: string;
   locationId: string;
@@ -71,6 +77,8 @@ export function LocationSetPanel({
   locked: boolean;
   /** pictures of this place already made that no view holds: any can become an empty view */
   made?: Array<{ assetId: string; url: string | null; what: string }>;
+  /** scenes here whose headings name another of the project's Locations: offered to move there */
+  misplaced?: Array<{ toId: string; toName: string; area: string; sceneIds: string[]; refs: string[] }>;
 }) {
   const [engine, setEngine] = useState(
     engines.find((e) => e.value === suggested)?.value ??
@@ -207,6 +215,33 @@ export function LocationSetPanel({
     <div className="space-y-3 text-[12.5px]" data-testid="location-set">
       {/* the page re-reads itself while anything is being made or waits: finished pictures appear on their own */}
       <RefreshWhileActive active={active} intervalMs={1500} />
+      <p className="text-[12px] text-muted">
+        The pictures {name}&apos;s scenes need: its main view, each part of it the scene headings name, each
+        light the scenes need, and a reverse angle where people talk to each other.
+      </p>
+      {misplaced.map((m) => (
+        <div
+          key={m.toId}
+          className="flex flex-wrap items-center gap-2 rounded-[3px] border border-warn/40 bg-warn/5 px-3 py-2"
+          data-testid="location-set-misplaced"
+        >
+          <span>
+            {m.refs.length === 1 ? "Scene" : "Scenes"} {m.refs.join(", ")}{" "}
+            {m.refs.length === 1 ? "is" : "are"} in the {m.area}: {m.toName}, not {name}.
+          </span>
+          <ActionForm action={moveScenesToLocation} quiet>
+            <input type="hidden" name="projectSlug" value={slug} />
+            <input type="hidden" name="locationId" value={locationId} />
+            <input type="hidden" name="toLocationId" value={m.toId} />
+            {m.sceneIds.map((id) => (
+              <input key={id} type="hidden" name="sceneId" value={id} />
+            ))}
+            <Button type="submit" size="sm" data-testid="location-set-move">
+              Move {m.refs.length === 1 ? "it" : `these ${m.refs.length}`} to {m.toName}
+            </Button>
+          </ActionForm>
+        </div>
+      ))}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {views.map((v) => {
           const isWaiting = waitingIds.has(v.id);

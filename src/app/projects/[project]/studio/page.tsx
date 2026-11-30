@@ -1,7 +1,7 @@
 import { showsOwnerCost } from "@/domain/pricing/user-price";
 import Link from "next/link";
 import { LocationSetPanel } from "@/components/locations/location-set-panel";
-import { locationIntExt } from "@/domain/location-set";
+import { locationIntExt, misplacedScenes } from "@/domain/location-set";
 import {
   autoAddLocationSet,
   locationAttempts,
@@ -197,7 +197,7 @@ async function LocationSet({
       className="mx-6 mt-3 rounded-[3px] border border-line bg-panel px-4 py-3"
       data-testid="studio-location-set"
     >
-      <p className="mb-2 text-[13px] font-medium">All four pictures of {l.name}, together</p>
+      <p className="mb-2 text-[13px] font-medium">The pictures {l.name}&apos;s scenes need, together</p>
       <LocationSetPanel
         key={views.map((v) => v.picture?.assetId ?? "").join("|")}
         slug={slug}
@@ -205,6 +205,7 @@ async function LocationSet({
         name={l.name}
         views={views}
         made={locationPicturesMade(data, l, attempts)}
+        misplaced={misplacedScenes(data, l)}
         engines={quote.engines}
         suggested={SUGGESTED_LOCATION_MODEL}
         prices={quote.prices}
