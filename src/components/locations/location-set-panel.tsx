@@ -174,10 +174,11 @@ export function LocationSetPanel({
   const go = () => {
     const ids = views.filter((v) => ticked.has(v.id) && !v.making && !waitingIds.has(v.id)).map((v) => v.id);
     if (!ids.length || !chosen) return;
+    const again = views.filter((v) => ids.includes(v.id) && v.picture).map((v) => v.label);
     const totalText = total == null ? "an unknown price" : chosen.paid ? priceText(total) : "free";
     if (
       !window.confirm(
-        `Make ${ids.length === 1 ? "this picture" : `these ${ids.length} pictures`} of ${name} with ${chosen.label} for ${totalText}?${ids.includes("main") && ids.length > 1 ? " The main view is made first; the others are made from it." : ""}`,
+        `Make ${ids.length === 1 ? "this picture" : `these ${ids.length} pictures`} of ${name} with ${chosen.label} for ${totalText}?${ids.includes("main") && ids.length > 1 ? " The main view is made first; the others are made from it." : ""}${again.length ? ` The new ${again.join(", ").toLowerCase()} replace${again.length === 1 ? "s" : ""} the current one${again.length === 1 ? "" : "s"}, which stay${again.length === 1 ? "s" : ""} among the pictures you made.` : ""}`,
       )
     )
       return;
@@ -214,6 +215,7 @@ export function LocationSetPanel({
               key={v.id}
               className="space-y-1.5"
               data-testid="location-set-view"
+              data-asset={v.picture?.assetId ?? ""}
               data-view={v.id}
               data-state={v.making ? "making" : isWaiting ? "waiting" : v.picture ? "done" : "missing"}
             >
@@ -261,6 +263,7 @@ export function LocationSetPanel({
                   <span className="block text-[11px] text-muted">
                     {v.hint}
                     {priceOf(v.id) != null && chosen?.paid ? ` · ${priceText(priceOf(v.id)!)}` : ""}
+                    {v.picture && ticked.has(v.id) && !v.making ? " · made again, it replaces this one" : ""}
                   </span>
                 </span>
               </label>

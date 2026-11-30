@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { GenerationSubmitError, type SubjectAttemptView } from "@/data/generation-repository";
+import { isGenerationSubmitError, type SubjectAttemptView } from "@/data/generation-repository";
 import { paidConfirmationRefusal } from "@/domain/generation/paid-confirmation";
 import { hasStoredImage } from "@/domain/generation/subject-image";
 import { IDENTITY_SLOTS, type ProjectData } from "@/domain/schemas";
@@ -57,7 +57,7 @@ async function startSubjectImage_impl(form: FormData) {
   try {
     await (await getGenerationRepo()).createSubjectImageAttempt(prepared.input);
   } catch (err) {
-    if (err instanceof GenerationSubmitError) throw new UserFacingError(err.message);
+    if (isGenerationSubmitError(err)) throw new UserFacingError(err.message);
     throw err;
   }
   refresh(slug);
@@ -295,7 +295,7 @@ async function removeBackground_impl(form: FormData) {
   try {
     await (await getGenerationRepo()).createSubjectImageAttempt(prepared.input);
   } catch (err) {
-    if (err instanceof GenerationSubmitError) throw new UserFacingError(err.message);
+    if (isGenerationSubmitError(err)) throw new UserFacingError(err.message);
     throw err;
   }
   refresh(slug);

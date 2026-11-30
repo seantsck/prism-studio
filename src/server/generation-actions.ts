@@ -3,7 +3,7 @@
 import { isAnimationAttempt } from "@/domain/generation/schemas";
 import { SHOT_CLIP_REPLACE_CONFIRM } from "@/domain/generation/video-inputs";
 import { revalidatePath } from "next/cache";
-import { GenerationSubmitError, NOT_SHOT_OUTPUT_APPROVAL_MESSAGE } from "@/data/generation-repository";
+import { isGenerationSubmitError, NOT_SHOT_OUTPUT_APPROVAL_MESSAGE } from "@/data/generation-repository";
 import {
   DURATION_STRATEGIES,
   FRAMING_STRATEGIES,
@@ -113,7 +113,7 @@ async function startGeneration_impl(form: FormData) {
   try {
     await repo.createAttemptWithJob(prepared.input);
   } catch (err) {
-    if (err instanceof GenerationSubmitError) throw new UserFacingError(err.message);
+    if (isGenerationSubmitError(err)) throw new UserFacingError(err.message);
     throw err;
   }
   refresh(slug);

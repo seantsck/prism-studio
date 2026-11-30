@@ -143,6 +143,32 @@ async function makeLocationSet_impl(form: FormData): Promise<LocationSetResult> 
       throw new UserFacingError(err.message);
     }
   }
+  // a view made again replaces its picture: once its new picture has started, its place in the Visual Bible is
+  // emptied (the pointer only: the old picture stays among the Location's pictures, offered to use again) and the new
+  // one fills it when it finishes
+  const slots = locationSetSlots(location);
+  const again = started.filter((v) => slots[v]);
+  if (again.length) {
+    const bible = locationBibleOf(location);
+    await (
+      await getRepo()
+    ).upsert(data.project.id, "locations", {
+      ...location,
+      visualBible: {
+        ...bible,
+        canonicalAssetId: again.includes("main") ? null : (bible.canonicalAssetId ?? null),
+        entries: bible.entries.filter(
+          (e) =>
+            !again.some(
+              (v) =>
+                v !== "main" &&
+                slots[v] === e.assetId &&
+                (v === "variant" ? e.role === "variant" : e.role === "establishing"),
+            ),
+        ),
+      },
+    });
+  }
   const later = mainFirst ? views.filter((v) => v !== "main") : [];
   if (started.length) revalidatePath(`/projects/${slug}`, "layout");
   return {

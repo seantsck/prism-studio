@@ -294,8 +294,18 @@ describe("subject-image policy v2: what the images are FOR", () => {
     expect(lines(place, "environment")[0]).toBe(
       "The same place as in the reference image: keep its architecture, layout, materials, fixtures and colours. Only what is described here changes.",
     );
+    // another view of the place is taken from somewhere else: the reference is never re-framed as it is
+    expect(lines(place, "environment")[1]).toMatch(
+      /^This is a different view of that place: put the camera somewhere else/,
+    );
     expect(lines(place, "hard_constraints")[0]).toMatch(/^Visual style: /);
     expect(place.positive).not.toMatch(/Guardrails|Canon/);
+    // the same place at another time keeps its framing
+    const later = buildSubjectImagePlan(data, {
+      subject: { kind: "location", locationId: lobby.id, intent: "time_variant" },
+      direction: "Time or state: dusk.",
+    });
+    expect(later.positive).not.toMatch(/different view of that place/);
   });
 });
 
