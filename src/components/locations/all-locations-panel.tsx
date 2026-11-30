@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ActionForm } from "@/components/action-form";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
@@ -13,7 +13,9 @@ import {
   storeKey,
   type LocationSetWaiting,
   type SetEngine,
+  type SetView,
 } from "./location-set-panel";
+import { MakingProgress } from "@/components/images/making-progress";
 
 export interface AllLocationsItem {
   id: string;
@@ -29,6 +31,8 @@ export interface AllLocationsItem {
   missing: Array<{ id: string; label: string }>;
   /** pictures of it being made now */
   making: number;
+  /** each picture its script needs (and any optional one made or being made), as its own panel shows it */
+  views: SetView[];
   prices: Record<string, Record<string, number | null>>;
 }
 
@@ -62,20 +66,55 @@ export function AllLocationsPanel({
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const toDescribe = items.filter((i) => !i.described && !i.describing && !i.locked);
-  const describing = items.filter((i) => i.describing);
+  // what waits its turn (for its main view, or a free slot): kept by each location's panel for this tab
+  const [waiting, setWaiting] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    const read = () => {
+      const out: Record<string, string[]> = {};
+      for (const i of items)
+        try {
+          const raw = sessionStorage.getItem(storeKey(i.id));
+          if (raw) out[i.id] = (JSON.parse(raw) as LocationSetWaiting).views;
+        } catch {
+          /* nothing kept */
+        }
+      setWaiting(out);
+    };
+    read();
+    const t = setInterval(read, 1500);
+    window.addEventListener(LOCATION_SET_WAITING_EVENT, read);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener(LOCATION_SET_WAITING_EVENT, read);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items.map((i) => i.id).join(",")]);
+  // what already waits its turn is not offered again
+  const list = items.map((i) => ({
+    ...i,
+    missing: i.missing.filter((v) => !waiting[i.id]?.includes(v.id)),
+    queued: waiting[i.id]?.length ?? 0,
+  }));
+  const allViews = list.flatMap((i) => i.views);
+  const madeCount = allViews.filter((v) => v.picture && !v.making).length;
+  const makingCount = allViews.filter((v) => v.making).length;
+  const waitingCount = Object.values(waiting).reduce((s, w) => s + w.length, 0);
+  const neededCount = list.reduce((s, i) => s + i.views.filter((v) => v.needed !== false).length, 0);
+
+  const toDescribe = list.filter((i) => !i.described && !i.describing && !i.locked);
+  const describing = list.filter((i) => i.describing);
   const fillTotal = toDescribe.some((i) => i.fillUsd == null)
     ? null
     : toDescribe.reduce((s, i) => s + i.fillUsd!, 0);
-  const ready = items.filter((i) => i.described && !i.locked && i.missing.length > 0);
-  const notYet = items.filter((i) => !i.described && i.missing.length > 0);
+  const ready = list.filter((i) => i.described && !i.locked && i.missing.length > 0);
+  const notYet = list.filter((i) => !i.described && i.missing.length > 0);
   const priceOf = (i: AllLocationsItem) =>
     i.missing.some((v) => i.prices[engine]?.[v.id] == null)
       ? null
       : i.missing.reduce((s, v) => s + i.prices[engine]![v.id]!, 0);
   const count = ready.reduce((s, i) => s + i.missing.length, 0);
   const total = ready.some((i) => priceOf(i) == null) ? null : ready.reduce((s, i) => s + priceOf(i)!, 0);
-  const making = items.reduce((s, i) => s + i.making, 0);
+  const making = list.reduce((s, i) => s + i.making, 0);
 
   const makeAll = async () => {
     if (!chosen || count === 0) return;
@@ -137,7 +176,39 @@ export function AllLocationsPanel({
 
   return (
     <div className="space-y-3 text-[12.5px]" data-testid="all-locations">
-      <RefreshWhileActive active={describing.length > 0} intervalMs={3000} />
+      <RefreshWhileActive
+        active={describing.length > 0 || makingCount > 0 || waitingCount > 0}
+        intervalMs={2000}
+      />
+      {/* where everything stands, at a glance */}
+      <div className="space-y-1" data-testid="all-locations-progress">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <span className="text-[13px] font-medium">
+            {madeCount} of {neededCount} pictures made
+          </span>
+          <span className="text-muted">
+            {makingCount ? `${makingCount} being made` : ""}
+            {makingCount && waitingCount ? " · " : ""}
+            {waitingCount ? `${waitingCount} waiting their turn` : ""}
+            {!makingCount && !waitingCount && madeCount < neededCount
+              ? "nothing is being made right now"
+              : ""}
+          </span>
+        </div>
+        <div className="h-1.5 overflow-hidden rounded-full bg-line">
+          <div
+            className="h-full bg-accent transition-all duration-500"
+            style={{ width: `${neededCount ? Math.round((100 * madeCount) / neededCount) : 0}%` }}
+          />
+        </div>
+        {waitingCount ? (
+          <p className="text-[11.5px] text-warn" data-testid="all-locations-keep-open">
+            Keep this page open: the pictures waiting their turn start here, each as soon as its main view is
+            done (or a slot frees). If you leave, come back and press Make again; nothing already made is made
+            twice.
+          </p>
+        ) : null}
+      </div>
       <section className="space-y-1.5" data-testid="all-locations-describe">
         <h3 className="font-medium">1. Descriptions</h3>
         {describing.length ? (
@@ -179,21 +250,82 @@ export function AllLocationsPanel({
 
       <section className="space-y-1.5" data-testid="all-locations-pictures">
         <h3 className="font-medium">2. The pictures each location&apos;s script needs</h3>
-        <ul className="space-y-0.5">
-          {items.map((i) => (
-            <li key={i.id} data-testid="all-locations-row" data-location={i.id}>
-              <span className="font-medium">{i.name}</span>{" "}
-              <span className="text-muted">
-                {i.missing.length === 0
-                  ? i.making
-                    ? `${i.making} being made`
-                    : "✓ all made"
-                  : `${i.missing.length} to make (${i.missing.map((v) => v.label.toLowerCase()).join(", ")})${
-                      !i.described ? " · describe it first" : i.locked ? " · locked" : ""
-                    }`}
-              </span>
-            </li>
-          ))}
+        <ul className="space-y-3">
+          {list.map((i) => {
+            const w = new Set(waiting[i.id] ?? []);
+            return (
+              <li key={i.id} data-testid="all-locations-row" data-location={i.id} className="space-y-1.5">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <a href={`#location-${i.id}`} className="font-medium hover:underline">
+                    {i.name}
+                  </a>
+                  <span className="text-muted">
+                    {!i.missing.length && !i.making && !i.queued
+                      ? "✓ all made"
+                      : [
+                          i.making ? `${i.making} being made` : "",
+                          i.queued ? `${i.queued} waiting their turn` : "",
+                          i.missing.length
+                            ? `${i.missing.length} to make (${i.missing.map((v) => v.label.toLowerCase()).join(", ")})${
+                                !i.described ? " · describe it first" : i.locked ? " · locked" : ""
+                              }`
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {i.views.map((v) => (
+                    <figure
+                      key={v.id}
+                      className="w-28 space-y-0.5"
+                      data-testid="all-locations-picture"
+                      data-state={
+                        v.making ? "making" : v.picture ? "done" : w.has(v.id) ? "waiting" : "missing"
+                      }
+                    >
+                      {v.making ? (
+                        <MakingProgress
+                          status={v.making.status}
+                          startedAt={v.making.startedAt}
+                          createdAt={v.making.createdAt}
+                          engine={v.making.engine}
+                          ratio="16:9"
+                          retrying={v.making.retrying}
+                          noun="picture"
+                          testId="all-locations-making"
+                          compact
+                          tiny
+                        />
+                      ) : v.picture?.url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={v.picture.url}
+                          alt={`${i.name}: ${v.label}`}
+                          className="aspect-video w-full rounded-[3px] border border-line object-cover"
+                        />
+                      ) : (
+                        <div className="flex aspect-video items-center justify-center rounded-[3px] border border-dashed border-line2 px-1 text-center text-[10.5px] text-muted">
+                          {w.has(v.id)
+                            ? v.id === "main"
+                              ? "waiting for a slot"
+                              : "waiting for the main view"
+                            : v.failed
+                              ? "failed"
+                              : "not made"}
+                        </div>
+                      )}
+                      <figcaption className="truncate text-[11px]">
+                        {v.label}
+                        {v.needed === false ? <span className="text-faint"> (optional)</span> : null}
+                      </figcaption>
+                    </figure>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
         </ul>
         {count > 0 ? (
           <div className="flex flex-wrap items-center gap-2">

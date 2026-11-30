@@ -160,6 +160,7 @@ export default async function LocationsPage({
                           .filter((v) => v.needed && !v.picture && !v.making)
                           .map((v) => ({ id: v.id, label: v.label })),
                         making: set.views.filter((v) => v.making).length,
+                        views: set.views.filter((v) => v.needed || v.picture || v.making),
                         prices: set.quote.prices,
                       };
                     })}

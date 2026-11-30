@@ -22,6 +22,7 @@ export function MakingProgress({
   testId,
   edit = false,
   compact = false,
+  tiny = false,
 }: {
   status: string;
   startedAt: string | null;
@@ -36,6 +37,8 @@ export function MakingProgress({
   testId: string;
   edit?: boolean;
   compact?: boolean;
+  /** a thumbnail: the percentage and its bar only */
+  tiny?: boolean;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -60,6 +63,28 @@ export function MakingProgress({
           ? "Sending it to the engine"
           : "Waiting to start";
   const [w, h] = (ratio ?? "2:3").split(":").map(Number);
+  if (tiny)
+    return (
+      <div
+        className="relative flex flex-col items-center justify-center gap-1 overflow-hidden rounded-[3px] border border-accent/40 bg-[#141417]"
+        style={{ aspectRatio: `${w || 2} / ${h || 3}` }}
+        data-testid={testId}
+        data-percent={percent}
+        title={retrying ?? stage}
+      >
+        <div className="pointer-events-none absolute inset-0 animate-pulse bg-gradient-to-br from-accent/10 via-transparent to-accent/5" />
+        <div
+          className="relative text-[15px] font-semibold tabular-nums"
+          data-testid={`${testId}-percent`}
+          suppressHydrationWarning
+        >
+          {retrying ? "…" : `${percent}%`}
+        </div>
+        <div className="relative h-1 w-16 overflow-hidden rounded-full bg-line">
+          <div className="h-full bg-accent transition-all duration-500" style={{ width: `${percent}%` }} />
+        </div>
+      </div>
+    );
   return (
     <div
       className="relative flex flex-col items-center justify-center overflow-hidden rounded-[3px] border border-accent/40 bg-[#141417] px-3 text-center"
