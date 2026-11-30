@@ -369,7 +369,25 @@ export default async function StartPage({ params }: { params: Promise<{ project:
           )}
         </Step>
 
-        <Step n={next()} state={applied ? "now" : "later"} title="Carry on in any order" testId="start-next">
+        <Step
+          n={next()}
+          state={applied || firstScripted ? "now" : "later"}
+          title="Get each episode ready to film"
+          testId="start-next"
+        >
+          {first && firstScripted ? (
+            <p className="mb-1 text-[13px]">
+              One episode at a time: its places become locations and the people who speak become characters
+              (free, one click), then their pictures and outfits, then the shots.{" "}
+              <Link
+                href={`${base}/prepare?ep=${first.slug}`}
+                className="font-medium text-accent hover:underline"
+                data-testid="start-prepare"
+              >
+                Get {series ? "Episode 1" : "the film"} ready to film
+              </Link>
+            </p>
+          ) : null}
           <p className="text-[13px] text-muted">
             Add photos or descriptions for each character, give places a look, then make frames. Home shows
             what each part of the project needs next.

@@ -78,6 +78,13 @@ export default async function EpisodesPage({ params }: { params: Promise<{ proje
                         >
                           Rewrite…
                         </Link>
+                        <Link
+                          href={`/projects/${slug}/prepare?ep=${e.slug}`}
+                          className="text-accent hover:underline"
+                          data-testid="episode-prepare"
+                        >
+                          Get ready to film
+                        </Link>
                       </>
                     ) : null}
                     <WaitingDraft draft={drafts.get(e.id)} writeHref={episodePath(slug, e.slug, "/write")} />
