@@ -3071,6 +3071,13 @@ test("ZY: every new episode draft is accepted together in one click, after a con
   }).toPass({ timeout: 60_000 });
   await expect(page.locator('[data-testid="start-writing-row"][data-state="written"]')).toHaveCount(6);
   await expect(page.getByTestId("start-accept-all")).toHaveCount(0);
+  // written here, its scenes come from its scripts: the next step gets them ready to film (Prism's own reading of a
+  // script, which adds scenes of its own, is not offered here), and Import Story says what it would do
+  await expect(page.getByTestId("start-analyze")).toHaveCount(0);
+  await expect(page.getByTestId("start-next")).toContainText("Get each episode ready to film");
+  await expect(page.getByTestId("start-prepare")).toHaveAttribute("href", "/projects/night-counter/prepare?ep=ep-1");
+  await page.goto("/projects/night-counter/story");
+  await expect(page.getByTestId("story-episode-note")).toContainText("Get ready to film");
 });
 
 test("ZZ: an episode is got ready to film: its places become locations and its speakers characters, in one free click", async ({
