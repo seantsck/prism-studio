@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActionForm } from "@/components/action-form";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
@@ -65,6 +65,17 @@ export function AllLocationsPanel({
   const chosen = engines.find((e) => e.value === engine);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  // pictures just started: shown as starting at once, until the page's next read shows where each one is
+  const [startedNow, setStartedNow] = useState<{ byLocation: Record<string, string[]>; at: string } | null>(
+    null,
+  );
+  const itemsSeen = useRef(items);
+  useEffect(() => {
+    if (itemsSeen.current === items) return;
+    itemsSeen.current = items;
+     
+    setStartedNow(null);
+  }, [items]);
 
   // what waits its turn (for its main view, or a free slot): kept by each location's panel for this tab
   const [waiting, setWaiting] = useState<Record<string, string[]>>({});
@@ -94,6 +105,22 @@ export function AllLocationsPanel({
     ...i,
     missing: i.missing.filter((v) => !waiting[i.id]?.includes(v.id)),
     queued: waiting[i.id]?.length ?? 0,
+    views: i.views.map((v) =>
+      v.making || !startedNow?.byLocation[i.id]?.includes(v.id)
+        ? v
+        : {
+            ...v,
+            making: {
+              attemptId: "",
+              jobId: null,
+              status: "queued",
+              startedAt: null,
+              createdAt: startedNow.at,
+              engine,
+              retrying: null,
+            },
+          },
+    ),
   }));
   const allViews = list.flatMap((i) => i.views);
   const madeCount = allViews.filter((v) => v.picture && !v.making).length;
@@ -128,6 +155,7 @@ export function AllLocationsPanel({
     setSending(true);
     setMessage(null);
     const done: string[] = [];
+    const started: Record<string, string[]> = {};
     const refused: string[] = [];
     for (const i of ready) {
       const batch = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
@@ -147,6 +175,7 @@ export function AllLocationsPanel({
           continue;
         }
         done.push(i.name);
+        if (res.started.length) started[i.id] = res.started;
         if (res.waiting.length) {
           const w: LocationSetWaiting = {
             batch,
@@ -167,6 +196,10 @@ export function AllLocationsPanel({
       }
     }
     setSending(false);
+    if (Object.keys(started).length) {
+      itemsSeen.current = items;
+      setStartedNow({ byLocation: started, at: new Date().toISOString() });
+    }
     setMessage({
       ok: refused.length === 0,
       text: `${done.length ? `Making the pictures of ${done.join(", ")}.` : "Nothing was started."}${refused.length ? ` Not started: ${refused.join("; ")}.` : ""}`,

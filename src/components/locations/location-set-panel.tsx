@@ -108,6 +108,15 @@ export function LocationSetPanel({
   const [waiting, setWaitingState] = useState<Waiting | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [sending, setSending] = useState(false);
+  // pictures just started: shown as starting at once, until the page's next read shows where each one is
+  const [starting, setStarting] = useState<{ ids: string[]; at: string } | null>(null);
+  const viewsSeen = useRef(views);
+  useEffect(() => {
+    if (viewsSeen.current === views) return;
+    viewsSeen.current = views;
+     
+    setStarting(null);
+  }, [views]);
   const setWaiting = useCallback(
     (w: Waiting | null) => {
       setWaitingState(w && w.views.length ? w : null);
@@ -169,6 +178,10 @@ export function LocationSetPanel({
       try {
         const res = await makeLocationSet(form);
         if (res.ok) {
+          if (res.started.length) {
+            viewsSeen.current = views;
+            setStarting({ ids: res.started, at: new Date().toISOString() });
+          }
           setWaiting(
             res.waiting.length ? { ...w, views: res.waiting, afterMain: res.afterMain ?? w.afterMain } : null,
           );
@@ -183,7 +196,7 @@ export function LocationSetPanel({
         setSending(false);
       }
     },
-    [slug, locationId, setWaiting],
+    [slug, locationId, setWaiting, views],
   );
 
   // the pictures waiting their turn are sent again as the page refreshes: once the main view is done, or a slot frees
@@ -204,7 +217,7 @@ export function LocationSetPanel({
     void send(waiting, true);
   }, [waiting, sending, mainView, making, send]);
 
-  const active = making.length > 0 || !!waiting;
+  const active = making.length > 0 || !!waiting || !!starting;
 
   const go = () => {
     const ids = views.filter((v) => ticked.has(v.id) && !v.making && !waitingIds.has(v.id)).map((v) => v.id);
@@ -272,6 +285,17 @@ export function LocationSetPanel({
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {views.map((v) => {
           const isWaiting = waitingIds.has(v.id);
+          const making =
+            v.making ??
+            (starting?.ids.includes(v.id)
+              ? {
+                  status: "queued",
+                  startedAt: null,
+                  createdAt: starting.at,
+                  engine: chosen?.value ?? engine,
+                  retrying: null,
+                }
+              : null);
           return (
             <div
               key={v.id}
@@ -280,16 +304,16 @@ export function LocationSetPanel({
               data-asset={v.picture?.assetId ?? ""}
               data-needed={v.needed !== false}
               data-view={v.id}
-              data-state={v.making ? "making" : isWaiting ? "waiting" : v.picture ? "done" : "missing"}
+              data-state={making ? "making" : isWaiting ? "waiting" : v.picture ? "done" : "missing"}
             >
-              {v.making ? (
+              {making ? (
                 <MakingProgress
-                  status={v.making.status}
-                  startedAt={v.making.startedAt}
-                  createdAt={v.making.createdAt}
-                  engine={v.making.engine}
+                  status={making.status}
+                  startedAt={making.startedAt}
+                  createdAt={making.createdAt}
+                  engine={making.engine}
                   ratio="16:9"
-                  retrying={v.making.retrying}
+                  retrying={making.retrying}
                   noun="picture"
                   testId="location-set-making"
                   compact
