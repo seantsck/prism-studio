@@ -3129,3 +3129,42 @@ test("ZZ: an episode is got ready to film: its places become locations and its s
   await page.getByTestId("prep-location").first().getByRole("link").click();
   await expect(page.locator('[data-testid="location-row"][open]')).toHaveCount(1);
 });
+
+test("ZZA: a location's sheet saves as you type, and the Reference Studio shows what its pictures are drawn from", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  // an unlocked location
+  await page.goto("/projects/ojousama/locations");
+  const row = page
+    .locator('[data-testid="location-row"]')
+    .filter({ has: page.locator("summary").getByText("open", { exact: true }) })
+    .first();
+  const name = (await row.getAttribute("data-name"))!;
+  const id = (await row.getAttribute("id"))!.replace(/^location-/, "");
+  const brief = page.getByTestId("studio-location-brief");
+  // the description is typed on the location's page and never "saved" by hand
+  await page.goto(`/projects/ojousama/locations?open=${id}`);
+  const sheet = page.locator(`#location-${id}`).getByTestId("location-sheet");
+  const description = sheet.locator('textarea[name="description"]');
+  await description.fill("A sunlit gym with worn wooden floors and a scoreboard over the far wall.");
+  const saved = page.waitForResponse((r) => r.request().method() === "POST" && r.status() === 200);
+  await description.blur();
+  await saved;
+  await expect(async () => {
+    await page.reload();
+    await expect(page.locator(`#location-${id}`).locator('textarea[name="description"]')).toHaveValue(
+      "A sunlit gym with worn wooden floors and a scoreboard over the far wall.",
+      { timeout: 1000 },
+    );
+  }).toPass({ timeout: 30_000 });
+  // the studio shows it as what every picture of the place is drawn from, with a link back to change it
+  await page.goto(`/projects/ojousama/studio?subject=location:${id}`);
+  await expect(brief).toHaveAttribute("data-described", "true");
+  await expect(brief).toContainText(`Every picture of ${name} is drawn from:`);
+  await expect(brief).toContainText("worn wooden floors");
+  await expect(brief.getByTestId("studio-location-edit")).toHaveAttribute(
+    "href",
+    `/projects/ojousama/locations?open=${id}#location-${id}`,
+  );
+});

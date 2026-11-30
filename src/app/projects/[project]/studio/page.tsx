@@ -54,6 +54,9 @@ export default async function Page({
         }
       />
       <CastBar base={base} subjects={state.subjects} selected={subject} />
+      {subject?.kind === "location" ? (
+        <LocationBrief data={data} locationId={subject.id} slug={slug} />
+      ) : null}
       {subject ? (
         <ReferenceStudio
           // a different subject is a different workspace: its brief starts fresh
@@ -77,6 +80,73 @@ export default async function Page({
           </Empty>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * What a Location's pictures are drawn from: its written description, geography and lighting, in the story's visual
+ * style. Shown above the studio so a place with nothing written is caught before a picture is made from its name alone;
+ * it is written (or filled in by Prism from the story) on the Location's own page.
+ */
+function LocationBrief({
+  data,
+  locationId,
+  slug,
+}: {
+  data: Awaited<ReturnType<typeof requireProject>>;
+  locationId: string;
+  slug: string;
+}) {
+  const l = data.locations.find((x) => x.id === locationId);
+  if (!l) return null;
+  const href = `/projects/${slug}/locations?open=${l.id}#location-${l.id}`;
+  const style = (data.bible?.visualStyle ?? "").trim();
+  const parts = [
+    ["Description", l.description],
+    ["Geography", l.geography],
+    ["Lighting", l.lighting],
+  ].filter(([, v]) => v.trim());
+  return (
+    <div
+      className="mx-6 mt-4 rounded-[3px] border border-line bg-panel px-4 py-3 text-[12.5px]"
+      data-testid="studio-location-brief"
+      data-described={parts.length > 0}
+    >
+      {parts.length === 0 ? (
+        <p className="text-warn">
+          {l.name} has no description yet, so a picture would be drawn from its name alone.{" "}
+          <Link
+            href={href}
+            className="font-medium text-accent hover:underline"
+            data-testid="studio-location-describe"
+          >
+            Describe it, or let Prism write it from the story
+          </Link>
+        </p>
+      ) : (
+        <>
+          <p className="mb-1 text-muted">Every picture of {l.name} is drawn from:</p>
+          <dl className="space-y-0.5">
+            {parts.map(([k, v]) => (
+              <div key={k} className="flex gap-2">
+                <dt className="w-20 shrink-0 text-faint">{k}</dt>
+                <dd className="whitespace-pre-wrap">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <Link
+            href={href}
+            className="mt-1 inline-block text-accent hover:underline"
+            data-testid="studio-location-edit"
+          >
+            Change it
+          </Link>
+        </>
+      )}
+      {style ? (
+        <p className="mt-1 text-[11.5px] text-muted">Drawn in the story&apos;s visual style: {style}</p>
+      ) : null}
     </div>
   );
 }
