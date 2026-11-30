@@ -5,15 +5,20 @@ import { isGenerationSubmitError } from "@/data/generation-repository";
 import {
   LOCATION_SET_VIEWS,
   locationSetKey,
+  locationSetRequest,
+  locationSetSlots,
   locationSetViewOfKey,
+  REVERSE_LABEL,
   type LocationSetViewId,
 } from "@/domain/location-set";
+import { locationBibleOf } from "@/domain/location-visual-bible";
 import { userPrice } from "@/domain/pricing/user-price";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
 import { getGenerationRepo } from "./generation";
 import { locationAttempts, prepareLocationSetView } from "./location-set";
-import { requireProjectFresh } from "./repo";
+import { getRepo, requireProjectFresh } from "./repo";
+import { subjectImageAssetIds } from "./subject-image-sources";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const ACTIVE = new Set(["queued", "submitting", "submitted", "processing", "ingesting"]);
@@ -185,4 +190,51 @@ async function stopLocationSet_impl(form: FormData) {
 
 export async function stopLocationSet(form: FormData): Promise<ActionResult> {
   return runAction(() => stopLocationSet_impl(form), { name: "stopLocationSet" });
+}
+
+/**
+ * Use a picture of this Location already made as one view of its set (the main view becomes its canonical
+ * appearance). Only an empty view is filled; the picture must be this Location's own.
+ */
+async function chooseLocationView_impl(form: FormData) {
+  const slug = str(form, "projectSlug");
+  await requireUser();
+  const data = await requireProjectFresh(slug);
+  const location = data.locations.find((l) => l.id === str(form, "locationId") && !l.trashedAt);
+  if (!location) throw new UserFacingError("That location is not in this project.");
+  if (location.locked)
+    throw new UserFacingError(`${location.name} is locked. Unlock it to change its pictures.`);
+  const view = str(form, "view") as LocationSetViewId;
+  if (!LOCATION_SET_VIEWS.some((v) => v.id === view)) throw new UserFacingError("Choose which view it is.");
+  const assetId = str(form, "assetId");
+  const own = await subjectImageAssetIds(data, { kind: "location", locationId: location.id });
+  if (!own.has(assetId)) throw new UserFacingError("That picture is not one of this location's.");
+  if (locationSetSlots(location)[view])
+    throw new UserFacingError(`${location.name} already has a ${labelOf(view)}. Nothing was changed.`);
+  const bible = locationBibleOf(location);
+  const next =
+    view === "main"
+      ? { ...bible, canonicalAssetId: assetId }
+      : {
+          ...bible,
+          entries: [
+            ...bible.entries,
+            view === "establishing"
+              ? { assetId, role: "establishing" as const, label: "wide" }
+              : view === "reverse"
+                ? { assetId, role: "establishing" as const, label: REVERSE_LABEL }
+                : {
+                    assetId,
+                    role: "variant" as const,
+                    label: locationSetRequest(data, location, "variant").presetValue!,
+                  },
+          ],
+        };
+  await (await getRepo()).upsert(data.project.id, "locations", { ...location, visualBible: next });
+  revalidatePath(`/projects/${slug}`, "layout");
+  return { ok: true as const, message: `Used as the ${labelOf(view)}.` };
+}
+
+export async function chooseLocationView(form: FormData): Promise<ActionResult> {
+  return runAction(() => chooseLocationView_impl(form), { name: "chooseLocationView" });
 }

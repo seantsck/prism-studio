@@ -1,5 +1,15 @@
 import { showsOwnerCost } from "@/domain/pricing/user-price";
 import Link from "next/link";
+import { LocationSetPanel } from "@/components/locations/location-set-panel";
+import { locationIntExt } from "@/domain/location-set";
+import {
+  autoAddLocationSet,
+  locationAttempts,
+  locationPicturesMade,
+  locationSetState,
+  quoteLocationSet,
+  SUGGESTED_LOCATION_MODEL,
+} from "@/server/location-set";
 import { CastBar } from "@/components/studio/cast-bar";
 import { ReferenceStudio } from "@/components/studio/reference-studio";
 import { Empty, PageHeader } from "@/components/ui";
@@ -7,7 +17,7 @@ import { usd } from "@/domain/generation/reference-studio";
 import { LOCATION_VIEW_KINDS, LOCATION_VIEW_KIND_LABEL } from "@/domain/location-view";
 import { singleUploadLimit } from "@/lib/upload-policy";
 import { referenceStudioState } from "@/server/reference-studio";
-import { requireProject } from "@/server/repo";
+import { requireProject, requireProjectFresh } from "@/server/repo";
 
 /**
  * The Reference Studio: one screen that turns a reference photograph into the consistent references a film needs
@@ -24,7 +34,7 @@ export default async function Page({
 }) {
   const { project: slug } = await params;
   const sp = await searchParams;
-  const data = await requireProject(slug);
+  let data = await requireProject(slug);
   const base = `/projects/${slug}/studio`;
   // with no choice in the address, the first Character (else the first Location) is the natural place to start
   const first = data.characters[0]
@@ -32,6 +42,14 @@ export default async function Page({
     : data.locations[0]
       ? `location:${data.locations[0].id}`
       : undefined;
+  // a Location's set of pictures made in bulk goes into its Visual Bible as each finishes (an empty place only)
+  const wanted = (sp.subject ?? first ?? "").match(/^location:(.+)$/)?.[1];
+  const wantedLocation = wanted ? data.locations.find((l) => l.id === wanted && !l.trashedAt) : undefined;
+  if (
+    wantedLocation &&
+    (await autoAddLocationSet(data, wantedLocation, await locationAttempts(wantedLocation.id))).length
+  )
+    data = await requireProjectFresh(slug);
   const state = await referenceStudioState(data, sp.subject ?? first);
   const subject = state.selected;
   return (
@@ -55,7 +73,10 @@ export default async function Page({
       />
       <CastBar base={base} subjects={state.subjects} selected={subject} />
       {subject?.kind === "location" ? (
-        <LocationBrief data={data} locationId={subject.id} slug={slug} />
+        <>
+          <LocationBrief data={data} locationId={subject.id} slug={slug} />
+          <LocationSet data={data} locationId={subject.id} slug={slug} />
+        </>
       ) : null}
       {subject ? (
         <ReferenceStudio
@@ -68,6 +89,11 @@ export default async function Page({
           // what ONE upload can carry on this deployment (a host limit where it is small): a larger photo is added
           // as a smaller copy made in the browser, and said to be one
           maxUploadBytes={singleUploadLimit(process.env)}
+          locationMain={
+            subject.kind === "location" && locationIntExt(data, subject.id) === "EXT"
+              ? "exterior_view"
+              : "interior_view"
+          }
         />
       ) : (
         <div className="p-6">
@@ -147,6 +173,44 @@ function LocationBrief({
       {style ? (
         <p className="mt-1 text-[11.5px] text-muted">Drawn in the story&apos;s visual style: {style}</p>
       ) : null}
+    </div>
+  );
+}
+
+/** The Location's four pictures, made together (the same panel as on its Locations page). */
+async function LocationSet({
+  data,
+  locationId,
+  slug,
+}: {
+  data: Awaited<ReturnType<typeof requireProject>>;
+  locationId: string;
+  slug: string;
+}) {
+  const l = data.locations.find((x) => x.id === locationId);
+  if (!l) return null;
+  const attempts = await locationAttempts(l.id);
+  const views = locationSetState(data, l, attempts);
+  const quote = await quoteLocationSet(data, l);
+  return (
+    <div
+      className="mx-6 mt-3 rounded-[3px] border border-line bg-panel px-4 py-3"
+      data-testid="studio-location-set"
+    >
+      <p className="mb-2 text-[13px] font-medium">All four pictures of {l.name}, together</p>
+      <LocationSetPanel
+        key={views.map((v) => v.picture?.assetId ?? "").join("|")}
+        slug={slug}
+        locationId={l.id}
+        name={l.name}
+        views={views}
+        made={locationPicturesMade(data, l, attempts)}
+        engines={quote.engines}
+        suggested={SUGGESTED_LOCATION_MODEL}
+        prices={quote.prices}
+        problems={quote.problems}
+        locked={l.locked}
+      />
     </div>
   );
 }

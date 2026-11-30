@@ -40,10 +40,10 @@ export interface ReferencePlan {
  * view, the reverse angle and a time-of-day variant, each made from the first.
  */
 export const LOCATION_PLAN_VIEWS = [
-  { id: "canonical", label: "Canonical appearance" },
+  { id: "canonical", label: "Main view" },
   { id: "establishing", label: "Establishing view" },
   { id: "reverse", label: "Reverse angle" },
-  { id: "variant", label: "Time-of-day variant" },
+  { id: "variant", label: "Another time of day" },
 ] as const;
 export const LOCATION_PHOTOS_BEST = [3, 6] as const;
 

@@ -132,39 +132,56 @@ export const CHARACTER_PRESETS: readonly (ReferencePreset & { intent: CharacterI
   },
 ];
 
+/**
+ * A Location's references: the same four views everywhere (its "Pictures of this place", its Visual Bible and here).
+ * The main view is drawn inside or outside as most of its scenes are (`mainIntent`); the reverse angle looks back
+ * the other way; the time of day is named. Kinds made before (concept, background plate…) stay readable below.
+ */
 export const LOCATION_PRESETS: readonly (ReferencePreset & { intent: LocationImageIntent })[] = [
   {
-    intent: "location_concept",
-    label: "Concept",
-    hint: "A wide first look at the place",
+    intent: "interior_view",
+    label: "Main view",
+    hint: "The place as most scenes see it",
     group: "place",
     ratios: WIDE,
   },
   {
     intent: "establishing_view",
     label: "Establishing view",
-    hint: "As the audience first sees it",
-    group: "place",
-    ratios: WIDE,
-  },
-  {
-    intent: "interior_view",
-    label: "Interior view",
-    hint: "Inside, wide, eye level",
-    group: "place",
-    ratios: WIDE,
-  },
-  {
-    intent: "exterior_view",
-    label: "Exterior view",
-    hint: "From outside, as approached",
+    hint: "Wide, as the audience first sees it",
     group: "place",
     ratios: WIDE,
   },
   {
     intent: "alternate_angle",
-    label: "Alternate angle",
-    hint: "The same place from another camera position",
+    label: "Reverse angle",
+    hint: "Looking back the other way",
+    group: "place",
+    ratios: WIDE,
+  },
+  {
+    intent: "time_variant",
+    label: "Another time of day",
+    hint: "The same place at another time or state",
+    group: "place",
+    ratios: WIDE,
+    param: { label: "Time or state", placeholder: "rainy night", suggestions: SUGGESTED_LOCATION_VARIANTS },
+  },
+];
+
+/** Kinds of Location picture no longer offered, kept so pictures made with them still read back. */
+const EARLIER_LOCATION_PRESETS: readonly (ReferencePreset & { intent: LocationImageIntent })[] = [
+  {
+    intent: "exterior_view",
+    label: "Main view",
+    hint: "The place as most scenes see it",
+    group: "place",
+    ratios: WIDE,
+  },
+  {
+    intent: "location_concept",
+    label: "Concept",
+    hint: "A wide first look at the place",
     group: "place",
     ratios: WIDE,
   },
@@ -175,21 +192,21 @@ export const LOCATION_PRESETS: readonly (ReferencePreset & { intent: LocationIma
     group: "place",
     ratios: WIDE,
   },
-  {
-    intent: "time_variant",
-    label: "Time of day",
-    hint: "The same place at another time or state",
-    group: "place",
-    ratios: WIDE,
-    param: { label: "Time or state", placeholder: "rainy night", suggestions: SUGGESTED_LOCATION_VARIANTS },
-  },
 ];
+
+/** The four Location presets with the main view drawn inside or outside, as its scenes are. */
+export const locationPresetsFor = (main: "interior_view" | "exterior_view") =>
+  LOCATION_PRESETS.map((p) => (p.intent === "interior_view" ? { ...p, intent: main } : p));
 
 export const referencePresets = (kind: "character" | "location"): readonly ReferencePreset[] =>
   kind === "character" ? CHARACTER_PRESETS : LOCATION_PRESETS;
 
 export function referencePreset(kind: "character" | "location", intent: string): ReferencePreset | null {
-  return referencePresets(kind).find((p) => p.intent === intent) ?? null;
+  return (
+    referencePresets(kind).find((p) => p.intent === intent) ??
+    (kind === "location" ? EARLIER_LOCATION_PRESETS.find((p) => p.intent === intent) : undefined) ??
+    null
+  );
 }
 
 export const MAX_PRESET_VALUE_CHARS = 300;

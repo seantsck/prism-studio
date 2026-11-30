@@ -9,6 +9,7 @@ import { locationSetSlots } from "@/domain/location-set";
 import {
   autoAddLocationSet,
   locationAttempts,
+  locationPicturesMade,
   locationSetState,
   quoteLocationSet,
   SUGGESTED_LOCATION_MODEL,
@@ -122,7 +123,15 @@ export default async function LocationsPage({
     await Promise.all(
       data.locations.map(async (l) => {
         const quote = await quoteLocationSet(data, l);
-        return [l.id, { views: locationSetState(data, l, images.get(l.id)?.attempts ?? []), quote }] as const;
+        const attempts = images.get(l.id)?.attempts ?? [];
+        return [
+          l.id,
+          {
+            views: locationSetState(data, l, attempts),
+            made: locationPicturesMade(data, l, attempts),
+            quote,
+          },
+        ] as const;
       }),
     ),
   );
@@ -203,6 +212,12 @@ export default async function LocationsPage({
                   <Panel title="Pictures of this place" className="mb-4 max-w-4xl">
                     <div className="p-3">
                       <LocationSetPanel
+                        // a view filled (made, or chosen from the pictures already made) starts the ticks afresh
+                        key={sets
+                          .get(l.id)!
+                          .views.map((v) => v.picture?.assetId ?? "")
+                          .join("|")}
+                        made={sets.get(l.id)!.made}
                         slug={slug}
                         locationId={l.id}
                         name={l.name}

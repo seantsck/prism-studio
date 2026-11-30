@@ -13,6 +13,7 @@ import {
   opensOnStartingImages,
   preferredFormat,
   referencePresets,
+  locationPresetsFor,
   startingImagesAfterUpload,
   typicalCost,
   usd,
@@ -45,7 +46,10 @@ export function ReferenceStudio({
   initial,
   locationViewKinds,
   maxUploadBytes,
+  locationMain = "interior_view",
 }: {
+  /** a Location's main view: drawn inside or outside, as most of its scenes are */
+  locationMain?: "interior_view" | "exterior_view";
   slug: string;
   state: StudioState;
   initial: { make?: string; look?: string; from?: string; change?: string };
@@ -54,7 +58,7 @@ export function ReferenceStudio({
 }) {
   const subject = state.selected!;
   const kind = subject.kind;
-  const presets = referencePresets(kind);
+  const presets = kind === "location" ? locationPresetsFor(locationMain) : referencePresets(kind);
   const edits = editPresets(kind);
   const images = state.images.filter((i) => !i.rejected);
   const available = state.models.filter((m) => m.available);

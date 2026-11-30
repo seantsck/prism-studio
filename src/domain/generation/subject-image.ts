@@ -74,10 +74,10 @@ export const SUBJECT_IMAGE_INTENT_LABEL: Record<SubjectImageIntent, string> = {
   location_concept: "Location concept",
   background: "Background",
   establishing_view: "Establishing view",
-  alternate_angle: "Alternate angle",
-  interior_view: "Interior view",
-  exterior_view: "Exterior view",
-  time_variant: "Time-of-day variant",
+  alternate_angle: "Reverse angle",
+  interior_view: "Main view (inside)",
+  exterior_view: "Main view (outside)",
+  time_variant: "Another time of day",
 };
 
 /**
@@ -172,7 +172,7 @@ const COMPOSITION: Record<SubjectImageIntent, string[]> = {
     EMPTY_PLACE,
   ],
   alternate_angle: [
-    "The same location from a different camera angle than its existing views; no people.",
+    "The same location from the reverse angle: its opposite side, looking back toward where its main view was taken from; no people.",
     EMPTY_PLACE,
   ],
   interior_view: [
