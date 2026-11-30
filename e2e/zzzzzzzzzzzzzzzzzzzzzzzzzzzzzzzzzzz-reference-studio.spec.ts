@@ -3370,6 +3370,8 @@ test("ZZD: every location at once: the empty ones described by Prism, then the p
       timeout: 30_000,
     });
   }
+  // the box shows where everything stands, and each location's pictures as they are made
+  await expect(page.getByTestId("all-locations-progress")).toContainText(/\d+ of \d+ pictures made/);
   // every unlocked location ends with all its needed pictures made (the waiting ones start from each one's own
   // panel); a locked one is left as it is
   await expect(async () => {
@@ -3383,4 +3385,6 @@ test("ZZD: every location at once: the empty ones described by Prism, then the p
       timeout: 1000,
     });
   }).toPass({ timeout: 180_000 });
+  await expect(page.locator('[data-testid="all-locations-picture"][data-state="done"]').first()).toBeVisible();
+  await expect(page.locator('[data-testid="all-locations-picture"][data-state="making"]')).toHaveCount(0);
 });

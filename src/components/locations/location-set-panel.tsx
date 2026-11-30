@@ -50,6 +50,8 @@ interface Waiting {
 export const storeKey = (locationId: string) => `prism-location-set-waiting:${locationId}`;
 /** Said (with the Location's id) when pictures of it were started elsewhere and some wait. */
 export const LOCATION_SET_WAITING_EVENT = "prism-location-set-waiting";
+/** How often a picture waiting for a free slot asks again when nothing at its own location changes. */
+const SLOT_RETRY_MS = 6000;
 export type { Waiting as LocationSetWaiting };
 
 /**
@@ -187,15 +189,18 @@ export function LocationSetPanel({
   // the pictures waiting their turn are sent again as the page refreshes: once the main view is done, or a slot frees
   const mainView = views.find((v) => v.id === "main");
   const lastTry = useRef("");
+  const lastTryAt = useRef(0);
   useEffect(() => {
     if (!waiting || sending) return;
     const mainDone = !!mainView?.picture && !mainView.making;
     const mainGone = !!mainView?.failed && !mainView.making;
     if (waiting.afterMain && !mainDone && !mainGone) return;
-    // one try per change of what is being made (no retry storm while every slot is busy)
+    // one try per change of what is being made here, and otherwise every few seconds: the slot that frees may be
+    // another location's, which this one never sees change (no retry storm while every slot is busy)
     const now = `${making.map((v) => v.id).join(",")}|${mainDone}|${mainGone}`;
-    if (lastTry.current === now) return;
+    if (lastTry.current === now && Date.now() - lastTryAt.current < SLOT_RETRY_MS) return;
     lastTry.current = now;
+    lastTryAt.current = Date.now();
     void send(waiting, true);
   }, [waiting, sending, mainView, making, send]);
 
