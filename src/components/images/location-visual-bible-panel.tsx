@@ -1,4 +1,4 @@
-import { locationSetSlots } from "@/domain/location-set";
+import { locationPlan, locationSetSlots } from "@/domain/location-set";
 import Link from "next/link";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Button, Field, Panel } from "@/components/ui";
@@ -29,18 +29,18 @@ export function LocationVisualBiblePanel(props: {
   const location = data.locations.find((l) => l.id === locationId);
   if (!location) return null;
   const full = locationBibleReadiness(data, locationId);
-  // the four views a place needs, the same four as its "Pictures of this place" and the Reference Studio
-  const slots = locationSetSlots(location);
-  const four = [
-    { key: "canonical", label: "Main view (canonical appearance)", assetId: full.canonicalAssetId },
-    { key: "establishing", label: "Establishing view", assetId: slots.establishing },
-    {
-      key: "reverse",
-      label: "Reverse angle",
-      assetId: slots.reverse ?? full.views.find((v) => v.view.kind === "reverse")?.assetId ?? null,
-    },
-    { key: "variant", label: "Another time of day", assetId: slots.variant },
-  ].map((i) => ({ ...i, done: !!i.assetId, suggestion: null as string | null }));
+  // the pictures this place's scenes need, the same list as its "Pictures of this place"
+  const plan = locationPlan(data, location);
+  const slots = locationSetSlots(location, plan);
+  const four = plan
+    .map((v) => ({
+      key: v.id === "main" ? "canonical" : v.id.replace(/[^a-z0-9]+/gi, "-"),
+      label: v.id === "main" ? "Main view (canonical appearance)" : v.label,
+      assetId:
+        slots[v.id] ??
+        (v.id === "reverse" ? (full.views.find((x) => x.view.kind === "reverse")?.assetId ?? null) : null),
+    }))
+    .map((i) => ({ ...i, done: !!i.assetId, suggestion: null as string | null }));
   const vb = { ...full, items: four, done: four.filter((i) => i.done).length, total: four.length };
   const assets = new Map(data.assets.map((a) => [a.id, a]));
   const url = (id: string | null) => (id ? (previewUrl(assets.get(id)) ?? null) : null);
@@ -127,7 +127,8 @@ export function LocationVisualBiblePanel(props: {
           </p>
 
           <p className="text-[12px] text-muted" data-testid="lvb-presets">
-            Make them together in &quot;Pictures of this place&quot; above, or one at a time in the{" "}
+            The pictures this place&apos;s scenes need. Make them together in &quot;Pictures of this
+            place&quot; above, or one at a time in the{" "}
             <Link href={studio} className="text-accent hover:underline">
               Reference Studio
             </Link>

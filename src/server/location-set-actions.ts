@@ -3,70 +3,69 @@
 import { revalidatePath } from "next/cache";
 import { isGenerationSubmitError } from "@/data/generation-repository";
 import {
-  LOCATION_SET_VIEWS,
+  isKeyOfView,
   locationSetKey,
-  locationSetRequest,
   locationSetSlots,
   locationSetViewOfKey,
-  REVERSE_LABEL,
-  type LocationSetViewId,
+  misplacedScenes,
+  withSlot,
+  type LocationSetView,
 } from "@/domain/location-set";
-import { locationBibleOf } from "@/domain/location-visual-bible";
 import { userPrice } from "@/domain/pricing/user-price";
+import { sceneSchema } from "@/domain/schemas";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
 import { getGenerationRepo } from "./generation";
-import { locationAttempts, prepareLocationSetView } from "./location-set";
+import { locationAttempts, planOf, prepareLocationSetView } from "./location-set";
 import { getRepo, requireProjectFresh } from "./repo";
 import { subjectImageAssetIds } from "./subject-image-sources";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const ACTIVE = new Set(["queued", "submitting", "submitted", "processing", "ingesting"]);
-const labelOf = (id: string) => LOCATION_SET_VIEWS.find((v) => v.id === id)?.label.toLowerCase() ?? id;
+const refresh = (slug: string) => revalidatePath(`/projects/${slug}`, "layout");
 
-/** What starting a Location's views says: which started, which wait (for the main view, or a free slot). */
+/** What starting a Location's pictures says: which started, which wait (for the main view, or a free slot). */
 export type LocationSetResult =
-  | {
-      ok: true;
-      message: string;
-      started: LocationSetViewId[];
-      waiting: LocationSetViewId[];
-      afterMain?: string;
-    }
+  | { ok: true; message: string; started: string[]; waiting: string[]; afterMain?: string }
   | Exclude<ActionResult, { ok: true }>;
 
-/**
- * Make the ticked views of a Location, priced again here exactly as shown; the creator's confirmed total must cover
- * what starts, or nothing does. The main view goes first and the others wait for it (`afterMain`), then are made from
- * its picture so every view shows the same place; views that do not fit the project's running limit wait for a slot.
- * Nothing waiting is started or charged. A view already being made is never started again.
- */
-async function makeLocationSet_impl(form: FormData): Promise<LocationSetResult> {
+async function loadLocation(form: FormData) {
   const slug = str(form, "projectSlug");
   const user = await requireUser();
   const data = await requireProjectFresh(slug);
   const location = data.locations.find((l) => l.id === str(form, "locationId") && !l.trashedAt);
   if (!location) throw new UserFacingError("That location is not in this project.");
+  return { slug, user, data, location };
+}
+
+/**
+ * Make the ticked pictures of a Location (the ones its scenes need), priced again here exactly as shown; the
+ * creator's confirmed total must cover what starts, or nothing does. The main view goes first and the others wait for
+ * it (`afterMain`), then are made from its picture so every picture shows the same place; pictures that do not fit the
+ * project's running limit wait for a slot. Nothing waiting is started or charged. A picture already being made is
+ * never started again; one made again replaces the current one once it starts (that one stays among the pictures made).
+ */
+async function makeLocationSet_impl(form: FormData): Promise<LocationSetResult> {
+  const { slug, user, data, location } = await loadLocation(form);
   if (location.locked)
     throw new UserFacingError(`${location.name} is locked. Unlock it to make its pictures.`);
-  const views = [...new Set(str(form, "views").split(","))].filter((v): v is LocationSetViewId =>
-    LOCATION_SET_VIEWS.some((x) => x.id === v),
-  );
+  const plan = planOf(data, location);
+  const asked = new Set(str(form, "views").split(","));
+  const views = plan.filter((v) => asked.has(v.id));
   if (views.length === 0) throw new UserFacingError("Choose which pictures to make.");
+  const label = (v: LocationSetView) => v.label.toLowerCase();
   const model = str(form, "model");
-  const batch = str(form, "batchId").slice(0, 48) || crypto.randomUUID();
+  const batch = str(form, "batchId").slice(0, 12) || crypto.randomUUID().slice(0, 12);
   const userId = user.kind === "supabase" ? user.id : null;
   const generation = await getGenerationRepo();
 
   const attempts = await locationAttempts(location.id);
   const busy = views.find((v) =>
-    attempts.some(
-      (a) => a.job && ACTIVE.has(a.job.status) && locationSetViewOfKey(a.job.idempotencyKey) === v,
-    ),
+    attempts.some((a) => a.job && ACTIVE.has(a.job.status) && isKeyOfView(a.job.idempotencyKey, v.id)),
   );
-  if (busy) throw new UserFacingError(`The ${labelOf(busy)} is already being made. Nothing was started.`);
+  if (busy) throw new UserFacingError(`The ${label(busy)} is already being made. Nothing was started.`);
 
-  // the views waiting for a main view made in the same run: started from its picture once it is ready
+  // the pictures waiting for a main view made in the same run: started from its picture once it is ready
   let fromMain: string | null = null;
   const afterMain = str(form, "fromMain");
   if (afterMain) {
@@ -85,13 +84,13 @@ async function makeLocationSet_impl(form: FormData): Promise<LocationSetResult> 
       return {
         ok: true,
         started: [],
-        waiting: views,
+        waiting: views.map((v) => v.id),
         afterMain,
         message: "Waiting for the main view: the others are made from it once it is ready.",
       };
   }
-  const mainFirst = !afterMain && views.includes("main") && views.length > 1;
-  const now = mainFirst ? (["main"] as LocationSetViewId[]) : views;
+  const mainFirst = !afterMain && views.some((v) => v.id === "main") && views.length > 1;
+  const now = mainFirst ? views.filter((v) => v.id === "main") : views;
   const prepared = [];
   for (const v of now) {
     const p = await prepareLocationSetView(
@@ -99,14 +98,11 @@ async function makeLocationSet_impl(form: FormData): Promise<LocationSetResult> 
       location,
       v,
       userId,
-      locationSetKey(batch, v),
+      locationSetKey(batch, v.id),
       model,
       fromMain,
     );
-    if (!p.prepared.ok)
-      throw new UserFacingError(
-        `${LOCATION_SET_VIEWS.find((x) => x.id === v)!.label}: ${p.prepared.reasons[0]}`,
-      );
+    if (!p.prepared.ok) throw new UserFacingError(`${v.label}: ${p.prepared.reasons[0]}`);
     prepared.push({ view: v, ...p });
   }
   if (prepared.some((p) => p.paid)) {
@@ -119,61 +115,44 @@ async function makeLocationSet_impl(form: FormData): Promise<LocationSetResult> 
         `The price is now $${(userPrice(total) ?? 0).toFixed(2)}. Reload the page to see it, then confirm again. Nothing was started.`,
       );
   }
-  const started: LocationSetViewId[] = [];
-  const waiting: LocationSetViewId[] = [];
+  const started: LocationSetView[] = [];
+  const waiting: string[] = [];
   let mainAttempt: string | null = null;
   let held = false;
   for (const p of prepared) {
     if (!p.prepared.ok) continue;
     if (held) {
-      waiting.push(p.view);
+      waiting.push(p.view.id);
       continue;
     }
     try {
       const created = await generation.createSubjectImageAttempt(p.prepared.input);
       started.push(p.view);
-      if (p.view === "main") mainAttempt = created.attempt.id;
+      if (p.view.id === "main") mainAttempt = created.attempt.id;
     } catch (err) {
       if (!isGenerationSubmitError(err)) throw err;
       if (err.code === "project_busy" || err.code === "throttled") {
         held = true;
-        waiting.push(p.view);
+        waiting.push(p.view.id);
         continue;
       }
       throw new UserFacingError(err.message);
     }
   }
-  // a view made again replaces its picture: once its new picture has started, its place in the Visual Bible is
-  // emptied (the pointer only: the old picture stays among the Location's pictures, offered to use again) and the new
-  // one fills it when it finishes
-  const slots = locationSetSlots(location);
-  const again = started.filter((v) => slots[v]);
+  // a picture made again replaces the current one: once its new picture has started, its place is emptied (the
+  // pointer only) and the new one fills it when it finishes; if the new one fails, the old one is put back
+  const slots = locationSetSlots(location, plan);
+  const again = started.filter((v) => slots[v.id]);
   if (again.length) {
-    const bible = locationBibleOf(location);
-    await (
-      await getRepo()
-    ).upsert(data.project.id, "locations", {
-      ...location,
-      visualBible: {
-        ...bible,
-        canonicalAssetId: again.includes("main") ? null : (bible.canonicalAssetId ?? null),
-        entries: bible.entries.filter(
-          (e) =>
-            !again.some(
-              (v) =>
-                v !== "main" &&
-                slots[v] === e.assetId &&
-                (v === "variant" ? e.role === "variant" : e.role === "establishing"),
-            ),
-        ),
-      },
-    });
+    let next = location;
+    for (const v of again) next = { ...next, visualBible: withSlot(next, v, null) };
+    await (await getRepo()).upsert(data.project.id, "locations", next);
   }
-  const later = mainFirst ? views.filter((v) => v !== "main") : [];
-  if (started.length) revalidatePath(`/projects/${slug}`, "layout");
+  const later = mainFirst ? views.filter((v) => v.id !== "main").map((v) => v.id) : [];
+  if (started.length) refresh(slug);
   return {
     ok: true,
-    started,
+    started: started.map((v) => v.id),
     waiting: [...waiting, ...later],
     ...(mainFirst && mainAttempt ? { afterMain: mainAttempt } : afterMain ? { afterMain } : {}),
     message:
@@ -181,7 +160,7 @@ async function makeLocationSet_impl(form: FormData): Promise<LocationSetResult> 
         ? "Every slot is busy: the pictures start on their own as slots free up. Nothing is charged until each starts."
         : mainFirst && later.length
           ? `Making the main view. The other ${later.length === 1 ? "picture waits" : `${later.length} wait`} for it and ${later.length === 1 ? "is" : "are"} made from it, so every picture shows the same place.`
-          : `Making ${started.length === 1 ? `the ${labelOf(started[0]!)}` : `${started.length} pictures`}.${waiting.length ? ` ${waiting.length} more wait for a free slot.` : ""}`,
+          : `Making ${started.length === 1 ? `the ${label(started[0]!)}` : `${started.length} pictures`}.${waiting.length ? ` ${waiting.length} more wait for a free slot.` : ""}`,
   };
 }
 
@@ -191,13 +170,9 @@ export async function makeLocationSet(form: FormData): Promise<LocationSetResult
   })) as LocationSetResult;
 }
 
-/** Stop the pictures being made for a Location's set (each in-flight one is asked to stop, like Cancel anywhere). */
+/** Stop the pictures being made for a Location (each in-flight one is asked to stop, like Cancel anywhere). */
 async function stopLocationSet_impl(form: FormData) {
-  const slug = str(form, "projectSlug");
-  await requireUser();
-  const data = await requireProjectFresh(slug);
-  const location = data.locations.find((l) => l.id === str(form, "locationId"));
-  if (!location) throw new UserFacingError("That location is not in this project.");
+  const { slug, location } = await loadLocation(form);
   const generation = await getGenerationRepo();
   let stopped = 0;
   for (const a of await locationAttempts(location.id))
@@ -205,7 +180,7 @@ async function stopLocationSet_impl(form: FormData) {
       await generation.requestCancel(a.job.id, new Date().toISOString());
       stopped++;
     }
-  revalidatePath(`/projects/${slug}`, "layout");
+  refresh(slug);
   return {
     ok: true as const,
     message: stopped
@@ -219,48 +194,55 @@ export async function stopLocationSet(form: FormData): Promise<ActionResult> {
 }
 
 /**
- * Use a picture of this Location already made as one view of its set (the main view becomes its canonical
- * appearance). Only an empty view is filled; the picture must be this Location's own.
+ * Use a picture of this Location already made as one of the pictures its scenes need (the main view becomes its
+ * canonical appearance). Only an empty one is filled; the picture must be this Location's own.
  */
 async function chooseLocationView_impl(form: FormData) {
-  const slug = str(form, "projectSlug");
-  await requireUser();
-  const data = await requireProjectFresh(slug);
-  const location = data.locations.find((l) => l.id === str(form, "locationId") && !l.trashedAt);
-  if (!location) throw new UserFacingError("That location is not in this project.");
+  const { slug, data, location } = await loadLocation(form);
   if (location.locked)
     throw new UserFacingError(`${location.name} is locked. Unlock it to change its pictures.`);
-  const view = str(form, "view") as LocationSetViewId;
-  if (!LOCATION_SET_VIEWS.some((v) => v.id === view)) throw new UserFacingError("Choose which view it is.");
+  const plan = planOf(data, location);
+  const view = plan.find((v) => v.id === str(form, "view"));
+  if (!view) throw new UserFacingError("Choose which picture it is.");
   const assetId = str(form, "assetId");
   const own = await subjectImageAssetIds(data, { kind: "location", locationId: location.id });
   if (!own.has(assetId)) throw new UserFacingError("That picture is not one of this location's.");
-  if (locationSetSlots(location)[view])
-    throw new UserFacingError(`${location.name} already has a ${labelOf(view)}. Nothing was changed.`);
-  const bible = locationBibleOf(location);
-  const next =
-    view === "main"
-      ? { ...bible, canonicalAssetId: assetId }
-      : {
-          ...bible,
-          entries: [
-            ...bible.entries,
-            view === "establishing"
-              ? { assetId, role: "establishing" as const, label: "wide" }
-              : view === "reverse"
-                ? { assetId, role: "establishing" as const, label: REVERSE_LABEL }
-                : {
-                    assetId,
-                    role: "variant" as const,
-                    label: locationSetRequest(data, location, "variant").presetValue!,
-                  },
-          ],
-        };
-  await (await getRepo()).upsert(data.project.id, "locations", { ...location, visualBible: next });
-  revalidatePath(`/projects/${slug}`, "layout");
-  return { ok: true as const, message: `Used as the ${labelOf(view)}.` };
+  if (locationSetSlots(location, plan)[view.id])
+    throw new UserFacingError(
+      `${location.name} already has a ${view.label.toLowerCase()}. Nothing was changed.`,
+    );
+  await (
+    await getRepo()
+  ).upsert(data.project.id, "locations", { ...location, visualBible: withSlot(location, view, assetId) });
+  refresh(slug);
+  return { ok: true as const, message: `Used as the ${view.label.toLowerCase()}.` };
 }
 
 export async function chooseLocationView(form: FormData): Promise<ActionResult> {
   return runAction(() => chooseLocationView_impl(form), { name: "chooseLocationView" });
+}
+
+/**
+ * Move the scenes whose headings name another of the project's Locations ("… - GYMNASIUM - …" under the school) to
+ * that Location. Only the scenes the creator was shown are moved, and only while they are still where they were.
+ */
+async function moveScenesToLocation_impl(form: FormData) {
+  const { slug, data, location } = await loadLocation(form);
+  const to = str(form, "toLocationId");
+  const offer = misplacedScenes(data, location).find((m) => m.toId === to);
+  if (!offer) throw new UserFacingError("Those scenes are no longer here. Nothing was moved.");
+  const wanted = new Set(form.getAll("sceneId").map(String));
+  const repo = await getRepo();
+  let moved = 0;
+  for (const s of data.scenes)
+    if (wanted.has(s.id) && offer.sceneIds.includes(s.id) && s.locationId === location.id) {
+      await repo.upsert(data.project.id, "scenes", sceneSchema.parse({ ...s, locationId: to }));
+      moved++;
+    }
+  refresh(slug);
+  return { ok: true as const, message: `Moved ${moved} scene${moved === 1 ? "" : "s"} to ${offer.toName}.` };
+}
+
+export async function moveScenesToLocation(form: FormData): Promise<ActionResult> {
+  return runAction(() => moveScenesToLocation_impl(form), { name: "moveScenesToLocation" });
 }

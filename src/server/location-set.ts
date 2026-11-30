@@ -11,12 +11,12 @@ import {
 import { isArchived } from "@/domain/archive";
 import { isTrashed } from "@/domain/trash";
 import {
-  LOCATION_SET_VIEWS,
-  locationSetRequest,
+  isKeyOfView,
+  locationPlan,
   locationSetSlots,
-  locationSetViewOfKey,
-  REVERSE_LABEL,
-  type LocationSetViewId,
+  misplacedScenes,
+  withSlot,
+  type LocationSetView,
 } from "@/domain/location-set";
 import { locationBibleOf } from "@/domain/location-visual-bible";
 import type { Location, ProjectData } from "@/domain/schemas";
@@ -74,7 +74,7 @@ function photosOf(data: ProjectData, location: Location): string[] {
 export async function prepareLocationSetView(
   data: ProjectData,
   location: Location,
-  view: LocationSetViewId,
+  view: LocationSetView,
   userId: string | null,
   key: string,
   model: string,
@@ -84,9 +84,9 @@ export async function prepareLocationSetView(
   const registry = getRegistry();
   const m = registry.model(provider, modelId);
   if (!m || !isOffered(provider, modelId)) throw new UserFacingError("Choose an engine for the pictures.");
-  const req = locationSetRequest(data, location, view);
+  const req = view;
   const main = fromMain ?? locationBibleOf(location).canonicalAssetId ?? null;
-  const start = view === "main" ? photosOf(data, location) : main ? [main] : photosOf(data, location);
+  const start = view.id === "main" ? photosOf(data, location) : main ? [main] : photosOf(data, location);
   const f = new FormData();
   f.set("subjectKind", "location");
   f.set("subjectId", location.id);
@@ -112,20 +112,21 @@ export async function prepareLocationSetView(
     options: parsed.options,
     composer: parsed.composer,
   });
-  return { prepared, paid: registry.billsMoney(m), startsFromMain: view !== "main" && start.length > 0 };
+  return { prepared, paid: registry.billsMoney(m), startsFromMain: view.id !== "main" && start.length > 0 };
 }
 
 /** Each view's price with each engine (dollars; null when it cannot be priced), for the views not made yet. */
 export async function quoteLocationSet(data: ProjectData, location: Location) {
   const engines = locationSetEngines();
+  const plan = planOf(data, location);
   const prices: Record<string, Record<string, number | null>> = {};
   const problems: Record<string, Record<string, string>> = {};
   for (const e of engines) {
     prices[e.value] = {};
     problems[e.value] = {};
-    for (const v of LOCATION_SET_VIEWS) {
+    for (const v of plan) {
       try {
-        const { prepared } = await prepareLocationSetView(data, location, v.id, null, "quote-only", e.value);
+        const { prepared } = await prepareLocationSetView(data, location, v, null, "quote-only", e.value);
         if (prepared.ok) prices[e.value]![v.id] = e.paid ? (prepared.estimate.amount ?? null) : 0;
         else {
           prices[e.value]![v.id] = null;
@@ -141,9 +142,16 @@ export async function quoteLocationSet(data: ProjectData, location: Location) {
   return { engines, prices, problems };
 }
 
+/** The pictures the Location's scenes need (src/domain/location-set.ts), without parts that are other Locations. */
+export function planOf(data: ProjectData, location: Location): LocationSetView[] {
+  const elsewhere = new Set(misplacedScenes(data, location).map((m) => m.area));
+  return locationPlan(data, location).filter((v) => !(v.kind === "area" && elsewhere.has(v.id.slice(5))));
+}
+
 export interface LocationSetViewState {
-  id: LocationSetViewId;
+  id: string;
   label: string;
+  /** why the script needs it */
   hint: string;
   /** the picture in the Visual Bible for this view, or the newest finished one waiting to go there */
   picture: { url: string | null; assetId: string } | null;
@@ -161,30 +169,32 @@ export interface LocationSetViewState {
   failed: string | null;
 }
 
-/** Where each view of a Location's set stands (from its attempts made from the set and its Visual Bible). */
+const primaryOf = (a: SubjectAttemptView) =>
+  (a.outputs.find((o) => o.output.role === "primary") ?? a.outputs[0])?.asset.id ?? "";
+
+/** Where each planned view of a Location stands (from its attempts made from the plan and its Visual Bible). */
 export function locationSetState(
   data: ProjectData,
   location: Location,
   attempts: readonly SubjectAttemptView[],
+  plan: readonly LocationSetView[] = planOf(data, location),
 ): LocationSetViewState[] {
-  const slots = locationSetSlots(location);
+  const slots = locationSetSlots(location, plan);
   const assets = new Map(data.assets.map((a) => [a.id, a]));
-  return LOCATION_SET_VIEWS.map((v) => {
+  return plan.map((v) => {
     const mine = attempts
-      .filter((a) => locationSetViewOfKey(a.job?.idempotencyKey) === v.id)
+      .filter((a) => isKeyOfView(a.job?.idempotencyKey, v.id))
       .sort((a, b) => b.attempt.createdAt.localeCompare(a.attempt.createdAt));
     const active = mine.find((a) => a.job && ACTIVE.has(a.job.status));
     const newest = mine[0];
     const slot = slots[v.id] ? assets.get(slots[v.id]!) : undefined;
     const made = mine.find((a) => a.attempt.status === "succeeded");
-    const madeAsset = made
-      ? assets.get((made.outputs.find((o) => o.output.role === "primary") ?? made.outputs[0])?.asset.id ?? "")
-      : undefined;
+    const madeAsset = made ? assets.get(primaryOf(made)) : undefined;
     const pic = hasStoredImage(slot) ? slot : hasStoredImage(madeAsset) ? madeAsset : undefined;
     return {
       id: v.id,
       label: v.label,
-      hint: v.hint,
+      hint: v.why,
       picture: pic ? { url: previewUrl(pic) ?? null, assetId: pic.id } : null,
       making: active
         ? {
@@ -209,56 +219,34 @@ export function locationSetState(
 }
 
 /**
- * Every view made from the set goes into the Location's Visual Bible when its place there is empty: the main view as
- * its canonical appearance, the others as designated views. A picture already there is never replaced, and a locked
- * Location is left alone. Returns the views filled.
+ * Every picture made from the plan goes into the Location's Visual Bible when its place there is empty: the main view
+ * as its canonical appearance, the others as designated views. A picture already there is never replaced here, a view
+ * being made again waits for its new picture, and a locked Location is left alone. Returns the views filled.
  */
 export async function autoAddLocationSet(
   data: ProjectData,
   location: Location,
   attempts: readonly SubjectAttemptView[],
-): Promise<LocationSetViewId[]> {
+): Promise<string[]> {
   if (location.locked) return [];
-  const slots = locationSetSlots(location);
-  const bible = locationBibleOf(location);
+  const plan = planOf(data, location);
+  const slots = locationSetSlots(location, plan);
   const assets = new Map(data.assets.map((a) => [a.id, a]));
-  let canonicalAssetId = bible.canonicalAssetId ?? null;
-  const entries = [...bible.entries];
-  const filled: LocationSetViewId[] = [];
-  for (const v of LOCATION_SET_VIEWS) {
+  let next = location;
+  const filled: string[] = [];
+  for (const v of plan) {
     if (slots[v.id]) continue;
-    // a view being made (again) waits for its new picture: an older one is not put back in the meantime
-    if (
-      attempts.some(
-        (a) => a.job && ACTIVE.has(a.job.status) && locationSetViewOfKey(a.job.idempotencyKey) === v.id,
-      )
-    )
-      continue;
-    const made = attempts
-      .filter((a) => locationSetViewOfKey(a.job?.idempotencyKey) === v.id && a.attempt.status === "succeeded")
+    const mine = attempts.filter((a) => isKeyOfView(a.job?.idempotencyKey, v.id));
+    if (mine.some((a) => a.job && ACTIVE.has(a.job.status))) continue;
+    const made = mine
+      .filter((a) => a.attempt.status === "succeeded")
       .sort((a, b) => b.attempt.createdAt.localeCompare(a.attempt.createdAt))[0];
-    const assetId = made
-      ? (made.outputs.find((o) => o.output.role === "primary") ?? made.outputs[0])?.asset.id
-      : "";
+    const assetId = made ? primaryOf(made) : "";
     if (!assetId || !hasStoredImage(assets.get(assetId))) continue;
-    if (v.id === "main") canonicalAssetId = assetId;
-    else
-      entries.push(
-        v.id === "establishing"
-          ? { assetId, role: "establishing", label: "wide" }
-          : v.id === "reverse"
-            ? { assetId, role: "establishing", label: REVERSE_LABEL }
-            : { assetId, role: "variant", label: locationSetRequest(data, location, "variant").presetValue! },
-      );
+    next = { ...next, visualBible: withSlot(next, v, assetId) };
     filled.push(v.id);
   }
-  if (filled.length)
-    await (
-      await getRepo()
-    ).upsert(data.project.id, "locations", {
-      ...location,
-      visualBible: { ...bible, canonicalAssetId, entries },
-    });
+  if (filled.length) await (await getRepo()).upsert(data.project.id, "locations", next);
   return filled;
 }
 
@@ -280,7 +268,7 @@ export function locationPicturesMade(
   location: Location,
   attempts: readonly SubjectAttemptView[],
 ): Array<{ assetId: string; url: string | null; what: string }> {
-  const used = new Set(Object.values(locationSetSlots(location)).filter(Boolean));
+  const used = new Set(Object.values(locationSetSlots(location, planOf(data, location))).filter(Boolean));
   const assets = new Map(data.assets.map((a) => [a.id, a]));
   const out: Array<{ assetId: string; url: string | null; what: string }> = [];
   for (const a of [...attempts].sort((x, y) => y.attempt.createdAt.localeCompare(x.attempt.createdAt))) {

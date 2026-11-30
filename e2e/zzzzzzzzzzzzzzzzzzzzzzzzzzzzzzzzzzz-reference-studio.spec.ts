@@ -492,7 +492,10 @@ test("H: a Location from words alone, then Use as canonical location", async ({ 
     await expect(page.getByTestId(`studio-preset-${preset}`)).toBeVisible();
   for (const preset of ["location_concept", "background", "exterior_view", "portrait"])
     await expect(page.getByTestId(`studio-preset-${preset}`)).toHaveCount(0);
-  await expect(page.getByTestId("studio-location-set").getByTestId("location-set-view")).toHaveCount(4);
+  // the pictures the lobby's scenes need, made together (its main view first)
+  await expect(
+    page.getByTestId("studio-location-set").locator('[data-testid="location-set-view"][data-view="main"]'),
+  ).toHaveCount(1);
   await priced(page);
   await expect(page.getByTestId("studio-sent").locator("summary")).toContainText("Sends no image");
   await page.getByTestId("studio-sent").locator("summary").click();
@@ -1856,10 +1859,10 @@ test("ZD: a new location opens with Prism filling in its empty fields, beside it
   await expect(row).toHaveAttribute("open", "", { timeout: 60_000 });
   const ai = row.getByTestId("location-ai");
   await expect(ai.getByTestId("location-ai-prompt")).toContainText("tatami floor, open to a moss garden");
-  const plan = row.getByTestId("reference-plan");
-  await expect(plan.getByTestId("reference-plan-views").locator("li")).toHaveCount(4);
-  await expect(plan.getByTestId("reference-plan-total")).toContainText("4 to make: about");
-  await expect(plan).toContainText("a wide view, the reverse angle");
+  // in no story yet, it needs only its main view; its scenes add the rest once it is set in one
+  const set = row.getByTestId("location-set");
+  await expect(set.getByTestId("location-set-view")).toHaveCount(1);
+  await expect(set.locator('[data-testid="location-set-view"][data-view="main"]')).toBeVisible();
   // a library location offers its way into a project, like a library character
   await expect(row.getByTestId("use-in-project")).toContainText("The Moss Pavilion is ready");
 
@@ -3186,12 +3189,13 @@ test("ZZB: a location's four pictures are made together: the main view first, th
   const id = (await row.getAttribute("id"))!.replace(/^location-/, "");
   await page.goto(`/projects/ojousama/locations?open=${id}`);
   const set = page.locator(`#location-${id}`).getByTestId("location-set");
-  await expect(set.getByTestId("location-set-view")).toHaveCount(4);
+  const total = await set.getByTestId("location-set-view").count();
+  expect(total).toBeGreaterThanOrEqual(2);
   // every picture not made yet is ticked to start; one click makes them all, after one confirmation
   await set.getByTestId("location-set-all").click();
   await set.getByTestId("location-set-engine").selectOption({ label: "Mock Image 1 (test pattern)" });
   const make = set.getByTestId("location-set-make");
-  await expect(make).toHaveText(/^Make (all )?\d pictures? · free$/);
+  await expect(make).toHaveText(/^Make (all )?\d+ pictures? · free$/);
   let asked = "";
   page.once("dialog", (d) => {
     asked = d.message();
@@ -3209,7 +3213,7 @@ test("ZZB: a location's four pictures are made together: the main view first, th
     await page.reload();
     await expect(
       page.locator(`#location-${id}`).locator('[data-testid="location-set-view"][data-state="done"]'),
-    ).toHaveCount(4, {
+    ).toHaveCount(total, {
       timeout: 1000,
     });
   }).toPass({ timeout: 120_000 });
@@ -3219,7 +3223,9 @@ test("ZZB: a location's four pictures are made together: the main view first, th
   // one view made again replaces its picture (the old one stays among the pictures made)
   const establishing = page
     .locator(`#location-${id}`)
-    .locator('[data-testid="location-set-view"][data-view="establishing"]');
+    .locator('[data-testid="location-set-view"]:not([data-view="main"])')
+    .first();
+  const view = (await establishing.getAttribute("data-view"))!;
   const before = (await establishing.getAttribute("data-asset"))!;
   await establishing.getByTestId("location-set-tick").check();
   await page
@@ -3233,11 +3239,14 @@ test("ZZB: a location's four pictures are made together: the main view first, th
     void d.accept();
   });
   await page.locator(`#location-${id}`).getByTestId("location-set-make").click();
-  await expect.poll(() => again).toContain("The new establishing view replaces the current one");
+  await expect.poll(() => again).toContain("replaces the current one");
+  const same = page
+    .locator(`#location-${id}`)
+    .locator(`[data-testid="location-set-view"][data-view="${view}"]`);
   await expect(async () => {
     await page.reload();
-    await expect(establishing).toHaveAttribute("data-state", "done", { timeout: 1000 });
-    expect(await establishing.getAttribute("data-asset")).not.toBe(before);
+    await expect(same).toHaveAttribute("data-state", "done", { timeout: 1000 });
+    expect(await same.getAttribute("data-asset")).not.toBe(before);
   }).toPass({ timeout: 90_000 });
   await expect(page.locator(`#location-${id}`).getByTestId("location-set-made-picture")).toHaveCount(0);
 });
@@ -3280,15 +3289,19 @@ test("ZZC: a picture of a location already made becomes its main view, and the o
     { timeout: 30_000 },
   );
   await expect(set.getByTestId("location-set-made")).toHaveCount(0);
-  // the other three are made from it, in one click
+  // the others its scenes need are made from it, in one click
+  const total = await set.getByTestId("location-set-view").count();
+  expect(total).toBeGreaterThanOrEqual(2);
   await set.getByTestId("location-set-engine").selectOption({ label: "Mock Image 1 (test pattern)" });
-  await expect(set.getByTestId("location-set-make")).toHaveText("Make 3 pictures · free");
+  await expect(set.getByTestId("location-set-make")).toHaveText(
+    `Make ${total - 1} picture${total - 1 === 1 ? "" : "s"} · free`,
+  );
   page.once("dialog", (d) => void d.accept());
   await set.getByTestId("location-set-make").click();
   await expect(async () => {
     await page.reload();
     await expect(
       page.locator(`#location-${id}`).locator('[data-testid="location-set-view"][data-state="done"]'),
-    ).toHaveCount(4, { timeout: 1000 });
+    ).toHaveCount(total, { timeout: 1000 });
   }).toPass({ timeout: 120_000 });
 });

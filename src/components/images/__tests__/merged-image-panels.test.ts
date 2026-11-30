@@ -266,9 +266,8 @@ describe("5B-I3b + I4 merged Character image UI", () => {
       }),
     );
     expect(count(html, `location-visual-bible-${lobby.id}`)).toBe(1);
-    // the same four views as the Location's "Pictures of this place" and the Reference Studio; made there
-    for (const key of ["canonical", "establishing", "reverse", "variant"])
-      expect(count(html, `lvb-item-${key}`)).toBe(1);
+    // the pictures the lobby's scenes need: always its main view (its canonical appearance), then what its script asks
+    expect(count(html, "lvb-item-canonical")).toBe(1);
     for (const key of ["view", "plate"]) expect(count(html, `lvb-item-${key}`)).toBe(0);
     expect(count(html, "lvb-generate-")).toBe(0);
     expect(count(html, "lvb-use-as-canonical")).toBe(1);
