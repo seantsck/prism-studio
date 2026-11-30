@@ -109,7 +109,7 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
                   testId="prep-location"
                   what={l.name}
                   detail={`location · ${n} scene${n === 1 ? "" : "s"}`}
-                  href={`${base}/locations/${l.id}`}
+                  href={`${base}/locations?open=${l.id}#location-${l.id}`}
                   todo="Make its pictures"
                   doneText="Has pictures"
                 />
