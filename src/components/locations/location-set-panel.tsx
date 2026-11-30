@@ -18,6 +18,8 @@ export interface SetView {
   id: LocationSetViewId;
   label: string;
   hint: string;
+  /** the script needs it (ticked to start); otherwise optional */
+  needed?: boolean;
   picture: { url: string | null; assetId: string } | null;
   making: {
     attemptId: string;
@@ -45,7 +47,10 @@ interface Waiting {
   confirmedTotalUsd: string;
   afterMain?: string;
 }
-const storeKey = (locationId: string) => `prism-location-set-waiting:${locationId}`;
+export const storeKey = (locationId: string) => `prism-location-set-waiting:${locationId}`;
+/** Said (with the Location's id) when pictures of it were started elsewhere and some wait. */
+export const LOCATION_SET_WAITING_EVENT = "prism-location-set-waiting";
+export type { Waiting as LocationSetWaiting };
 
 /**
  * A Location's pictures, made together: the four views a Location needs, each ticked to start (every one not made
@@ -92,7 +97,9 @@ export function LocationSetPanel({
     () =>
       new Set(
         views
-          .filter((v) => !v.picture && !v.making && !(v.id === "main" && made.length > 0))
+          .filter(
+            (v) => !v.picture && !v.making && v.needed !== false && !(v.id === "main" && made.length > 0),
+          )
           .map((v) => v.id),
       ),
   );
@@ -120,6 +127,21 @@ export function LocationSetPanel({
     } catch {
       /* nothing kept */
     }
+  }, [locationId]);
+
+  // pictures started from the all-locations step: what waits here is written there, then picked up
+  useEffect(() => {
+    const pick = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== locationId) return;
+      try {
+        const raw = sessionStorage.getItem(storeKey(locationId));
+        setWaitingState(raw ? (JSON.parse(raw) as Waiting) : null);
+      } catch {
+        /* nothing kept */
+      }
+    };
+    window.addEventListener(LOCATION_SET_WAITING_EVENT, pick);
+    return () => window.removeEventListener(LOCATION_SET_WAITING_EVENT, pick);
   }, [locationId]);
 
   const priceOf = (id: string) => prices[engine]?.[id] ?? null;
@@ -251,6 +273,7 @@ export function LocationSetPanel({
               className="space-y-1.5"
               data-testid="location-set-view"
               data-asset={v.picture?.assetId ?? ""}
+              data-needed={v.needed !== false}
               data-view={v.id}
               data-state={v.making ? "making" : isWaiting ? "waiting" : v.picture ? "done" : "missing"}
             >
@@ -294,6 +317,7 @@ export function LocationSetPanel({
                 />
                 <span>
                   <span className="font-medium">{v.label}</span>
+                  {v.needed === false ? <span className="text-faint"> (optional)</span> : null}
                   {v.picture && !v.making ? <span className="text-pass"> ✓</span> : null}
                   <span className="block text-[11px] text-muted">
                     {v.hint}
@@ -374,10 +398,21 @@ export function LocationSetPanel({
           <button
             type="button"
             className="text-accent hover:underline"
-            onClick={() => setTicked(new Set(makeable.map((v) => v.id)))}
+            onClick={() =>
+              setTicked(new Set(makeable.filter((v) => !v.picture && v.needed !== false).map((v) => v.id)))
+            }
+            data-testid="location-set-needed"
+          >
+            Tick what the script needs
+          </button>
+          <span className="text-faint">·</span>
+          <button
+            type="button"
+            className="text-accent hover:underline"
+            onClick={() => setTicked(new Set(makeable.filter((v) => !v.picture).map((v) => v.id)))}
             data-testid="location-set-all"
           >
-            Tick all
+            Tick every one not made
           </button>
           <span className="text-faint">·</span>
           <select

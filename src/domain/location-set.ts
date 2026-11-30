@@ -22,6 +22,8 @@ export interface LocationSetView {
   label: string;
   /** why the script needs it: "Scenes 1.12, 1.21" */
   why: string;
+  /** what the script needs (ticked to start); otherwise it would help, but a picture from the main view does the job */
+  needed: boolean;
   intent: LocationImageIntent;
   direction: string;
   presetValue?: string;
@@ -123,6 +125,7 @@ export function locationPlan(
       why: scenes.length
         ? `The place itself (${scenes.length} scene${scenes.length === 1 ? "" : "s"})`
         : "The place itself",
+      needed: true,
       intent: ext ? "exterior_view" : "interior_view",
       direction: "",
       slot: { role: "canonical" },
@@ -141,6 +144,7 @@ export function locationPlan(
       why: opens.length
         ? `${opens.length === 1 ? "An episode opens" : `${opens.length} episodes open`} here (${opens.map(ref).join(", ")})`
         : why(scenes.map(ref)),
+      needed: opens.length > 0,
       intent: "establishing_view",
       direction: "",
       slot: { role: "establishing", label: "wide" },
@@ -150,7 +154,10 @@ export function locationPlan(
   for (const s of scenes) {
     const { place, areas: named } = headingParts(s.slugline);
     const extra = place.startsWith(`${name} `) ? place.slice(name.length + 1) : "";
-    for (const a of [extra, ...named].filter(Boolean)) {
+    // "COASTAL HIGH SCHOOL - GYMNASIUM" set in "Coastal High School Gym": the part named is the place itself
+    const own = name.startsWith(`${place} `) ? name.slice(place.length + 1) : "";
+    const itself = (a: string) => !!own && (a === own || a.startsWith(own) || own.startsWith(a));
+    for (const a of [extra, ...named].filter((x) => x && !itself(x))) {
       const key = a.toLowerCase();
       areas.set(key, [...(areas.get(key) ?? []), ref(s)]);
     }
@@ -161,6 +168,7 @@ export function locationPlan(
       kind: "area",
       label: titleCase(area),
       why: why([...new Set(refs)]),
+      needed: true,
       intent: ext ? "exterior_view" : "interior_view",
       direction: `Show the ${area} of this place, from a camera position in or facing the ${area}: a different view from the reference picture, not its composition.`,
       slot: { role: "establishing", label: area },
@@ -177,6 +185,8 @@ export function locationPlan(
       kind: "time",
       label: titleCase(light),
       why: why(lights.get(light)!),
+      // one scene in this light: the main view, relit for its Shots, does the job
+      needed: lights.get(light)!.length >= 2,
       intent: "time_variant",
       direction: "",
       presetValue: light,
@@ -195,6 +205,8 @@ export function locationPlan(
       kind: "reverse",
       label: "Reverse angle",
       why: `People talk face to face here (${why(talk.map(ref)).toLowerCase()})`,
+      // a conversation or two: the main view covers it; many: the other direction is worth its own picture
+      needed: talk.length >= 3,
       intent: "alternate_angle",
       direction: "",
       slot: { role: "establishing", label: REVERSE_LABEL },
@@ -266,6 +278,31 @@ export function misplacedScenes(
     item.sceneIds.push(s.id);
     item.refs.push(sceneRef(episodeNo.get(s.episodeId), s.sceneNumber));
     out.set(to.l.id, item);
+  }
+  // a whole Location that is a part of another: its words are that one's name and one of its areas
+  // ("SCHOOL COURTYARD" = the courtyard of COASTAL HIGH SCHOOL)
+  const words = name.split(" ");
+  for (const other of data.locations.filter((l) => l.id !== location.id && !l.trashedAt)) {
+    const otherName = other.name.toUpperCase();
+    const areas = new Set<string>();
+    for (const s of data.scenes.filter((x) => x.locationId === other.id)) {
+      const { place, areas: named } = headingParts(s.slugline);
+      if (place.startsWith(`${otherName} `)) areas.add(place.slice(otherName.length + 1));
+      for (const a of named) areas.add(a);
+    }
+    const area = [...areas].find((a) => name.endsWith(` ${a}`) || name === a);
+    if (!area || out.has(other.id)) continue;
+    const lead = words.slice(0, words.length - area.split(" ").length);
+    if (!lead.every((w) => otherName.split(" ").includes(w))) continue;
+    const mine = data.scenes.filter((x) => x.locationId === location.id);
+    if (!mine.length) continue;
+    out.set(other.id, {
+      toId: other.id,
+      toName: other.name,
+      area: area.toLowerCase(),
+      sceneIds: mine.map((x) => x.id),
+      refs: mine.map((x) => sceneRef(episodeNo.get(x.episodeId), x.sceneNumber)),
+    });
   }
   return [...out.values()];
 }

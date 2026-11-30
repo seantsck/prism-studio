@@ -153,6 +153,8 @@ export interface LocationSetViewState {
   label: string;
   /** why the script needs it */
   hint: string;
+  /** the script needs it (ticked to start); otherwise optional */
+  needed: boolean;
   /** the picture in the Visual Bible for this view, or the newest finished one waiting to go there */
   picture: { url: string | null; assetId: string } | null;
   /** being made now */
@@ -195,6 +197,7 @@ export function locationSetState(
       id: v.id,
       label: v.label,
       hint: v.why,
+      needed: v.needed,
       picture: pic ? { url: previewUrl(pic) ?? null, assetId: pic.id } : null,
       making: active
         ? {

@@ -154,3 +154,43 @@ export async function fillLocation(form: FormData): Promise<ActionResult> {
 export async function reviewLocationFill(form: FormData): Promise<ActionResult> {
   return runAction(() => reviewLocationFill_impl(form), { name: "reviewLocationFill" });
 }
+
+/**
+ * Fill in every Location the creator ticked (empty, unlocked) with Prism in one go, each exactly like its own "Fill in
+ * with Prism": priced again here, and the confirmed total must cover them all, or none starts. Each answer fills its
+ * Location's empty fields when it arrives (as one fill does).
+ */
+async function fillLocations_impl(form: FormData) {
+  const slug = str(form, "projectSlug");
+  let data = await requireProjectFresh(slug);
+  const ids = [...new Set(form.getAll("locationId").map(String))];
+  const chosen = data.locations.filter((l) => ids.includes(l.id) && !l.trashedAt && !l.locked);
+  if (chosen.length === 0) throw new UserFacingError("Choose the locations to fill in.");
+  const quotes = chosen.map((l) => quoteLocationFill(data, l.id, str(form, "model")));
+  const refused = quotes.find((q) => !q.ok);
+  if (refused && !refused.ok) throw new UserFacingError(refused.reason);
+  const total = quotes.reduce((s, q) => s + (q.ok && q.paid ? q.usd : 0), 0);
+  if (total > 0) {
+    const c = Number(str(form, "confirmedTotalUsd"));
+    if (!str(form, "confirmedTotalUsd") || !Number.isFinite(c) || c + 1e-9 < total)
+      throw new UserFacingError("The price changed. Reload the page to see it, then try again. Nothing was started.");
+  }
+  let started = 0;
+  for (const l of chosen) {
+    const q = quoteLocationFill(data, l.id, str(form, "model"));
+    const f = new FormData();
+    f.set("projectSlug", slug);
+    f.set("locationId", l.id);
+    f.set("model", str(form, "model"));
+    if (q.ok && q.paid) f.set("confirmedTotalUsd", q.usd.toFixed(4));
+    const loaded = await load(f);
+    data = loaded.data;
+    await queue(loaded.data, slug, loaded.location, locationAsText(loaded.location), {}, f);
+    started++;
+  }
+  return { ok: true as const, message: `Prism is filling in ${started} location${started === 1 ? "" : "s"}…` };
+}
+
+export async function fillLocations(form: FormData): Promise<ActionResult> {
+  return runAction(() => fillLocations_impl(form), { name: "fillLocations" });
+}

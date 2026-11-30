@@ -35,7 +35,7 @@ export function LocationVisualBiblePanel(props: {
   const four = plan
     .map((v) => ({
       key: v.id === "main" ? "canonical" : v.id.replace(/[^a-z0-9]+/gi, "-"),
-      label: v.id === "main" ? "Main view (canonical appearance)" : v.label,
+      label: v.id === "main" ? "Main view (canonical appearance)" : `${v.label}${v.needed ? "" : " (optional)"}`,
       assetId:
         slots[v.id] ??
         (v.id === "reverse" ? (full.views.find((x) => x.view.kind === "reverse")?.assetId ?? null) : null),
