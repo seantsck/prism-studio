@@ -227,6 +227,13 @@ export async function autoAddLocationSet(
   const filled: LocationSetViewId[] = [];
   for (const v of LOCATION_SET_VIEWS) {
     if (slots[v.id]) continue;
+    // a view being made (again) waits for its new picture: an older one is not put back in the meantime
+    if (
+      attempts.some(
+        (a) => a.job && ACTIVE.has(a.job.status) && locationSetViewOfKey(a.job.idempotencyKey) === v.id,
+      )
+    )
+      continue;
     const made = attempts
       .filter((a) => locationSetViewOfKey(a.job?.idempotencyKey) === v.id && a.attempt.status === "succeeded")
       .sort((a, b) => b.attempt.createdAt.localeCompare(a.attempt.createdAt))[0];

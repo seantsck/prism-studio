@@ -2591,7 +2591,9 @@ test("ZO: a written episode can be rewritten from wherever its script is shown: 
     });
   }).toPass({ timeout: 90_000 });
   // once written, the new draft is announced wherever the episode is listed, with how long it runs, and opens it
-  const ready = page.locator('[data-testid="episode-row"][data-episode="ep-1"] [data-testid="waiting-draft"]');
+  const ready = page.locator(
+    '[data-testid="episode-row"][data-episode="ep-1"] [data-testid="waiting-draft"]',
+  );
   await expect(async () => {
     await page.goto("/projects/ojousama/episodes");
     await expect(ready).toHaveAttribute("data-state", "ready", { timeout: 1000 });
@@ -3072,7 +3074,10 @@ test("ZY: every new episode draft is accepted together in one click, after a con
   // script, which adds scenes of its own, is not offered here), and Import Story says what it would do
   await expect(page.getByTestId("start-analyze")).toHaveCount(0);
   await expect(page.getByTestId("start-next")).toContainText("Get each episode ready to film");
-  await expect(page.getByTestId("start-prepare")).toHaveAttribute("href", "/projects/night-counter/prepare?ep=ep-1");
+  await expect(page.getByTestId("start-prepare")).toHaveAttribute(
+    "href",
+    "/projects/night-counter/prepare?ep=ep-1",
+  );
   await page.goto("/projects/night-counter/story");
   await expect(page.getByTestId("story-episode-note")).toContainText("Get ready to film");
 });
@@ -3083,7 +3088,10 @@ test("ZZ: an episode is got ready to film: its places become locations and its s
   test.setTimeout(120_000);
   // reached from the Episodes list
   await page.goto("/projects/ojousama/episodes");
-  await page.locator('[data-testid="episode-row"][data-episode="ep-1"]').getByTestId("episode-prepare").click();
+  await page
+    .locator('[data-testid="episode-row"][data-episode="ep-1"]')
+    .getByTestId("episode-prepare")
+    .click();
   await expect(page).toHaveURL(/\/projects\/ojousama\/prepare\?ep=ep-1$/);
   const form = page.getByTestId("prep-form");
   const places = form.getByTestId("prep-place");
@@ -3144,10 +3152,10 @@ test("ZZA: a location's sheet saves as you type, and the Reference Studio shows 
   await page.goto(`/projects/ojousama/locations?open=${id}`);
   const sheet = page.locator(`#location-${id}`).getByTestId("location-sheet");
   const description = sheet.locator('textarea[name="description"]');
-  const saved = page.waitForResponse((r) => r.request().method() === "POST" && r.status() === 200);
   await description.fill("A sunlit gym with worn wooden floors and a scoreboard over the far wall.");
   await description.blur();
-  await saved;
+  // saved in the background: give it a moment before leaving the page (leaving at once can cancel the save)
+  await page.waitForTimeout(2_500);
   await expect(async () => {
     await page.reload();
     await expect(page.locator(`#location-${id}`).locator('textarea[name="description"]')).toHaveValue(
@@ -3192,18 +3200,46 @@ test("ZZB: a location's four pictures are made together: the main view first, th
   await make.click();
   await expect.poll(() => asked).toContain("The main view is made first; the others are made from it.");
   // the main view is drawn first, with its progress; the others wait for it
-  await expect(set.locator('[data-view="main"]')).toHaveAttribute("data-state", /making|done/, { timeout: 30_000 });
+  await expect(set.locator('[data-view="main"]')).toHaveAttribute("data-state", /making|done/, {
+    timeout: 30_000,
+  });
   await expect(set.getByTestId("location-set-message")).toContainText("Making the main view");
   // then all four are made, and kept in the Visual Bible (no click to add them)
   await expect(async () => {
     await page.reload();
-    await expect(page.locator(`#location-${id}`).locator('[data-testid="location-set-view"][data-state="done"]')).toHaveCount(4, {
+    await expect(
+      page.locator(`#location-${id}`).locator('[data-testid="location-set-view"][data-state="done"]'),
+    ).toHaveCount(4, {
       timeout: 1000,
     });
   }).toPass({ timeout: 120_000 });
   await expect(page.locator(`#location-${id}`).getByTestId("location-set-make")).toHaveText(
     "Tick the pictures to make",
   );
+  // one view made again replaces its picture (the old one stays among the pictures made)
+  const establishing = page
+    .locator(`#location-${id}`)
+    .locator('[data-testid="location-set-view"][data-view="establishing"]');
+  const before = (await establishing.getAttribute("data-asset"))!;
+  await establishing.getByTestId("location-set-tick").check();
+  await page
+    .locator(`#location-${id}`)
+    .getByTestId("location-set-engine")
+    .selectOption({ label: "Mock Image 1 (test pattern)" });
+  await expect(establishing).toContainText("made again, it replaces this one");
+  let again = "";
+  page.once("dialog", (d) => {
+    again = d.message();
+    void d.accept();
+  });
+  await page.locator(`#location-${id}`).getByTestId("location-set-make").click();
+  await expect.poll(() => again).toContain("The new establishing view replaces the current one");
+  await expect(async () => {
+    await page.reload();
+    await expect(establishing).toHaveAttribute("data-state", "done", { timeout: 1000 });
+    expect(await establishing.getAttribute("data-asset")).not.toBe(before);
+  }).toPass({ timeout: 90_000 });
+  await expect(page.locator(`#location-${id}`).getByTestId("location-set-made-picture")).toHaveCount(0);
 });
 
 test("ZZC: a picture of a location already made becomes its main view, and the other pictures are made from it in bulk", async ({
@@ -3219,8 +3255,17 @@ test("ZZC: a picture of a location already made becomes its main view, and the o
   // one picture made by hand in the Reference Studio
   await page.goto(`/projects/ojousama/studio?subject=location:${id}`);
   await priced(page);
-  await page.getByTestId("studio-generate").click();
-  await expect(page.getByTestId("studio-take")).toHaveAttribute("data-status", "succeeded", { timeout: 60_000 });
+  // the pictures just made in ZZB may hit the project's pace limit: the Studio says so, and a later click goes through
+  await expect(async () => {
+    if ((await page.getByTestId("studio-take").count()) === 0) {
+      await page.getByTestId("studio-generate").click();
+      await expect(page.getByTestId("studio-take")).toBeVisible({ timeout: 5_000 });
+    }
+  }).toPass({ timeout: 60_000, intervals: [3_000] });
+  await expect(page.getByText("Something went wrong")).toHaveCount(0);
+  await expect(page.getByTestId("studio-take")).toHaveAttribute("data-status", "succeeded", {
+    timeout: 60_000,
+  });
 
   // on the location, it is offered as the main view; the main view is not ticked to be made again
   await page.goto(`/projects/ojousama/locations?open=${id}`);

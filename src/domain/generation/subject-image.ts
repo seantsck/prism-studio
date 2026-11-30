@@ -92,6 +92,8 @@ const STUDIO_FROM_IMAGES =
   "Do not copy the surroundings of the reference images: show the person on the plain white background described above.";
 const SOLO = "One person only. No text, watermark or border.";
 const EMPTY_PLACE = "No text, watermark or border.";
+/** Location views that show the place from another camera position than the picture they are made from. */
+const NEW_VIEWPOINT: ReadonlySet<string> = new Set(["establishing_view", "alternate_angle", "exterior_view"]);
 
 /**
  * What the image is asked to show, per intent (composition only; the subject's facts come from the Bible or from the
@@ -168,11 +170,11 @@ const COMPOSITION: Record<SubjectImageIntent, string[]> = {
     EMPTY_PLACE,
   ],
   establishing_view: [
-    "Establishing wide shot of the location as an audience first sees it; no people in focus.",
+    "Establishing shot of the location as an audience first sees it: from far back or high up, the whole place in its surroundings (a building seen from outside, a room from its far corner), much wider than an ordinary view; no people in focus.",
     EMPTY_PLACE,
   ],
   alternate_angle: [
-    "The same location from the reverse angle: its opposite side, looking back toward where its main view was taken from; no people.",
+    "The same location from the reverse angle: the camera turned around 180 degrees, standing where the main view was looking and facing back toward where it stood, so it shows the side of the place the main view did not show (what was behind its camera is now in front); no people.",
     EMPTY_PLACE,
   ],
   interior_view: [
@@ -567,6 +569,12 @@ export function buildSubjectImagePlan(
           ...(sent.length > 0
             ? [
                 `The same place as in the reference image${plural(sent.length)}: keep its architecture, layout, materials, fixtures and colours. Only what is described here changes.`,
+                // a view of the place from somewhere else: the reference shows WHAT the place is, never where to stand
+                ...(NEW_VIEWPOINT.has(input.subject.intent)
+                  ? [
+                      `This is a different view of that place: put the camera somewhere else than in the reference image${plural(sent.length)}, with a clearly different angle and framing, as the composition below says. Do not reproduce the reference picture's composition.`,
+                    ]
+                  : []),
               ]
             : []),
           ...line("Description", location.description),
