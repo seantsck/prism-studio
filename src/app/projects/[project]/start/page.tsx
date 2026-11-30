@@ -305,69 +305,74 @@ export default async function StartPage({ params }: { params: Promise<{ project:
           )}
         </Step>
 
-        <Step
-          n={next()}
-          state={applied ? "done" : firstScripted ? "now" : "later"}
-          title="Turn it into a Bible, cast, places and Shots"
-          testId="start-analyze"
-        >
-          {applied ? (
-            <p className="text-[13px] text-muted">
-              Applied. Your characters, places and Shots are in the project.{" "}
-              <Link href={`${base}/characters`} className="text-accent hover:underline">
-                See the cast
-              </Link>
-            </p>
-          ) : !first || !firstScripted ? (
-            <Later>Comes after {series ? "Episode 1 has" : "the film has"} a script.</Later>
-          ) : proposal && (proposal.status === "queued" || proposal.status === "running") ? (
-            <p className="text-[13px]" data-testid="start-analyze-running">
-              Prism is reading the script; this page updates on its own.{" "}
-              <Link href={`${base}/story/${proposal.id}`} className="text-accent hover:underline">
-                Follow it
-              </Link>
-            </p>
-          ) : proposal && proposal.status === "ready" ? (
-            <p className="text-[13px]" data-testid="start-analyze-ready">
-              The proposal is ready.{" "}
-              <Link href={`${base}/story/${proposal.id}`} className="text-accent hover:underline">
-                Review it and apply what you want
-              </Link>
-            </p>
-          ) : (
-            <div className="space-y-2">
+        {/* Prism's reading of a script (Bible, cast, places, Shots) adds scenes of its own: for episodes written here,
+            whose scenes come from their scripts, Get ready to film places and casts those scenes instead. It stays
+            shown once asked for (its proposal is followed or applied here). */}
+        {!firstScripted || applied || (proposal && proposal.status !== "failed") ? (
+          <Step
+            n={next()}
+            state={applied ? "done" : firstScripted ? "now" : "later"}
+            title="Turn it into a Bible, cast, places and Shots"
+            testId="start-analyze"
+          >
+            {applied ? (
               <p className="text-[13px] text-muted">
-                Prism reads the script and proposes the Bible, each character with a written description of
-                how they look, the places and a first list of Shots. Nothing changes until you review it and
-                choose Apply.
+                Applied. Your characters, places and Shots are in the project.{" "}
+                <Link href={`${base}/characters`} className="text-accent hover:underline">
+                  See the cast
+                </Link>
               </p>
-              {proposal?.status === "failed" ? (
-                <p className="text-[13px] text-fail">
-                  The last attempt failed{proposal.error ? `: ${proposal.error.message}` : ""}.
+            ) : !first || !firstScripted ? (
+              <Later>Comes after {series ? "Episode 1 has" : "the film has"} a script.</Later>
+            ) : proposal && (proposal.status === "queued" || proposal.status === "running") ? (
+              <p className="text-[13px]" data-testid="start-analyze-running">
+                Prism is reading the script; this page updates on its own.{" "}
+                <Link href={`${base}/story/${proposal.id}`} className="text-accent hover:underline">
+                  Follow it
+                </Link>
+              </p>
+            ) : proposal && proposal.status === "ready" ? (
+              <p className="text-[13px]" data-testid="start-analyze-ready">
+                The proposal is ready.{" "}
+                <Link href={`${base}/story/${proposal.id}`} className="text-accent hover:underline">
+                  Review it and apply what you want
+                </Link>
+              </p>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-[13px] text-muted">
+                  Prism reads the script and proposes the Bible, each character with a written description of
+                  how they look, the places and a first list of Shots. Nothing changes until you review it and
+                  choose Apply.
                 </p>
-              ) : null}
-              <Priced quote={analyzeQuote}>
-                {(q) => (
-                  <ActionForm action={analyzeStory} successMessage="" quiet>
-                    <input type="hidden" name="projectSlug" value={slug} />
-                    <input type="hidden" name="sourceMode" value="episode" />
-                    <input type="hidden" name="episodeId" value={first.id} />
-                    <input type="hidden" name="model" value={q.model} />
-                    {q.paid ? (
-                      <input type="hidden" name="confirmedTotalUsd" value={q.usd.toFixed(4)} />
-                    ) : null}
-                    <Button type="submit" variant="primary" data-testid="start-analyze-go">
-                      {proposal?.status === "failed"
-                        ? "Try again"
-                        : `Analyze ${series ? "Episode 1" : "the film"}`}{" "}
-                      · {priceOf(q)}
-                    </Button>
-                  </ActionForm>
-                )}
-              </Priced>
-            </div>
-          )}
-        </Step>
+                {proposal?.status === "failed" ? (
+                  <p className="text-[13px] text-fail">
+                    The last attempt failed{proposal.error ? `: ${proposal.error.message}` : ""}.
+                  </p>
+                ) : null}
+                <Priced quote={analyzeQuote}>
+                  {(q) => (
+                    <ActionForm action={analyzeStory} successMessage="" quiet>
+                      <input type="hidden" name="projectSlug" value={slug} />
+                      <input type="hidden" name="sourceMode" value="episode" />
+                      <input type="hidden" name="episodeId" value={first.id} />
+                      <input type="hidden" name="model" value={q.model} />
+                      {q.paid ? (
+                        <input type="hidden" name="confirmedTotalUsd" value={q.usd.toFixed(4)} />
+                      ) : null}
+                      <Button type="submit" variant="primary" data-testid="start-analyze-go">
+                        {proposal?.status === "failed"
+                          ? "Try again"
+                          : `Analyze ${series ? "Episode 1" : "the film"}`}{" "}
+                        · {priceOf(q)}
+                      </Button>
+                    </ActionForm>
+                  )}
+                </Priced>
+              </div>
+            )}
+          </Step>
+        ) : null}
 
         <Step
           n={next()}
