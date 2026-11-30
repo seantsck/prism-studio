@@ -72,11 +72,7 @@ export function locationSetRequest(
     case "establishing":
       return { intent: "establishing_view", direction: "" };
     case "reverse":
-      return {
-        intent: "alternate_angle",
-        direction:
-          "The reverse angle: the opposite side of the same place, looking back toward where the main view was taken from.",
-      };
+      return { intent: "alternate_angle", direction: "" };
     case "variant":
       return { intent: "time_variant", direction: "", presetValue: variantTime(data, location.id) };
   }

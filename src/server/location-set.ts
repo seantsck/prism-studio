@@ -3,7 +3,13 @@ import type { SubjectAttemptView } from "@/data/generation-repository";
 import { REFERENCE_PLAN_MODEL } from "@/domain/generation/reference-plan";
 import { offersTestModels, preferredFormat } from "@/domain/generation/reference-studio";
 import { isOffered } from "@/domain/generation/models/offered";
-import { hasStoredImage } from "@/domain/generation/subject-image";
+import {
+  hasStoredImage,
+  SUBJECT_IMAGE_INTENT_LABEL,
+  type LocationImageIntent,
+} from "@/domain/generation/subject-image";
+import { isArchived } from "@/domain/archive";
+import { isTrashed } from "@/domain/trash";
 import {
   LOCATION_SET_VIEWS,
   locationSetRequest,
@@ -255,4 +261,35 @@ export async function locationAttempts(locationId: string) {
     kind: "location",
     locationId,
   });
+}
+
+/**
+ * Pictures of this Location already made (in the Reference Studio or anywhere else) that no view of its set holds:
+ * any of them can become one of its views, so a place started by hand is finished in bulk from its own picture.
+ * Newest first; rejected, archived and trashed pictures are not offered.
+ */
+export function locationPicturesMade(
+  data: ProjectData,
+  location: Location,
+  attempts: readonly SubjectAttemptView[],
+): Array<{ assetId: string; url: string | null; what: string }> {
+  const used = new Set(Object.values(locationSetSlots(location)).filter(Boolean));
+  const assets = new Map(data.assets.map((a) => [a.id, a]));
+  const out: Array<{ assetId: string; url: string | null; what: string }> = [];
+  for (const a of [...attempts].sort((x, y) => y.attempt.createdAt.localeCompare(x.attempt.createdAt))) {
+    if (a.attempt.status !== "succeeded" || a.attempt.reviewStatus === "rejected") continue;
+    const id = (a.outputs.find((o) => o.output.role === "primary") ?? a.outputs[0])?.asset.id;
+    const asset = id ? assets.get(id) : undefined;
+    if (!asset || !hasStoredImage(asset) || used.has(asset.id) || out.some((x) => x.assetId === asset.id))
+      continue;
+    if (isArchived(asset) || isTrashed(asset)) continue;
+    const intent = (a.attempt.modelSettings as { intent?: string }).intent ?? "";
+    out.push({
+      assetId: asset.id,
+      url: previewUrl(asset) ?? null,
+      what: SUBJECT_IMAGE_INTENT_LABEL[intent as LocationImageIntent] ?? "Picture",
+    });
+    if (out.length >= 8) break;
+  }
+  return out;
 }

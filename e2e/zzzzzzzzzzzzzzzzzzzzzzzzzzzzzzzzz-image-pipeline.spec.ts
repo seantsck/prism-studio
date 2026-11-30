@@ -232,7 +232,7 @@ test("I — Location: the Visual Bible shows readiness and views; Use as Canonic
   await expect(vb.getByTestId("lvb-presets")).toBeVisible();
   // story E made a Location View of this Location: it appears among the Views
   await expect(vb.getByTestId("lvb-view").first()).toBeVisible();
-  await expect(vb.getByTestId("lvb-item-view")).toHaveAttribute("data-done", "true");
+  // (a Location View is shown with the views; readiness lists the four views of the place)
   // stories B/E unlocked this Location; choose a generated image as the canonical appearance (an explicit act)
   const source = vb.getByTestId("lvb-canonical-source");
   const value = await source.locator("option", { hasText: "Generated" }).first().getAttribute("value");

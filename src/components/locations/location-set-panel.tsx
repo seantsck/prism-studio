@@ -7,7 +7,7 @@ import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
 import type { LocationSetViewId } from "@/domain/location-set";
 import { priceText } from "@/domain/pricing/user-price";
-import { makeLocationSet, stopLocationSet } from "@/server/location-set-actions";
+import { makeLocationSet, stopLocationSet, chooseLocationView } from "@/server/location-set-actions";
 
 export interface SetView {
   id: LocationSetViewId;
@@ -57,6 +57,7 @@ export function LocationSetPanel({
   prices,
   problems,
   locked,
+  made = [],
 }: {
   slug: string;
   locationId: string;
@@ -68,6 +69,8 @@ export function LocationSetPanel({
   prices: Record<string, Record<string, number | null>>;
   problems: Record<string, Record<string, string>>;
   locked: boolean;
+  /** pictures of this place already made that no view holds: any can become an empty view */
+  made?: Array<{ assetId: string; url: string | null; what: string }>;
 }) {
   const [engine, setEngine] = useState(
     engines.find((e) => e.value === suggested)?.value ??
@@ -76,8 +79,14 @@ export function LocationSetPanel({
       "",
   );
   const chosen = engines.find((e) => e.value === engine);
+  const noMain = !views.find((v) => v.id === "main")?.picture;
   const [ticked, setTicked] = useState<Set<LocationSetViewId>>(
-    () => new Set(views.filter((v) => !v.picture && !v.making).map((v) => v.id)),
+    () =>
+      new Set(
+        views
+          .filter((v) => !v.picture && !v.making && !(v.id === "main" && made.length > 0))
+          .map((v) => v.id),
+      ),
   );
   const [waiting, setWaitingState] = useState<Waiting | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -259,6 +268,64 @@ export function LocationSetPanel({
           );
         })}
       </div>
+
+      {made.length && !locked && views.some((v) => !v.picture && !v.making) ? (
+        <div className="space-y-2 rounded-[3px] border border-line p-2.5" data-testid="location-set-made">
+          <p className="font-medium">
+            Pictures of {name} you already made
+            <span className="block text-[11.5px] font-normal text-muted">
+              Use one as a view
+              {noMain
+                ? ", above all the main view: the others are then made from it, so they show the same place"
+                : ""}
+              .
+            </span>
+          </p>
+          <ul className="flex flex-wrap gap-3">
+            {made.map((m) => (
+              <li key={m.assetId} className="w-44 space-y-1" data-testid="location-set-made-picture">
+                {m.url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={m.url}
+                    alt={`${name}: ${m.what}`}
+                    className="aspect-video w-full rounded-[3px] border border-line object-cover"
+                  />
+                ) : null}
+                <div className="text-[11px] text-muted">{m.what}</div>
+                <div className="flex flex-wrap gap-1">
+                  {views
+                    .filter((v) => !v.picture && !v.making)
+                    .map((v) => (
+                      <ActionForm key={v.id} action={chooseLocationView} quiet>
+                        <input type="hidden" name="projectSlug" value={slug} />
+                        <input type="hidden" name="locationId" value={locationId} />
+                        <input type="hidden" name="assetId" value={m.assetId} />
+                        <input type="hidden" name="view" value={v.id} />
+                        <Button
+                          type="submit"
+                          size="sm"
+                          variant={v.id === "main" ? "primary" : undefined}
+                          data-testid="location-set-use"
+                          data-view={v.id}
+                        >
+                          {v.id === "main" ? "Use as main view" : v.label}
+                        </Button>
+                      </ActionForm>
+                    ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {noMain && picked.length > 0 && !ticked.has("main") ? (
+        <p className="text-warn" data-testid="location-set-no-main">
+          With no main view, each picture is drawn from the words alone and may not look like the same place.
+          {made.length ? " Use one of your pictures as the main view first." : " Tick the main view too."}
+        </p>
+      ) : null}
 
       {locked ? (
         <p className="text-warn">{name} is locked: unlock it to make its pictures.</p>

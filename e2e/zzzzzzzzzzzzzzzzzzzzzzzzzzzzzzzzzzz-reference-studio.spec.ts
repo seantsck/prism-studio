@@ -487,15 +487,12 @@ test("H: a Location from words alone, then Use as canonical location", async ({ 
   await page.goto(STUDIO);
   await page.getByTestId("studio-subject").filter({ hasText: "Grand Celeste Lobby" }).click();
   await expect(page.getByTestId("reference-studio")).toHaveAttribute("data-subject", /^location:/);
-  for (const preset of [
-    "location_concept",
-    "establishing_view",
-    "interior_view",
-    "background",
-    "time_variant",
-  ])
+  // the same four views as the Location's "Pictures of this place": the lobby is inside, so its main view is too
+  for (const preset of ["interior_view", "establishing_view", "alternate_angle", "time_variant"])
     await expect(page.getByTestId(`studio-preset-${preset}`)).toBeVisible();
-  await expect(page.getByTestId("studio-preset-portrait")).toHaveCount(0);
+  for (const preset of ["location_concept", "background", "exterior_view", "portrait"])
+    await expect(page.getByTestId(`studio-preset-${preset}`)).toHaveCount(0);
+  await expect(page.getByTestId("studio-location-set").getByTestId("location-set-view")).toHaveCount(4);
   await priced(page);
   await expect(page.getByTestId("studio-sent").locator("summary")).toContainText("Sends no image");
   await page.getByTestId("studio-sent").locator("summary").click();
@@ -504,7 +501,7 @@ test("H: a Location from words alone, then Use as canonical location", async ({ 
   await expect(page.getByTestId("studio-prompt")).toContainText("Cinematic night photography");
   await page.getByTestId("studio-generate").click();
   await finished(page, 1);
-  await expect(page.getByTestId("studio-take").locator("h2")).toHaveText("#1 Location concept");
+  await expect(page.getByTestId("studio-take").locator("h2")).toHaveText("#1 Main view (inside)");
   // the seeded Location is locked: making a picture is fine, using it is the creator's explicit unlock away
   await expect(page.getByTestId("studio-locked")).toContainText(
     "Grand Celeste Lobby is locked, so its references and Visual Bible cannot change.",
@@ -521,7 +518,7 @@ test("H: a Location from words alone, then Use as canonical location", async ({ 
   await expect(lobby.getByRole("button", { name: "Lock location" })).toBeVisible({ timeout: 30_000 });
   await page.goto(STUDIO);
   await page.getByTestId("studio-subject").filter({ hasText: "Grand Celeste Lobby" }).click();
-  await expect(page.getByTestId("studio-take").locator("h2")).toHaveText("#1 Location concept");
+  await expect(page.getByTestId("studio-take").locator("h2")).toHaveText("#1 Main view (inside)");
   await expect(page.getByTestId("studio-locked")).toHaveCount(0);
   await page.getByTestId("studio-use-canonical").click();
   await expect(page.getByTestId("studio-take")).toContainText("Canonical location", { timeout: 30_000 });
@@ -3147,8 +3144,8 @@ test("ZZA: a location's sheet saves as you type, and the Reference Studio shows 
   await page.goto(`/projects/ojousama/locations?open=${id}`);
   const sheet = page.locator(`#location-${id}`).getByTestId("location-sheet");
   const description = sheet.locator('textarea[name="description"]');
-  await description.fill("A sunlit gym with worn wooden floors and a scoreboard over the far wall.");
   const saved = page.waitForResponse((r) => r.request().method() === "POST" && r.status() === 200);
+  await description.fill("A sunlit gym with worn wooden floors and a scoreboard over the far wall.");
   await description.blur();
   await saved;
   await expect(async () => {
@@ -3207,4 +3204,46 @@ test("ZZB: a location's four pictures are made together: the main view first, th
   await expect(page.locator(`#location-${id}`).getByTestId("location-set-make")).toHaveText(
     "Tick the pictures to make",
   );
+});
+
+test("ZZC: a picture of a location already made becomes its main view, and the other pictures are made from it in bulk", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto("/projects/ojousama/locations");
+  // an unlocked location with no pictures yet (ZZB made the first one's)
+  const rows = page
+    .locator('[data-testid="location-row"]')
+    .filter({ has: page.locator("summary").getByText("open", { exact: true }) });
+  const id = (await rows.nth(1).getAttribute("id"))!.replace(/^location-/, "");
+  // one picture made by hand in the Reference Studio
+  await page.goto(`/projects/ojousama/studio?subject=location:${id}`);
+  await priced(page);
+  await page.getByTestId("studio-generate").click();
+  await expect(page.getByTestId("studio-take")).toHaveAttribute("data-status", "succeeded", { timeout: 60_000 });
+
+  // on the location, it is offered as the main view; the main view is not ticked to be made again
+  await page.goto(`/projects/ojousama/locations?open=${id}`);
+  const set = page.locator(`#location-${id}`).getByTestId("location-set");
+  const made = set.getByTestId("location-set-made");
+  await expect(made.getByTestId("location-set-made-picture")).toHaveCount(1);
+  await expect(set.locator('[data-view="main"] [data-testid="location-set-tick"]')).not.toBeChecked();
+  await made.locator('[data-testid="location-set-use"][data-view="main"]').click();
+  await expect(set.locator('[data-testid="location-set-view"][data-view="main"]')).toHaveAttribute(
+    "data-state",
+    "done",
+    { timeout: 30_000 },
+  );
+  await expect(set.getByTestId("location-set-made")).toHaveCount(0);
+  // the other three are made from it, in one click
+  await set.getByTestId("location-set-engine").selectOption({ label: "Mock Image 1 (test pattern)" });
+  await expect(set.getByTestId("location-set-make")).toHaveText("Make 3 pictures · free");
+  page.once("dialog", (d) => void d.accept());
+  await set.getByTestId("location-set-make").click();
+  await expect(async () => {
+    await page.reload();
+    await expect(
+      page.locator(`#location-${id}`).locator('[data-testid="location-set-view"][data-state="done"]'),
+    ).toHaveCount(4, { timeout: 1000 });
+  }).toPass({ timeout: 120_000 });
 });
