@@ -17,7 +17,7 @@ import { UseInProject } from "@/components/library/use-in-project";
 import { LocationAi } from "@/components/locations/location-ai";
 import { ReferencePlanPanel } from "@/components/characters/reference-plan";
 import type { WritingProposal } from "@/data/writing-repository";
-import { isLocationRequest, locationAsText, locationSheetThin } from "@/domain/location-ai";
+import { isLocationRequest, locationSheetThin } from "@/domain/location-ai";
 import { LOCATION_PLAN_VIEWS, referencePlan } from "@/domain/generation/reference-plan";
 import { locationBibleOf } from "@/domain/location-visual-bible";
 import type { Location } from "@/domain/schemas";
@@ -187,10 +187,18 @@ export default async function LocationsPage({
                   </div>
                 ) : null}
                 {/* keyed by the sheet: applying Prism's fields shows them here at once */}
+                {/* an existing Location saves as you type; keyed by Prism's newest answer and what it filled in, so
+                    those fields show here at once while the creator's own saves never reload it under their cursor */}
                 <ActionForm
-                  key={l ? JSON.stringify(locationAsText(l)) : "new"}
+                  key={
+                    l
+                      ? `${l.id}:${latestFor(l.id)?.id ?? ""}:${latestFor(l.id)?.status ?? ""}:${(filledFor.get(l.id) ?? []).join(",")}:${l.locked}`
+                      : "new"
+                  }
                   action={saveLocation}
+                  saveAsYouType={!!l && !l.locked}
                   className="grid max-w-4xl grid-cols-2 gap-3"
+                  data-testid={l ? "location-sheet" : undefined}
                 >
                   {hidden}
                   {l ? <input type="hidden" name="id" value={l.id} /> : null}
