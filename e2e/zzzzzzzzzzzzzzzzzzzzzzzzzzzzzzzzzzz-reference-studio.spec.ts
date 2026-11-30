@@ -3119,4 +3119,13 @@ test("ZZ: an episode is got ready to film: its places become locations and its s
     "href",
     "/projects/ojousama/episodes/ep-1/breakdown",
   );
+  // every link on the page opens a page
+  const hrefs = await page
+    .locator("main a[href^='/projects/ojousama/']")
+    .evaluateAll((as) => [...new Set(as.map((a) => a.getAttribute("href")!))]);
+  expect(hrefs.length).toBeGreaterThan(3);
+  for (const href of hrefs) expect((await page.request.get(href)).status(), href).toBe(200);
+  // a place's link opens its location, unfolded
+  await page.getByTestId("prep-location").first().getByRole("link").click();
+  await expect(page.locator('[data-testid="location-row"][open]')).toHaveCount(1);
 });
