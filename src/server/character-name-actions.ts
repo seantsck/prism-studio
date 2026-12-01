@@ -6,7 +6,7 @@ import { cueOf } from "@/domain/script";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
 import { requireProjectFresh } from "./repo";
-import { writeNamesIntoScripts } from "./script-sync";
+import { writeNamesIntoScripts, type CueRename } from "./script-sync";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
@@ -26,16 +26,29 @@ async function writeCharacterNameIntoScripts_impl(form: FormData): Promise<Actio
     throw new UserFacingError(
       `"${c.name}" cannot be a cue in a script: use plain Latin letters (a Japanese name in romaji), then try again.`,
     );
-  const changes = new Map<string, Map<string, string>>();
+  // line by line: the same cue on another line can be someone else's (one lead's teammate here, the other's there)
+  const changes = new Map<string, CueRename[]>();
+  let unplaced = 0;
   for (const l of data.dialogueLines) {
     if (l.characterId !== c.id) continue;
     const key = personKey(l.speakerLabel);
     if (!key || key === cue) continue;
-    const m = changes.get(l.episodeId) ?? new Map<string, string>();
-    m.set(key, cue);
-    changes.set(l.episodeId, m);
+    if (!l.sourceStartLine) {
+      unplaced++;
+      continue;
+    }
+    changes.set(l.episodeId, [
+      ...(changes.get(l.episodeId) ?? []),
+      { line: l.sourceStartLine, from: key, to: cue },
+    ]);
   }
-  if (changes.size === 0) return { ok: true, message: `${c.name}'s name is already in the scripts.` };
+  if (changes.size === 0)
+    return {
+      ok: true,
+      message: unplaced
+        ? `${c.name}'s lines could not be found in the scripts by their place. Save the script once (Save & sync structure), then try again.`
+        : `${c.name}'s name is already in the scripts.`,
+    };
   const written = await writeNamesIntoScripts(slug, changes);
   revalidatePath(`/projects/${slug}`, "layout");
   return {

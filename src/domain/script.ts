@@ -150,7 +150,8 @@ export interface ScriptSyncResult {
 
 /**
  * Re-associate parsed script blocks with existing scene/line IDs so IDs stay stable across edits.
- * Scenes match by slugline (then by position); lines match by speaker+text, then by next unused line of that speaker.
+ * Scenes match by slugline (then by position); lines match by speaker+text (the speaker with or without its
+ * parentheses), then by next unused line of that speaker.
  * Locked lines are never rewritten.
  */
 export function syncScript(
@@ -181,12 +182,19 @@ export function syncScript(
       .filter((b): b is Extract<ParsedBlock, { kind: "dialogue" }> => b.kind === "dialogue")
       .map<SyncedLine>((b) => {
         const key = b.speaker.toLowerCase();
+        const names = (l: DialogueLine) => ([] as string[]).concat(speakerNameFor(l));
         const sameSpeaker = sceneLines.filter(
-          (l) =>
-            ([] as string[]).concat(speakerNameFor(l)).some((n) => n.toLowerCase() === key) &&
-            !usedLines.has(l.id),
+          (l) => names(l).some((n) => n.toLowerCase() === key) && !usedLines.has(l.id),
         );
-        const exact = sameSpeaker.find((l) => l.originalText === b.text);
+        // the same words under the cue's other form are the same line: an extension added or dropped ("SEAN" →
+        // "SEAN (V.O.)"), or the cue renamed to its person with its extension kept ("TEAMMATE (O.S.)" → "KENJI (O.S.)")
+        const person = cueKey(b.speaker);
+        const exact =
+          sameSpeaker.find((l) => l.originalText === b.text) ??
+          sceneLines.find(
+            (l) =>
+              !usedLines.has(l.id) && l.originalText === b.text && names(l).some((n) => cueKey(n) === person),
+          );
         const positional = sameSpeaker[0];
         const found = exact ?? positional ?? null;
         if (found) usedLines.add(found.id);
@@ -258,25 +266,32 @@ export function cueOf(name: string): string | null {
   return cue && isCue(cue) ? cue : null;
 }
 
+/** A cue's name without its parentheses, quotes evened, upper case ("Teammate (O.S.)" → "TEAMMATE"). */
+export const cueKey = (speaker: string) =>
+  speaker
+    .replace(/[’‘]/g, "'")
+    .replace(/\s*\([^)]*\)/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+
 /**
- * The screenplay with some speakers' cues renamed: each dialogue cue whose name (without its parentheses) is a key of
- * `to` gets that name, keeping its parentheses ("TEAMMATE (O.S.)" → "KENJI (O.S.)") and its line's indent. Nothing
- * else in the text changes.
+ * The screenplay with some speakers' cues renamed. `to` says the new name for a dialogue cue, given its name (without
+ * its parentheses) and the line it is on: a Map renames every cue of that name, a function can rename one line and
+ * leave the same cue elsewhere alone (the same cue can be different people in different scenes). The new name keeps
+ * the cue's parentheses ("TEAMMATE (O.S.)" → "KENJI (O.S.)") and its line's indent. Nothing else in the text changes.
  */
-export function renameCues(text: string, to: ReadonlyMap<string, string>): { text: string; renamed: number } {
+export function renameCues(
+  text: string,
+  to: ReadonlyMap<string, string> | ((cue: string, line: number) => string | undefined),
+): { text: string; renamed: number } {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
-  const key = (s: string) =>
-    s
-      .replace(/[’‘]/g, "'")
-      .replace(/\s*\([^)]*\)/g, "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .toUpperCase();
+  const pick = typeof to === "function" ? to : (cue: string) => to.get(cue);
   let renamed = 0;
   for (const scene of parseScreenplay(text))
     for (const b of scene.blocks) {
       if (b.kind !== "dialogue") continue;
-      const name = to.get(key(b.speaker));
+      const name = pick(cueKey(b.speaker), b.line);
       if (!name) continue;
       const i = b.line - 1;
       const line = lines[i] ?? "";

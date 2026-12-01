@@ -18,6 +18,7 @@ import { SupportingCastPanel } from "@/components/characters/supporting-cast-pan
 import {
   castGroups,
   isCastRequest,
+  isRoleCharacter,
   parseCastIdeas,
   type CastGroup,
   type CastPlan,
@@ -122,7 +123,9 @@ export default async function CharactersPage({ params }: { params: Promise<{ pro
     }
     all = { items, engines };
     const groups = castGroups(data);
-    if (groups.length) {
+    // shown whenever the scripts have dialogue: once everyone is a named person it says so (and keeps the result of
+    // the plan just applied on screen, instead of disappearing with its last open cue)
+    if (groups.length || data.dialogueLines.length) {
       const q = quoteCastPlan(data);
       const live =
         castLatest && castLatest.status !== "rejected" && castLatest.status !== "accepted"
@@ -170,7 +173,18 @@ export default async function CharactersPage({ params }: { params: Promise<{ pro
                   groups={castStep.groups}
                   characters={data.characters
                     .filter((c) => !c.trashedAt)
-                    .map((c) => ({ id: c.id, name: c.name }))}
+                    .map((c) => ({
+                      id: c.id,
+                      name: c.name,
+                      role: isRoleCharacter(c),
+                      sheet: !!(c.description.trim() || c.physicalDescription.trim()),
+                      lines: data.dialogueLines.filter((l) => l.characterId === c.id).length,
+                      pictures: new Set(
+                        data.identityRefs
+                          .filter((r) => r.characterId === c.id && r.assetId)
+                          .map((r) => r.assetId),
+                      ).size,
+                    }))}
                   quote={castStep.quote}
                   request={castStep.request}
                 />

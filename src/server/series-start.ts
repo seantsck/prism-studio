@@ -3,7 +3,7 @@ import { BIBLE_AI_FIELDS, bibleDraftInstruction, bibleRefineInstruction } from "
 import { characterAiFields, characterFillInstruction, partSizeOf } from "@/domain/character-ai";
 import { LOCATION_AI_FIELDS, locationFillInstruction, type LocationAiKey } from "@/domain/location-ai";
 import { lookEvidence, looksInstruction } from "@/domain/look-plan";
-import { castGroups, castInstruction } from "@/domain/supporting-cast";
+import { castInstruction, openCastGroups } from "@/domain/supporting-cast";
 import type { Episode, PartSize, ProjectData } from "@/domain/schemas";
 import {
   emptyEpisodeOne,
@@ -564,8 +564,11 @@ export function quoteNewFill(kind: "character" | "location", writer?: string | n
 export function quoteCastPlan(data: ProjectData, writer?: string | null): QuoteResult {
   const r = resolveWriter(writer);
   if (!r) return { ok: false, reason: WRITING_AI_OFF };
-  const groups = castGroups(data);
+  const groups = openCastGroups(data);
   if (groups.length === 0) return { ok: false, reason: "Everyone who speaks is already a named character." };
+  const request = castInstruction(data, groups);
+  if (request.sent.length === 0)
+    return { ok: false, reason: "The cast is too large to send in one request." };
   const episode = [...data.episodes].sort((a, b) => a.number - b.number)[0];
   if (!episode) return { ok: false, reason: "This project has no episodes yet." };
   const text = canonical(episode.scriptText);
@@ -575,8 +578,8 @@ export function quoteCastPlan(data: ProjectData, writer?: string | null): QuoteR
     text,
     scope: scopeOf(text, "episode", { start: 0, end: text.length }, null),
     mode: "brainstorm",
-    instruction: castInstruction(data, groups),
-    count: groups.length,
+    instruction: request.text,
+    count: request.sent.length,
     targetText: text,
     draftText: null,
     conversation: [],

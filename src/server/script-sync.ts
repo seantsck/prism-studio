@@ -25,7 +25,14 @@ import { getRepo, requireProjectFresh } from "./repo";
  */
 const now = () => new Date().toISOString();
 
-export async function syncEpisodeScript(data: ProjectData, repo: Repository, episode: Episode, text: string) {
+export async function syncEpisodeScript(
+  data: ProjectData,
+  repo: Repository,
+  episode: Episode,
+  text: string,
+  /** `keepCast`: only cues were renamed, so a line that is still there stays exactly who it was set to (or no one) */
+  opts: { keepCast?: boolean } = {},
+) {
   const parsed = parseScreenplay(text);
   const epScenes = data.scenes.filter((s) => s.episodeId === episode.id);
   const epLines = data.dialogueLines.filter((l) => l.episodeId === episode.id);
@@ -72,13 +79,19 @@ export async function syncEpisodeScript(data: ProjectData, repo: Repository, epi
     for (const l of s.lines) {
       const prevLine = epLines.find((x) => x.id === l.existingId);
       // the same cue on the same line keeps who it was set to (a cue can be different people in different Episodes)
+      const wasLive =
+        !!prevLine?.characterId && data.characters.some((c) => c.id === prevLine.characterId && !c.trashedAt);
       const kept =
-        prevLine?.characterId &&
-        personKey(prevLine.speakerLabel) === personKey(l.parsed.speaker) &&
-        data.characters.some((c) => c.id === prevLine.characterId && !c.trashedAt)
-          ? prevLine.characterId
+        wasLive && personKey(prevLine!.speakerLabel) === personKey(l.parsed.speaker)
+          ? prevLine!.characterId
           : null;
-      const characterId = kept ?? castOf(l.parsed.speaker, episode.id);
+      // a renamed cue does not decide again who speaks: an extra stays an extra, a person stays that person
+      const characterId =
+        opts.keepCast && prevLine
+          ? wasLive
+            ? prevLine.characterId
+            : null
+          : (kept ?? castOf(l.parsed.speaker, episode.id));
       const line = dialogueLineSchema.parse({
         id: prevLine?.id ?? randomUUID(),
         projectId: data.project.id,
@@ -215,27 +228,40 @@ export async function recordImportedScript(
   }
 }
 
+/** One cue to rename in an Episode's script: the line its cue is on, the cue expected there, and its new name. */
+export interface CueRename {
+  line: number;
+  from: string;
+  to: string;
+}
+
 /**
- * Writes people's names into the scripts: in each Episode, each cue given here becomes the name ("TEAMMATE" → "KENJI
- * MORI", parentheses kept). Each changed Episode gets a new script revision (the previous text stays in its history)
- * and its structure is synced exactly like a Script-page save, so every line keeps its id, translation and person.
- * Returns the Episodes changed and how many cues were renamed.
+ * Writes people's names into the scripts, line by line: each cue named here becomes its person's name ("TEAMMATE" →
+ * "KENJI MORI", parentheses kept), and the same cue on another line is left alone (it can be someone else). A line
+ * whose cue is no longer the one expected is skipped. Each changed Episode gets a new script revision (the previous
+ * text stays in its history) and its structure is synced like a Script-page save, except that who speaks each line
+ * is not decided again: every line keeps its id, its translation, and its person (or no one, for an extra). Returns
+ * the Episodes changed and how many cues were renamed.
  */
 export async function writeNamesIntoScripts(
   slug: string,
-  changes: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  changes: ReadonlyMap<string, readonly CueRename[]>,
 ): Promise<{ episodes: number; cues: number }> {
   let episodes = 0;
   let cues = 0;
-  for (const [episodeId, to] of changes) {
-    if (to.size === 0) continue;
+  for (const [episodeId, renames] of changes) {
+    if (renames.length === 0) continue;
     const data = await requireProjectFresh(slug);
     const episode = data.episodes.find((e) => e.id === episodeId);
     if (!episode) continue;
-    const next = renameCues(episode.scriptText, to);
+    const byLine = new Map(renames.map((r) => [r.line, r]));
+    const next = renameCues(episode.scriptText, (cue, line) => {
+      const r = byLine.get(line);
+      return r && r.from === cue ? r.to : undefined;
+    });
     if (next.renamed === 0 || next.text === episode.scriptText) continue;
     await recordCreatorEdit(data, episode, next.text);
-    await syncEpisodeScript(data, await getRepo(), episode, next.text);
+    await syncEpisodeScript(data, await getRepo(), episode, next.text, { keepCast: true });
     episodes++;
     cues += next.renamed;
   }
