@@ -3127,6 +3127,17 @@ test("ZZ: an episode is got ready to film: its places become locations and its s
     .getByTestId("episode-prepare")
     .click();
   await expect(page).toHaveURL(/\/projects\/ojousama\/prepare\?ep=ep-1$/);
+  // a step that is already done is folded away (the next one is the one in front): it opens again with Show
+  const unfold = async (n: number) => {
+    const step = page.locator(`#prep-${n}`);
+    await expect(step).toBeVisible();
+    if ((await step.getAttribute("open")) === null) {
+      await expect(step).toHaveAttribute("data-done", "true");
+      await step.getByTestId("fold-toggle").click();
+    }
+    await expect(step).toHaveAttribute("open", "");
+  };
+  await unfold(1);
   const form = page.getByTestId("prep-form");
   const places = form.getByTestId("prep-place");
   await expect(places.first()).toBeVisible();
@@ -3147,6 +3158,7 @@ test("ZZ: an episode is got ready to film: its places become locations and its s
   const step1 = page.getByTestId("prep-step").first();
   await expect(step1).toContainText(/(\d+)\/\1 scenes placed/, { timeout: 30_000 });
   // what each place and person still needs, with a link to make it
+  await unfold(2);
   const pictured = page.getByTestId("prep-pictures");
   if (renamed) await expect(pictured).toContainText("Ojousama place (test)");
   await expect(page.getByTestId("prep-location").first()).toBeVisible();
@@ -3186,6 +3198,13 @@ test("ZZA: a location's sheet saves as you type, and the Reference Studio shows 
   await page.goto(`/projects/ojousama/locations?open=${id}`);
   const sheet = page.locator(`#location-${id}`).getByTestId("location-sheet");
   const description = sheet.locator('textarea[name="description"]');
+  // typed once the sheet is interactive: what is typed before the page has hydrated is never seen by the autosave
+  // (React has put its props on the form by then)
+  await expect
+    .poll(() => sheet.evaluate((el) => Object.keys(el).some((k) => k.startsWith("__reactProps$"))), {
+      timeout: 30_000,
+    })
+    .toBe(true);
   await description.fill("A sunlit gym with worn wooden floors and a scoreboard over the far wall.");
   await description.blur();
   // saved in the background: give it a moment before leaving the page (leaving at once can cancel the save)
@@ -4081,4 +4100,142 @@ test("ZZK: an episode's shots are planned by Prism for every scene at once, look
   // the episode's steps say so too
   await page.goto(`${base}/prepare?ep=ep-1`);
   await expect(page.getByTestId("prep-step").nth(3)).toContainText(`2/2 scenes have shots · ${count} shots`);
+});
+
+test("ZZL: every shot of an episode gets its picture: the details a picture needs are filled in for free, then one picture per shot is made and put to use", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // continues ZZK's series (its two scenes have their shots): run them together, e.g. -g "ZZK|ZZL"
+  const base = "/projects/shot-day";
+  await page.goto(`${base}/prepare?ep=ep-1`);
+  const chip = page.getByTestId("prep-step").nth(4);
+  await expect(chip, "ZZL continues the series ZZK creates").toContainText("Pictures of the shots");
+  const total = Number((await chip.innerText()).match(/0\/(\d+) shots have a picture/)![1]);
+  expect(total).toBeGreaterThan(3);
+  // the steps that are done are folded away; the next one to do is said at the top
+  await expect(page.locator("#prep-1")).not.toHaveAttribute("open", "");
+  await expect(page.locator("#prep-4")).not.toHaveAttribute("open", "");
+  await expect(page.locator("#prep-5")).toHaveAttribute("open", "");
+  await expect(page.getByTestId("prep-next")).toContainText("Next: step 2, their pictures.");
+  // a folded step is still there
+  await page.locator("#prep-4").getByTestId("fold-toggle").click();
+  await expect(page.getByTestId("prep-all-shots")).toBeVisible();
+  await page.getByTestId("prep-all-frames").click();
+  await expect(page).toHaveURL(/\/projects\/shot-day\/episodes\/ep-1\/shots#all-frames$/);
+
+  // the Shots step is done, so it is folded and the pictures are the step in front
+  const fold = page.getByTestId("all-shots-fold");
+  await expect(fold).not.toHaveAttribute("open", "");
+  await expect(fold).toContainText(`${total} shots in 2 scenes`);
+  const panel = page.getByTestId("all-frames");
+  await expect(panel.getByTestId("all-frames-progress")).toContainText(`0 of ${total} shots have a picture`);
+  const tiles = panel.getByTestId("all-frames-shot");
+  const inState = (state: string) => panel.locator(`[data-testid="all-frames-shot"][data-state="${state}"]`);
+  await expect(tiles).toHaveCount(total);
+  await expect(inState("details")).toHaveCount(total);
+  const make = panel.getByTestId("all-frames-make");
+  await expect(make).toBeDisabled();
+  await expect(panel.getByTestId("all-frames-why-none")).toHaveText("Fill in the details above first.");
+
+  // 1. what each shot still needs, free. The browser's own question is blocked here, so it is asked in the page
+  const fill = panel.getByTestId("all-frames-fill");
+  await expect(fill).toHaveText(`Fill in the details of ${total} shots · free`);
+  await expect(panel.getByTestId("all-frames-locks")).toContainText(
+    /It also locks the \d+ looks? and 2 locations/,
+  );
+  await expect(panel.getByTestId("all-frames-weather")).toHaveValue("Clear");
+  await panel.getByTestId("all-frames-weather").fill("Overcast");
+  await fill.click();
+  const ask = panel.getByTestId("all-frames-confirm");
+  await expect(ask).toContainText("Free. Only empty fields are filled; nothing you wrote changes.");
+  await ask.getByTestId("all-frames-yes").click();
+  await expect(panel.getByTestId("all-frames-details-done")).toBeVisible({ timeout: 60_000 });
+  await expect(panel.getByTestId("all-frames-filled")).toHaveText(
+    new RegExp(`^Filled in the details of ${total} shots and locked \\d+ looks? and 2 locations\\.$`),
+  );
+  await expect(inState("details")).toHaveCount(0);
+  await expect(panel.getByTestId("all-frames-blocked")).toHaveCount(0);
+
+  // a shot with lines is left for after its voices unless the creator says otherwise; scenes can be left out
+  const lines = await inState("lines").count();
+  const silent = await inState("ready").count();
+  expect(lines).toBeGreaterThan(0);
+  expect(lines + silent).toBe(total);
+  await expect(panel.getByTestId("all-frames-lines")).toContainText(
+    `Also draw the ${lines} shot${lines === 1 ? "" : "s"} with lines`,
+  );
+  // the engine Prism suggests is a paid one: its price for exactly these pictures is on the button before anything
+  // runs. The pictures here are made with the free test engine.
+  const engine = panel.getByTestId("all-frames-engine");
+  await expect(engine.locator("option:checked")).toContainText("(suggested)");
+  await expect(make).toHaveText(silent ? /^Make \d+ pictures? · \$\d+\.\d{2}$/ : "Nothing to make right now");
+  await engine.selectOption("mock/mock-image-1");
+  await expect(make).toHaveText(
+    silent ? `Make ${silent} picture${silent === 1 ? "" : "s"} · free` : "Nothing to make right now",
+  );
+  await panel.getByTestId("all-frames-with-lines").check();
+  await expect(make).toHaveText(`Make ${total} pictures · free`);
+  const street = panel.locator('[data-testid="all-frames-scene"][data-scene="2"]');
+  const inStreet = await street.getByTestId("all-frames-shot").count();
+  await street.getByTestId("all-frames-pick").uncheck();
+  await expect(make).toHaveText(
+    `Make ${total - inStreet} picture${total - inStreet === 1 ? "" : "s"} · free`,
+  );
+  await street.getByTestId("all-frames-pick").check();
+  await expect(make).toHaveText(`Make ${total} pictures · free`);
+  // every scene can be unticked at once, to try a single scene first
+  await panel.getByTestId("all-frames-tick-none").click();
+  await expect(make).toHaveText("Nothing to make right now");
+  await expect(make).toBeDisabled();
+  await expect(panel.getByTestId("all-frames-why-none")).toHaveText(
+    "Tick a scene below to make its pictures.",
+  );
+  await street.getByTestId("all-frames-pick").check();
+  await expect(make).toHaveText(`Make ${inStreet} picture${inStreet === 1 ? "" : "s"} · free`);
+  await panel.getByTestId("all-frames-tick-all").click();
+  await expect(make).toHaveText(`Make ${total} pictures · free`);
+  // the test engine draws a test pattern from nothing: no word about what an engine leaves out
+  await expect(panel.getByTestId("all-frames-no-place")).toHaveCount(0);
+
+  // 2. one picture per shot, for one confirmation: three at a time, the rest wait their turn on this page
+  await make.click();
+  await expect(ask).toContainText(`Make a picture of ${total} shots with Mock Image 1 for free?`);
+  await ask.getByTestId("all-frames-yes").click();
+  await expect(panel.getByTestId("all-frames-message")).toHaveText(
+    `Making 3 pictures. ${total - 3} more wait${total - 3 === 1 ? "s" : ""} for a free slot.`,
+    { timeout: 30_000 },
+  );
+  await expect(panel.getByTestId("all-frames-keep-open")).toBeVisible();
+  await expect(panel.getByTestId("all-frames-stop")).toHaveText(`Stop the ${total - 3} still waiting`);
+  await expect(panel.getByTestId("all-frames-making").first()).toBeVisible();
+  // each finished picture becomes its shot's picture, and the ones waiting start as slots free up
+  await expect(inState("done")).toHaveCount(total, { timeout: 200_000 });
+  await expect(panel.getByTestId("all-frames-progress")).toContainText(
+    `✓ ${total} of ${total} shots have a picture`,
+  );
+  await expect(panel.locator('[data-testid="all-frames-shot"] img')).toHaveCount(total);
+  await expect(panel.getByTestId("all-frames-stop")).toHaveCount(0);
+  await expect(panel.getByTestId("all-frames-message")).toHaveCount(0);
+  await expect(make).toHaveText("Nothing to make right now");
+
+  // they are still there after a reload, and a shot's own page shows its picture as the Production Frame
+  await page.reload();
+  await expect(inState("done")).toHaveCount(total);
+  await street.getByTestId("all-frames-shot").first().click();
+  await expect(page).toHaveURL(/\/projects\/shot-day\/episodes\/ep-1\/shots\/[^/]+/, { timeout: 30_000 });
+  await expect(page.getByTestId("shot-still-current")).toHaveCount(1);
+  // what was filled in is on the shot: the street is outdoors
+  await expect(page.getByLabel("Weather", { exact: true })).toHaveValue("Overcast");
+  await expect(page.getByLabel("Movement", { exact: true })).toHaveValue("Static");
+
+  // the looks the pictures were drawn from are locked, and the episode's steps say the pictures are done
+  await page.goto(`${base}/looks`);
+  await expect(
+    page.locator('[data-testid="looks-character"] summary').filter({ hasText: "locked" }).first(),
+  ).toBeVisible();
+  await page.goto(`${base}/prepare?ep=ep-1`);
+  await expect(page.getByTestId("prep-step").nth(4)).toContainText(`${total}/${total} shots have a picture`);
+  await expect(page.getByTestId("prep-step").nth(4)).toHaveAttribute("data-done", "true");
+  await expect(page.locator("#prep-5")).not.toHaveAttribute("open", "");
 });

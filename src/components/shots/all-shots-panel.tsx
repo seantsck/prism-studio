@@ -7,6 +7,7 @@ import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
 import { canPlanScene, type EpisodeShotScene, type EpisodeShotsState } from "@/domain/episode-shots";
 import { priceText } from "@/domain/pricing/user-price";
+import { confirmNow } from "@/lib/confirm-now";
 import { cn } from "@/lib/utils";
 import type { ActionResult } from "@/server/action-result";
 import { createEpisodeShots, planEpisodeShots } from "@/server/shot-list-actions";
@@ -14,16 +15,6 @@ import { createEpisodeShots, planEpisodeShots } from "@/server/shot-list-actions
 const PLAN_FORM = "all-shots-plan";
 const CREATE_FORM = "all-shots-create";
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/**
- * The browser's own confirmation. null when it answered "no" at once: its dialogs are switched off for this page, so
- * the question is asked in the page instead of doing nothing silently.
- */
-function confirmNow(question: string): boolean | null {
-  const asked = performance.now();
-  if (window.confirm(question)) return true;
-  return performance.now() - asked < 40 ? null : false;
-}
 
 /**
  * One press of a button here: the question asked first and the form as it stood when pressed; for creating, also the
@@ -177,23 +168,7 @@ export function AllShotsPanel({
         </p>
       ) : null}
 
-      <ul className="divide-y divide-line border border-line" data-testid="all-shots-scenes">
-        {scenes.map((s) => (
-          <SceneRow
-            key={s.sceneId}
-            s={s}
-            plan={canPlanScene(s) && !unpicked.has(s.sceneId)}
-            create={s.status === "planned" && creating(s)}
-            onPlan={() => setUnpicked((u) => toggle(u, s.sceneId))}
-            onCreate={() => setPicked((p) => ({ ...p, [s.sceneId]: !creating(s) }))}
-            wear={wear}
-            onWear={(characterId, lookId) =>
-              setWear((w) => ({ ...w, [`${s.sceneId}:${characterId}`]: lookId }))
-            }
-          />
-        ))}
-      </ul>
-
+      {/* the buttons come before the scenes: with a long episode they would otherwise sit below two dozen rows */}
       <div className="flex flex-wrap items-start gap-3">
         {toCreate.length ? (
           <form
@@ -274,6 +249,24 @@ export function AllShotsPanel({
           {error}
         </p>
       ) : null}
+
+      <ul className="divide-y divide-line border border-line" data-testid="all-shots-scenes">
+        {scenes.map((s) => (
+          <SceneRow
+            key={s.sceneId}
+            s={s}
+            plan={canPlanScene(s) && !unpicked.has(s.sceneId)}
+            create={s.status === "planned" && creating(s)}
+            onPlan={() => setUnpicked((u) => toggle(u, s.sceneId))}
+            onCreate={() => setPicked((p) => ({ ...p, [s.sceneId]: !creating(s) }))}
+            wear={wear}
+            onWear={(characterId, lookId) =>
+              setWear((w) => ({ ...w, [`${s.sceneId}:${characterId}`]: lookId }))
+            }
+          />
+        ))}
+      </ul>
+
       {!writer && off && scenes.some((s) => s.status !== "made") ? (
         <p className="text-muted" data-testid="all-shots-off">
           {off}

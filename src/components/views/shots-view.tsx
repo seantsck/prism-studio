@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { FoldPanel } from "@/components/fold-panel";
 import { ReadinessBadge, ScoreBar } from "@/components/shared";
+import { AllFramesPanel } from "@/components/shots/all-frames-panel";
 import { AllShotsPanel } from "@/components/shots/all-shots-panel";
 import { Badge, Button, PageHeader, Panel, STATUS_TONE } from "@/components/ui";
 import { formatSeconds } from "@/domain/duration";
@@ -7,17 +9,25 @@ import type { Episode, ProjectData } from "@/domain/schemas";
 import { dialogueSummary, summarizeEpisode } from "@/domain/summary";
 import { QA_STATUS_LABELS } from "@/domain/continuity/status";
 import { shotPath } from "@/lib/paths";
+import { autoUseShotPictures, episodeFramesStateOrNull } from "@/server/episode-frames";
 import { episodeShotsState } from "@/server/episode-shots";
 import { loadPipeline } from "@/server/pipeline";
 import { createShot } from "@/server/actions";
 import { ActionForm } from "@/components/action-form";
 
-export async function ShotsView({ data, episode }: { data: ProjectData; episode: Episode }) {
+export async function ShotsView({ data: loaded, episode }: { data: ProjectData; episode: Episode }) {
+  // a finished picture becomes its Shot's picture (a Shot with none only; one already chosen is never replaced)
+  const data = await autoUseShotPictures(loaded, episode.id);
   const summaries = summarizeEpisode(data, episode);
   const pipeline = await loadPipeline(data);
   const scenes = data.scenes.filter((s) => s.episodeId === episode.id).sort((a, b) => a.order - b.order);
   const slug = data.project.slug;
   const step = scenes.length ? await episodeShotsState(data, episode) : null;
+  // (worked out apart from the rest: if it cannot be, the page says so and the Shots below are still listed)
+  const frames = summaries.length ? await episodeFramesStateOrNull(data, episode) : null;
+  // every scene has its shots and no plan is waiting: the step is done, and the next one is the one in front
+  const planned = !!step && step.scenes.length > 0 && step.scenes.every((s) => s.status === "made");
+  const shotCount = step ? step.scenes.reduce((n, s) => n + s.shots, 0) : 0;
 
   return (
     <div>
@@ -27,10 +37,32 @@ export async function ShotsView({ data, episode }: { data: ProjectData; episode:
       />
       <div className="space-y-6 p-6">
         {step ? (
-          <Panel title="All shots: plan every scene of this episode">
-            <div id="all-shots" className="scroll-mt-4">
-              <AllShotsPanel slug={slug} episodeId={episode.id} {...step} />
+          <FoldPanel
+            id="all-shots"
+            title="All shots: plan every scene of this episode"
+            done={planned}
+            summary={`${shotCount} shot${shotCount === 1 ? "" : "s"} in ${step.scenes.length} scene${step.scenes.length === 1 ? "" : "s"}`}
+            testId="all-shots-fold"
+          >
+            <AllShotsPanel slug={slug} episodeId={episode.id} {...step} />
+          </FoldPanel>
+        ) : null}
+        {frames ? (
+          <Panel title="Pictures for every shot">
+            <div id="all-frames" className="scroll-mt-4">
+              <AllFramesPanel slug={slug} episodeId={episode.id} {...frames} />
             </div>
+          </Panel>
+        ) : summaries.length ? (
+          <Panel title="Pictures for every shot">
+            <p
+              id="all-frames"
+              className="scroll-mt-4 text-[12.5px] text-warn"
+              data-testid="all-frames-unavailable"
+            >
+              This step could not be shown right now. The shots below are not affected: open a shot to make
+              its picture there. Reload the page to try again.
+            </p>
           </Panel>
         ) : null}
         {scenes.map((scene) => {
