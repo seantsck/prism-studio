@@ -92,9 +92,11 @@ export interface EpisodeFrameScene {
 }
 
 /**
- * The Shots an engine would draw without any picture of their place. The place has pictures, but the engine takes only
- * so many reference pictures and the pictures of the people in the Shot come first, so the place is drawn from its
- * description alone. Making the pictures here accepts that for every Shot, so it is said before anything is made.
+ * The Shots an engine would draw without any picture of their place. The place has pictures, but the engine takes none
+ * of a place, or it takes only so many reference pictures and the essential ones of the people in the Shot (each one's
+ * main picture and outfit) fill it: the place's main picture is kept ahead of everything else (`productionFrameOverflow`).
+ * The place is then drawn from its description alone. Making the pictures here accepts that for every Shot, so it is
+ * said before anything is made.
  */
 export interface PlaceLeftOut {
   /** the most reference pictures the engine takes (null: not known) */

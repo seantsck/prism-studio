@@ -53,6 +53,7 @@ const TIER_LABEL: Record<ProductionFrameReference["tier"], string> = {
   frozen: "Continuity Lock",
   optional: "optional",
   explicit: "Shot reference",
+  place: "main picture of the place",
 };
 
 export async function ShotImageActions({
@@ -319,7 +320,9 @@ export async function ShotImageActions({
                       data-omitted={!!omitted}
                     >
                       {r.label}{" "}
-                      <Badge tone={r.tier === "essential" ? "pass" : "neutral"}>{TIER_LABEL[r.tier]}</Badge>
+                      <Badge tone={r.tier === "essential" || r.tier === "place" ? "pass" : "neutral"}>
+                        {TIER_LABEL[r.tier]}
+                      </Badge>
                       {omitted ? <span className="text-muted"> — not sent to {fit?.label}</span> : null}
                     </li>
                   );

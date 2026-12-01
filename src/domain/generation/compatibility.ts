@@ -72,8 +72,14 @@ export interface CompatibilityInput {
  *   frozen     a Character Continuity Lock's other frozen images (2G.4): never dropped and never reordered.
  *   explicit   what the creator attached by hand (Shot references, the lighting reference): never dropped; over the
  *              limit they keep the existing "Reduce references in Shot Prep" refusal.
+ *   place      the place's main picture, for a Shot with no selected Location View: the first picture of the Location
+ *              that would be sent (its canonical picture when it has one). Kept ahead of every optional image, so a
+ *              Shot is not drawn without a picture of its place while one fits; left out, and named, only when the
+ *              essential, frozen and explicit images fill the model by themselves. Never a reason to refuse.
+ * Of the optional images that do not all fit, the Shot's own pictures are kept first, then the people's other pictures
+ * one each in turn (the people share the room), then the place's other pictures: see `productionFrameOverflow`.
  */
-export type ReferenceTier = "essential" | "frozen" | "optional" | "explicit";
+export type ReferenceTier = "essential" | "frozen" | "optional" | "explicit" | "place";
 
 export interface CompatibilityReport {
   provider: string;
@@ -273,8 +279,14 @@ export function productionFrameReferenceTiers(pkg: GenerationPackage): Map<strin
   const explicit = new Set(
     [pkg.lighting.referenceAssetId, ...pkg.references.referenceAssetIds].filter((x): x is string => !!x),
   );
+  const candidates = deriveProductionFrameReferenceCandidates(pkg);
+  // the place's main picture: a selected Location View is the Shot's own picture of the place (and essential);
+  // without one it is the first picture of the Location in send order (its canonical picture, when it has one)
+  const place = pkg.references.locationView
+    ? null
+    : (candidates.find((c) => c.role === "location")?.assetId ?? null);
   return new Map(
-    deriveProductionFrameReferenceCandidates(pkg).map((c) => [
+    candidates.map((c) => [
       c.assetId,
       essential.has(c.assetId)
         ? "essential"
@@ -282,9 +294,64 @@ export function productionFrameReferenceTiers(pkg: GenerationPackage): Map<strin
           ? "frozen"
           : explicit.has(c.assetId)
             ? "explicit"
-            : "optional",
+            : c.assetId === place
+              ? "place"
+              : "optional",
     ]),
   );
+}
+
+/**
+ * Which of a Production Frame's references are left out when a Shot has more than the model takes. Essential, frozen
+ * and explicit images are never among them. Of the others, the room that is left goes, in this order, to:
+ *
+ *   1. the place's main picture (tier `place`);
+ *   2. the Shot's own pictures (its current Production Frame, the approved Storyboard), in send order;
+ *   3. the people's other pictures, one each in turn in assignment order: the people in a Shot share the room, where
+ *      the first of them used to take all of it and leave the others their essentials only;
+ *   4. the place's other pictures, and anything else Prism added, in send order.
+ *
+ * Only what is kept changes. The send order does not: what is kept is sent in the order it always was.
+ */
+export function productionFrameOverflow(
+  pkg: GenerationPackage,
+  accepted: readonly GenerationReference[],
+  tierOf: ReadonlyMap<string, ReferenceTier>,
+  limit: number,
+): Set<string> {
+  const tier = (r: GenerationReference) => tierOf.get(r.assetId) ?? "optional";
+  const droppable = accepted.filter((r) => tier(r) === "optional" || tier(r) === "place");
+  let room = limit - (accepted.length - droppable.length);
+  const keep = new Set<string>();
+  const take = (r: GenerationReference) => {
+    if (room <= 0 || keep.has(r.assetId)) return;
+    keep.add(r.assetId);
+    room -= 1;
+  };
+  for (const r of droppable) if (tier(r) === "place") take(r);
+  for (const r of droppable) if (r.role === "production_frame" || r.role === "storyboard") take(r);
+  // whose picture each one is: the first Character, in assignment order, that it is an image of
+  const owner = new Map<string, number>();
+  pkg.characters.forEach((c, i) => {
+    const images = characterImages(pkg, c);
+    for (const id of [
+      c.continuityLock ? null : c.canonicalIdentityAssetId,
+      ...images.identity.map((x) => x.assetId),
+      ...images.look.map((x) => x.assetId),
+    ])
+      if (id && !owner.has(id)) owner.set(id, i);
+  });
+  const byPerson = new Map<number, GenerationReference[]>();
+  for (const r of droppable) {
+    if (r.role !== "identity" && r.role !== "character_look") continue;
+    const who = owner.get(r.assetId) ?? pkg.characters.length;
+    byPerson.set(who, [...(byPerson.get(who) ?? []), r]);
+  }
+  const people = [...byPerson.entries()].sort((a, b) => a[0] - b[0]).map(([, list]) => list);
+  for (let turn = 0; room > 0 && people.some((list) => list.length > turn); turn++)
+    for (const list of people) if (list[turn]) take(list[turn]!);
+  for (const r of droppable) take(r);
+  return new Set(droppable.filter((r) => !keep.has(r.assetId)).map((r) => r.assetId));
 }
 
 /**
@@ -774,14 +841,10 @@ export function evaluateCompatibility(
   const tierOf = pfTiers ?? new Map<string, ReferenceTier>();
   const over = accepted.length - refLimit;
   if (pfPurpose && over > 0) {
-    // Phase 5B-I6: Production Frames. Optional automatic references are left out lowest priority first (the reverse of
-    // the send order) and named; essential and explicit references are never dropped to fit.
-    const drop = new Set(
-      accepted
-        .filter((r) => tierOf.get(r.assetId) === "optional")
-        .slice(-over)
-        .map((r) => r.assetId),
-    );
+    // Phase 5B-I6: Production Frames. What Prism added automatically is left out to fit, and named; essential, frozen
+    // and explicit references are never dropped. The place's main picture is kept ahead of every optional image and
+    // the people in the Shot share the room for their other pictures (see `productionFrameOverflow`).
+    const drop = productionFrameOverflow(pkg, accepted, tierOf, refLimit);
     if (drop.size > 0) {
       const kept = accepted.filter((r) => !drop.has(r.assetId)).map((r, order) => ({ ...r, order }));
       accepted.length = 0;

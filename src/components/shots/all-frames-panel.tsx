@@ -243,8 +243,9 @@ export function AllFramesPanel({
   // each picture's own price (three times its cost, in whole cents), added up: what is charged, picture by picture
   const price = toMake.reduce((n, s) => n + (userPrice(costOf(s.id)) ?? 0), 0);
   const priceLabel = chosen?.paid ? usd(price) : "free";
-  // pictures the engine would draw without any picture of their place: said before they are made, since making them
-  // here accepts it for every one of them (a test pattern is not drawn from anything)
+  // pictures the engine would draw without any picture of their place (it takes none, or the essential pictures of
+  // the people in the shot fill it): said before they are made, since making them here accepts it for every one of
+  // them (a test pattern is not drawn from anything)
   const leftOut = placeLeftOut[engine];
   const placeless =
     chosen && !chosen.test && leftOut ? toMake.filter((s) => leftOut.shotIds.includes(s.id)).length : 0;
@@ -256,7 +257,7 @@ export function AllFramesPanel({
       : `${placeless} of these ${toMake.length} pictures ${placeless === 1 ? "is" : "are"}`;
   const placelessWhy = !leftOut?.takesPlaces
     ? `${chosen?.label} takes no pictures of places`
-    : `${chosen?.label} takes ${leftOut.limit ? `at most ${leftOut.limit}` : "only so many"} reference pictures, and the pictures of the people in a shot come first`;
+    : `${chosen?.label} takes ${leftOut.limit ? `at most ${leftOut.limit}` : "only so many"} reference pictures, and each person's main picture and outfit come first`;
   const active = makingCount > 0 || waitingCount > 0 || !!startedNow;
   const toFill = details.counts.shots;
   const toLock = details.looks.length + details.locations.length;

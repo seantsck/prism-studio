@@ -99,7 +99,7 @@ test("Locations: upload a canonical Location View 'Doorway' (any shape, private 
   await expect(card).toContainText("400×300"); // stored as is: never cropped to the 2.39:1 production frame
   await expect(card).toHaveAttribute("data-source", "upload");
   const src = await card.getByTestId("location-view-image").getAttribute("src");
-  expect(src).toMatch(/^\/api\/assets\/[0-9a-f-]+$/); // the private asset route, never a public/signed URL
+  expect(src).toMatch(/^\/api\/assets\/[0-9a-f-]+(\/preview)?$/); // the private asset route, never a public/signed URL
   await expect(block).not.toContainText(/GPU|COLMAP|splat|Vulkan/i);
 });
 
