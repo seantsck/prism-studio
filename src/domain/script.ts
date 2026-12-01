@@ -39,7 +39,7 @@ function parseHeading(raw: string): Pick<ParsedScene, "intExt" | "location" | "t
   };
 }
 
-const isCue = (line: string) =>
+export const isCue = (line: string) =>
   /^[A-Z0-9][A-Z0-9 .'’()\-]{0,38}$/.test(line) && !HEADING.test(line) && /[A-Z]/.test(line);
 
 export function parseScreenplay(text: string): ParsedScene[] {
@@ -240,4 +240,53 @@ export function renderScreenplay(
       return parts.join("\n");
     })
     .join("\n");
+}
+
+/**
+ * A name as a screenplay cue: upper case, without accents or parentheses ("Kōji Mori" → "KOJI MORI"); null when it
+ * cannot be one (a cue is Latin letters, digits and a few marks, at most 39 characters).
+ */
+export function cueOf(name: string): string | null {
+  const cue = name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s*\([^)]*\)/g, "")
+    .replace(/[’‘]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+  return cue && isCue(cue) ? cue : null;
+}
+
+/**
+ * The screenplay with some speakers' cues renamed: each dialogue cue whose name (without its parentheses) is a key of
+ * `to` gets that name, keeping its parentheses ("TEAMMATE (O.S.)" → "KENJI (O.S.)") and its line's indent. Nothing
+ * else in the text changes.
+ */
+export function renameCues(text: string, to: ReadonlyMap<string, string>): { text: string; renamed: number } {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const key = (s: string) =>
+    s
+      .replace(/[’‘]/g, "'")
+      .replace(/\s*\([^)]*\)/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toUpperCase();
+  let renamed = 0;
+  for (const scene of parseScreenplay(text))
+    for (const b of scene.blocks) {
+      if (b.kind !== "dialogue") continue;
+      const name = to.get(key(b.speaker));
+      if (!name) continue;
+      const i = b.line - 1;
+      const line = lines[i] ?? "";
+      const at = line.indexOf(b.speaker);
+      if (at < 0) continue;
+      const base = b.speaker.replace(/\s*\(.*$/, "");
+      const next = name + b.speaker.slice(base.length);
+      if (next === b.speaker) continue;
+      lines[i] = line.slice(0, at) + next + line.slice(at + b.speaker.length);
+      renamed++;
+    }
+  return { text: lines.join("\n"), renamed };
 }

@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { WritingError } from "@/data/writing-repository";
 import type { Repository } from "@/data/repository";
-import { parseScreenplay, syncScript } from "@/domain/script";
+import { parseScreenplay, renameCues, syncScript } from "@/domain/script";
 import {
   actionBlockSchema,
   dialogueLineSchema,
@@ -15,6 +15,7 @@ import { castMatcher, personKey, placeMatcher } from "@/domain/episode-prep";
 import { sourceFingerprint } from "@/domain/story/source";
 import { requireUser } from "./auth";
 import { getWritingRepo } from "./story";
+import { getRepo, requireProjectFresh } from "./repo";
 
 /**
  * The ONE way an Episode's screenplay text changes (the Script page's "Save & sync structure", an accepted Prism AI
@@ -212,4 +213,31 @@ export async function recordImportedScript(
     if ((err as { code?: string }).code === "42P01" && !(err instanceof WritingError)) return;
     throw err;
   }
+}
+
+/**
+ * Writes people's names into the scripts: in each Episode, each cue given here becomes the name ("TEAMMATE" → "KENJI
+ * MORI", parentheses kept). Each changed Episode gets a new script revision (the previous text stays in its history)
+ * and its structure is synced exactly like a Script-page save, so every line keeps its id, translation and person.
+ * Returns the Episodes changed and how many cues were renamed.
+ */
+export async function writeNamesIntoScripts(
+  slug: string,
+  changes: ReadonlyMap<string, ReadonlyMap<string, string>>,
+): Promise<{ episodes: number; cues: number }> {
+  let episodes = 0;
+  let cues = 0;
+  for (const [episodeId, to] of changes) {
+    if (to.size === 0) continue;
+    const data = await requireProjectFresh(slug);
+    const episode = data.episodes.find((e) => e.id === episodeId);
+    if (!episode) continue;
+    const next = renameCues(episode.scriptText, to);
+    if (next.renamed === 0 || next.text === episode.scriptText) continue;
+    await recordCreatorEdit(data, episode, next.text);
+    await syncEpisodeScript(data, await getRepo(), episode, next.text);
+    episodes++;
+    cues += next.renamed;
+  }
+  return { episodes, cues };
 }

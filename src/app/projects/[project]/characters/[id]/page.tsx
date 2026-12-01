@@ -57,6 +57,9 @@ import { characterSheetThin, isCharacterRequest } from "@/domain/character-ai";
 import { quoteCharacterFill } from "@/server/series-start";
 import { getWritingRepo } from "@/server/story";
 import { autoFillCharacter } from "@/server/sheet-autofill";
+import { NameInScripts } from "@/components/characters/name-in-scripts";
+import { cueOf, parseScreenplay } from "@/domain/script";
+import { personKey } from "@/domain/episode-prep";
 import { referenceStudioState } from "@/server/reference-studio";
 import Link from "next/link";
 
@@ -317,6 +320,36 @@ export default async function CharacterPage({
   c = auto.character;
   if (auto.proposalDone) aiLatest = null;
   const saved = library.entries.some((e) => e.characterId === c.id);
+  // the cues its lines go by in the scripts that are not its own name, with their episodes
+  const ownCue = cueOf(c.name) ?? personKey(c.name);
+  const epNumber = new Map(data.episodes.map((e) => [e.id, e.number]));
+  const cueEpisodes = new Map<string, Set<number>>();
+  // only cues that are in an Episode's script as it is now (a line kept for its takes may outlive its cue)
+  const cuesIn = new Map<string, Set<string>>();
+  const inScript = (episodeId: string, key: string) => {
+    if (!cuesIn.has(episodeId)) {
+      const text = data.episodes.find((e) => e.id === episodeId)?.scriptText ?? "";
+      cuesIn.set(
+        episodeId,
+        new Set(
+          parseScreenplay(text).flatMap((sc) =>
+            sc.blocks.flatMap((b) => (b.kind === "dialogue" ? [personKey(b.speaker)] : [])),
+          ),
+        ),
+      );
+    }
+    return cuesIn.get(episodeId)!.has(key);
+  };
+  for (const l of data.dialogueLines) {
+    if (l.characterId !== c.id) continue;
+    const key = personKey(l.speakerLabel);
+    if (!key || key === ownCue || !inScript(l.episodeId, key)) continue;
+    cueEpisodes.set(key, (cueEpisodes.get(key) ?? new Set()).add(epNumber.get(l.episodeId) ?? 0));
+  }
+  const otherCues = [...cueEpisodes.entries()].map(([cue, eps]) => ({
+    cue,
+    episodes: [...eps].sort((a, b) => a - b),
+  }));
   // made on its own (the account's library, in no story): it has no role here, and joins projects from this page
   const inLibrary = data.project.purpose === "library";
   // Actors (the library's people) and the Characters they play
@@ -498,6 +531,16 @@ export default async function CharacterPage({
               />
             )}
           </>
+        )}
+        {/* its lines are cued by another name in the scripts ("TEAMMATE"): its own name can be written in */}
+        {inLibrary ? null : (
+          <NameInScripts
+            slug={slug}
+            characterId={c.id}
+            name={c.name}
+            cue={cueOf(c.name)}
+            otherCues={otherCues}
+          />
         )}
         {/* an Actor is its reference pictures only: no story sheet */}
         {inLibrary ? null : (
