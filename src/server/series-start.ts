@@ -620,6 +620,7 @@ export function quoteLooksPlan(data: ProjectData, writer?: string | null): Quote
     bibleText: null,
   });
   const refused = over(r.model, p.usd, "Planning the Looks");
-  if (refused || p.tooLong) return { ok: false, reason: refused ?? "The episode script is too long to send." };
+  if (refused || p.tooLong)
+    return { ok: false, reason: refused ?? "The episode script is too long to send." };
   return { ok: true, model: r.writer.value, label: r.writer.label, paid: r.model.paid, usd: p.usd };
 }
