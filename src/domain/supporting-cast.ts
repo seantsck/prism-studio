@@ -36,15 +36,21 @@ export const isCastRequest = (instruction: string, projectId?: string) =>
   (projectId == null || instruction.includes(MARK(projectId)));
 
 /**
- * Every cue of every Episode that is not a lead: each with its evidence. A lead is a Character played as one (its size
- * of part); the cues of the leads' own lines are left alone.
+ * Every cue of every Episode that is not a lead or a named person: each with its evidence. A lead is a Character
+ * played as one (its size of part); the cues of the leads' own lines, and a cue that is the name of a Character with a
+ * sheet, are left alone.
  */
 export function castGroups(
   data: Pick<ProjectData, "characters" | "dialogueLines" | "episodes" | "scenes">,
 ): CastGroup[] {
   const live = data.characters.filter((c) => !c.trashedAt);
   const leads = new Map(live.filter((c) => partSizeOf(c) === "lead").map((c) => [c.id, c]));
-  const leadKeys = new Set([...leads.values()].map((c) => personKey(c.name)));
+  // a cue that is a named person's name is that person, not a generic cue: a lead, or anyone with a sheet ("KENJI");
+  // a blank placeholder named like its cue ("Teammate") is still generic
+  const named = live.filter(
+    (c) => leads.has(c.id) || (c.description ?? "").trim() || (c.physicalDescription ?? "").trim(),
+  );
+  const leadKeys = new Set(named.map((c) => personKey(c.name)));
   const episodes = new Map(data.episodes.map((e) => [e.id, e]));
   const scenes = new Map(data.scenes.map((s) => [s.id, s]));
   // who of the leads speaks in each scene

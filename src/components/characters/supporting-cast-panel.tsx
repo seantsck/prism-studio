@@ -13,7 +13,7 @@ import { applyCast, discardCast, planCast } from "@/server/supporting-cast-actio
 /**
  * Settling the supporting cast of the whole series: which person each generic cue ("TEAMMATE", "COACH") is in each
  * Episode. Prism proposes the people and who is whom; the creator edits names and descriptions, changes any match, and
- * applies it. The script is never changed: its cues stay as written, and each line points at the right person.
+ * applies it. Each line points at the right person, and (when chosen) each cue in the scripts becomes that person's name.
  */
 export function SupportingCastPanel({
   slug,
@@ -167,7 +167,7 @@ function CastReview({
     if (!formRef.current || applying) return;
     if (
       !window.confirm(
-        `Apply this cast? ${fresh.length ? `${fresh.length} new character${fresh.length === 1 ? "" : "s"} (${fresh.map((p) => names[p.key]).join(", ")}), ` : ""}${moved} line${moved === 1 ? "" : "s"} pointed at the right person, and who they are written into the Bible. The script is not changed.`,
+        `Apply this cast? ${fresh.length ? `${fresh.length} new character${fresh.length === 1 ? "" : "s"} (${fresh.map((p) => names[p.key]).join(", ")}), ` : ""}${moved} line${moved === 1 ? "" : "s"} pointed at the right person, and who they are written into the Bible.${formRef.current?.querySelector<HTMLInputElement>('input[name="writeNames"]')?.checked ? " Their names are written into the scripts (only the cues change)." : " The scripts are not changed."}`,
       )
     )
       return;
@@ -288,6 +288,20 @@ function CastReview({
             ))}
           </tbody>
         </table>
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            name="writeNames"
+            value="1"
+            defaultChecked
+            data-testid="supporting-cast-write-names"
+          />
+          <span>
+            Write their names into the scripts: each cue becomes the name of the person it is in that episode
+            (&quot;TEAMMATE&quot; becomes their name). Only the cues change; each episode&apos;s previous
+            script stays in its history.
+          </span>
+        </label>
         <Button type="submit" variant="primary" disabled={applying} data-testid="supporting-cast-apply">
           {applying ? "Applying…" : "Apply this cast"}
         </Button>

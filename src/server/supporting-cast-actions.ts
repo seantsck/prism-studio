@@ -6,11 +6,13 @@ import { partSizeOf } from "@/domain/character-ai";
 import { castArtStyle, personKey } from "@/domain/episode-prep";
 import { castGroups, castInstruction, isCastRequest, parseCastIdeas } from "@/domain/supporting-cast";
 import { bibleSchema, characterSchema, sceneSchema } from "@/domain/schemas";
+import { cueOf } from "@/domain/script";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
 import { keepInLibrary } from "./character-library";
 import { saveCharacterWithSize } from "./part-size";
 import { getRepo, requireProjectFresh } from "./repo";
+import { writeNamesIntoScripts } from "./script-sync";
 import { quoteCastPlan } from "./series-start";
 import { getWritingRepo } from "./story";
 import { setSubjectTrashed } from "./trash";
@@ -21,7 +23,8 @@ import { askPrism } from "./writing-actions";
  * Episode and says who each one is; the creator reviews the people and which cue is whom, then applies it. Applying
  * makes the new people supporting Characters (drawn in the cast's art style), points every line of each cue in each
  * Episode at its person, writes who they are into the Bible, and moves a blank placeholder Character left with no lines
- * to the Trash (it can be restored). The script text is never changed.
+ * to the Trash (it can be restored). With "write names", each cue in the scripts becomes its person's name (a new
+ * revision of each changed Episode); nothing else in the text changes.
  */
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -194,12 +197,41 @@ async function applyCast_impl(form: FormData): Promise<ActionResult> {
     trashed.push(c.name);
   }
   await writing.rejectProposal(data.project.id, p.id, now());
+
+  // their names in the scripts: each cue becomes the name of the person it is in that Episode (a new revision of each
+  // changed Episode; the previous text stays in its history)
+  let written = { episodes: 0, cues: 0 };
+  const unnamed = new Set<string>();
+  if (str(form, "writeNames") === "1") {
+    const changes = new Map<string, Map<string, string>>();
+    for (const g of groups) {
+      const to = target.get(g.id);
+      if (!to) continue;
+      const name = live.find((c) => c.id === to)?.name ?? "";
+      const cue = cueOf(name);
+      if (!cue) {
+        unnamed.add(name);
+        continue;
+      }
+      if (cue === g.cue) continue;
+      const m = changes.get(g.episodeId) ?? new Map<string, string>();
+      m.set(g.cue, cue);
+      changes.set(g.episodeId, m);
+    }
+    written = await writeNamesIntoScripts(slug, changes);
+  }
   revalidatePath(`/projects/${slug}`, "layout");
   return {
     ok: true,
     message: [
       made.length ? `Added ${made.join(", ")}.` : "",
       `${linesSet} line${linesSet === 1 ? "" : "s"} now point at the right person.`,
+      written.cues
+        ? `Their names are in the scripts now (${written.cues} cue${written.cues === 1 ? "" : "s"} in ${written.episodes} episode${written.episodes === 1 ? "" : "s"}; each episode's previous script is in its history).`
+        : "",
+      unnamed.size
+        ? `${[...unnamed].join(", ")} could not be written as a cue (a cue is plain Latin letters); rename and write it from the character's page.`
+        : "",
       trashed.length ? `${trashed.join(", ")} had no lines left and went to the Trash.` : "",
     ]
       .filter(Boolean)

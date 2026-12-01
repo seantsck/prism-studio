@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { castMatcher } from "../episode-prep";
-import { syncScript, parseScreenplay } from "../script";
+import { cueOf, parseScreenplay, renameCues, syncScript } from "../script";
 import { castGroups, castInstruction, isCastRequest, parseCastIdeas } from "../supporting-cast";
 import type { Character, DialogueLine, Episode, ProjectData, Scene } from "../schemas";
 import { LIMITS } from "../story/writing";
@@ -126,5 +126,55 @@ describe("a cue set to different people in different Episodes stays so", () => {
       () => ["KENJI", "TEAMMATE"],
     );
     expect(sync.scenes[0]!.lines[0]!.existingId).toBe("keep-me");
+  });
+});
+
+describe("names written into a script", () => {
+  it("a name becomes a cue: upper case, no accents or parentheses; a name that cannot be one is refused", () => {
+    expect(cueOf("Kōji Mori")).toBe("KOJI MORI");
+    expect(cueOf("Sean (Slam Dunk style)")).toBe("SEAN");
+    expect(cueOf("健二")).toBeNull();
+  });
+  it("only the chosen cues change, keeping their parentheses and indent; dialogue and action stay as written", () => {
+    const text = [
+      "INT. GYM - DAY",
+      "",
+      "The TEAMMATE waves.",
+      "",
+      "TEAMMATE",
+      "Teammate, pass it!",
+      "",
+      "    TEAMMATE (O.S.)",
+      "Over here!",
+      "",
+      "COACH: Run it again.",
+      "",
+      "SEAN",
+      "Okay.",
+    ].join("\n");
+    const out = renameCues(
+      text,
+      new Map([
+        ["TEAMMATE", "KENJI"],
+        ["COACH", "COACH TAKEDA"],
+      ]),
+    );
+    expect(out.renamed).toBe(3);
+    expect(out.text.split("\n")).toEqual([
+      "INT. GYM - DAY",
+      "",
+      "The TEAMMATE waves.",
+      "",
+      "KENJI",
+      "Teammate, pass it!",
+      "",
+      "    KENJI (O.S.)",
+      "Over here!",
+      "",
+      "COACH TAKEDA: Run it again.",
+      "",
+      "SEAN",
+      "Okay.",
+    ]);
   });
 });

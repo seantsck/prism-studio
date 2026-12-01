@@ -3455,13 +3455,39 @@ test("ZZE: every character at once: the ones with no sheet described by Prism, t
   ).toHaveAttribute("data-state", "done", { timeout: 240_000 });
 });
 
-test("ZZF: the supporting cast is settled for the whole series: Prism says who each generic cue is, the creator edits it, applies it", async ({
+test("ZZF: the supporting cast is settled for the whole series: Prism says who each generic cue is, the creator names them, and the names go into the scripts", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
+  // an episode of its own, whose script names two people only by what they are
+  await page.goto("/projects/ojousama/episodes");
+  await page.locator('input[name="title"]').fill("Cast test");
+  await page.getByRole("button", { name: "Create episode" }).click();
+  await expect(page).toHaveURL(/\/episodes\/ep-\d+\/script/, { timeout: 30_000 });
+  const scriptUrl = page.url();
+  await page
+    .locator('textarea[name="scriptText"]')
+    .fill(
+      [
+        "INT. CAFE - DAY",
+        "",
+        "YUMEKO",
+        "One coffee, please.",
+        "",
+        "BARISTA",
+        "Coming right up.",
+        "",
+        "DRIVER (O.S.)",
+        "The car is outside.",
+        "",
+      ].join("\n"),
+    );
+  await page.getByRole("button", { name: "Save & sync structure" }).click();
+  await expect(page.getByText("Saved").first()).toBeVisible({ timeout: 30_000 });
+
   await page.goto("/projects/ojousama/characters");
   const panel = page.getByTestId("supporting-cast");
-  await expect(panel).toContainText("Reporter (1 line in 1 episode)");
+  await expect(panel).toContainText("Barista (1 line in 1 episode)");
   let asked = "";
   page.once("dialog", (d) => {
     asked = d.message();
@@ -3471,29 +3497,69 @@ test("ZZF: the supporting cast is settled for the whole series: Prism says who e
   await expect.poll(() => asked).toContain("Nothing changes until you review and apply it");
   const review = page.getByTestId("supporting-cast-review");
   await expect(review).toBeVisible({ timeout: 90_000 });
-  // Prism's people, renamed by the creator; one cue made an extra
-  const reporter = review.locator('[data-testid="supporting-cast-person"][data-key="TEST REPORTER"]');
-  await reporter.getByTestId("supporting-cast-name").fill("Kaori Tanaka");
+  // Prism's barista, named by the creator; the driver left an extra for now; names written from her page below
   await review
-    .locator('[data-testid="supporting-cast-group"][data-group="1:MOTHER"] select')
-    .selectOption("extra");
+    .locator('[data-testid="supporting-cast-person"][data-key="TEST BARISTA"]')
+    .getByTestId("supporting-cast-name")
+    .fill("Kaori Tanaka");
+  const driver = review.locator('[data-testid="supporting-cast-group"][data-group$=":DRIVER"]');
+  await driver.locator("select").selectOption("extra");
+  await review.getByTestId("supporting-cast-write-names").uncheck();
   page.once("dialog", (d) => {
     asked = d.message();
     void d.accept();
   });
   await review.getByTestId("supporting-cast-apply").click();
-  await expect.poll(() => asked).toContain("1 new character (Kaori Tanaka)");
-  await expect(page.getByTestId("supporting-cast-done")).toContainText("Added Kaori Tanaka.", {
-    timeout: 30_000,
-  });
-  // settled, after a reload too; the new person is a character of the story, described from the plan
+  await expect.poll(() => asked).toContain("Kaori Tanaka)");
+  await expect(page.getByTestId("supporting-cast-done")).toContainText("Kaori Tanaka", { timeout: 30_000 });
   await page.reload();
-  await expect(page.getByTestId("supporting-cast-settled")).toContainText("Reporter → Kaori Tanaka (ep 1)");
+  await expect(page.getByTestId("supporting-cast-settled")).toContainText("Barista → Kaori Tanaka");
   await expect(page.getByTestId("supporting-cast-review")).toHaveCount(0);
+
+  // her page: her lines are still cued BARISTA in the script; her name is written in, and the script says it
   await page
     .locator('a[href^="/projects/ojousama/characters/"]')
     .filter({ hasText: "Kaori Tanaka" })
     .first()
     .click();
   await expect(page.getByRole("heading", { name: "Kaori Tanaka" })).toBeVisible();
+  const names = page.getByTestId("name-in-scripts");
+  await expect(names).toContainText(/cued BARISTA \(episode \d+\)/);
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await names.getByTestId("name-in-scripts-write").click();
+  await expect.poll(() => asked).toContain("Write KAORI TANAKA into the scripts in place of BARISTA");
+  await expect(names).toContainText("KAORI TANAKA is in the scripts now: 1 cue in 1 episode", {
+    timeout: 30_000,
+  });
+  await page.goto(scriptUrl);
+  let script = await page.locator('textarea[name="scriptText"]').inputValue();
+  expect(script).toMatch(/^KAORI TANAKA$/m);
+  expect(script).not.toMatch(/^BARISTA$/m);
+  expect(script).toContain("Coming right up.");
+
+  // asked again, the driver becomes a person, and his name goes into the script as the cast is applied
+  await page.goto("/projects/ojousama/characters");
+  await expect(page.getByTestId("supporting-cast")).not.toContainText("Barista (");
+  page.once("dialog", (d) => void d.accept());
+  await page.getByTestId("supporting-cast-plan").click();
+  const again = page.getByTestId("supporting-cast-review");
+  await expect(again).toBeVisible({ timeout: 90_000 });
+  await expect(again.getByTestId("supporting-cast-write-names")).toBeChecked();
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await again.getByTestId("supporting-cast-apply").click();
+  await expect.poll(() => asked).toContain("Their names are written into the scripts");
+  await expect(page.getByTestId("supporting-cast-done")).toContainText("Their names are in the scripts now", {
+    timeout: 30_000,
+  });
+  await page.goto(scriptUrl);
+  script = await page.locator('textarea[name="scriptText"]').inputValue();
+  // the cue's parentheses stay; the line is the driver's
+  expect(script).toMatch(/^TEST DRIVER \(O\.S\.\)$/m);
+  expect(script).toContain("The car is outside.");
 });
