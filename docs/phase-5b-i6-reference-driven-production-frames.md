@@ -47,12 +47,13 @@ The input package is the existing GenerationPackage (v5) built from the Shot's c
 The tiers are defined in `ReferenceTier` (`compatibility.ts`). The audit kept the 2G.2 send order and the 2G.4 Lock
 guarantees.
 
-| Tier          | What                                                                                                                                                                                                                                           | At the model's limit                                          |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| **essential** | each Character's identity (its designated canonical identity, else its first identity image; with a Continuity Lock, the Lock's first frozen identity image), each Character's selected Look (its first image), and the selected Location View | never dropped; if they alone do not fit: **refused**          |
-| **frozen**    | a Continuity Lock's other frozen images                                                                                                                                                                                                        | never dropped, never reordered                                |
-| **explicit**  | the creator's own Shot references and the lighting reference                                                                                                                                                                                   | never dropped (the existing "Reduce references in Shot Prep") |
-| **optional**  | everything Prism adds automatically: the current Production Frame, the approved Storyboard, other identity and Look images, the Location Visual Bible (canonical, establishing, plates, relevant variants), generic Location references        | dropped lowest priority first, each **named**                 |
+| Tier          | What                                                                                                                                                                                                                                           | At the model's limit                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| **essential** | each Character's identity (its designated canonical identity, else its first identity image; with a Continuity Lock, the Lock's first frozen identity image), each Character's selected Look (its first image), and the selected Location View | never dropped; if they alone do not fit: **refused**                                                                   |
+| **frozen**    | a Continuity Lock's other frozen images                                                                                                                                                                                                        | never dropped, never reordered                                                                                         |
+| **explicit**  | the creator's own Shot references and the lighting reference                                                                                                                                                                                   | never dropped (the existing "Reduce references in Shot Prep")                                                          |
+| **place**     | the place's main picture, for a Shot with no selected Location View: the first picture of the Location in send order (its canonical picture when it has one). Added 2026-12 (group shots)                                                      | kept ahead of every optional image; left out, and **named**, only when the tiers above fill the model. Never a refusal |
+| **optional**  | everything else Prism adds automatically: the current Production Frame, the approved Storyboard, other identity and Look images, the rest of the Location Visual Bible (establishing, plates, relevant variants), generic Location references  | left out to fit, each **named** (order below)                                                                          |
 
 **Send order** is unchanged:
 
@@ -62,8 +63,18 @@ guarantees.
 4. the Location Visual Bible (I5);
 5. generic Location references, then lighting, then Shot references.
 
-**Trimming** removes optional images in reverse send order, so the Storyboard is the last optional image to go and it
-never outranks an essential one.
+**Trimming** (`productionFrameOverflow`, revised 2026-12). When a Shot has more images than the model takes, the
+essential, frozen and explicit images stay, and the room that is left goes, in this order, to:
+
+1. the place's main picture (tier `place`);
+2. the Shot's own pictures: the current Production Frame, then the approved Storyboard;
+3. the people's other pictures, one each in turn in assignment order, so the people in a Shot share the room;
+4. the place's other pictures and anything else automatic, in send order.
+
+Only what is kept changes: what is kept is sent in the send order above. Before this revision optional images were
+removed in reverse send order. In a group Shot that left out every picture of the place first (16 pictures of two leads,
+none of the gym) and then the later people's pictures, so the first person kept all of theirs and the others their
+essential two. A Shot whose images all fit is sent exactly what it was sent before.
 
 **Refusal.** The message is `This model supports 4 references, but this Shot requires 5 essential references.`, recorded
 as `references.too_many`, so existing callers keep their contract. Omitted references are disclosed as the ignored

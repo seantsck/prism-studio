@@ -112,7 +112,7 @@ describe("pictures for every shot: what is said before anything is made", () => 
     );
     // 2B is among them but is not being made (it has lines): it is not counted
     expect(said(some, "all-frames-no-place")).toBe(
-      "2 of these 3 pictures are drawn without a picture of their place: GPT Image 2.5 Flare takes at most 16 reference pictures, and the pictures of the people in a shot come first. The place is then drawn from its description alone, so it can look different from shot to shot. Open a shot to see what its picture is drawn from.",
+      "2 of these 3 pictures are drawn without a picture of their place: GPT Image 2.5 Flare takes at most 16 reference pictures, and each person's main picture and outfit come first. The place is then drawn from its description alone, so it can look different from shot to shot. Open a shot to see what its picture is drawn from.",
     );
     const all = html(
       state({

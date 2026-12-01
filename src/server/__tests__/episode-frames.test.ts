@@ -652,7 +652,7 @@ describe("what an engine would draw without a picture of the place", () => {
     updatedAt: data.project.createdAt,
   });
 
-  it("is said by engine and by Shot: the people's pictures come first, and past the engine's limit the place's are left out", async () => {
+  it("is said by engine and by Shot: the place's main picture is kept ahead of the people's other pictures, and is left out only when their essential ones fill the engine", async () => {
     await getReady();
     const data = await load();
     // nothing has a stored picture yet: nothing can be left out
@@ -692,36 +692,60 @@ describe("what an engine would draw without a picture of the place", () => {
         visualBible: { canonicalAssetId: places[i]!.id, entries: [] },
       });
     }
+    const planFor = (now: ProjectData, provider: string, modelId: string) =>
+      planCandidateSet({
+        data: now,
+        shotId: lobbyShot.id,
+        registry: createRegistry(world.env, readGenerationConfig(world.env)),
+        config: readGenerationConfig(world.env),
+        selections: [{ provider, modelId }],
+        outcomes: [],
+        purpose: "production_frame",
+      }).items[0]!;
 
+    // her 17 pictures and the Lobby's are 18, the engine takes 16: the Lobby's main picture is kept, and two of her
+    // other pictures are the ones left out (and named)
+    const first = await page();
+    expect(first.state.placeLeftOut[PAID]).toEqual({ limit: 16, takesPlaces: true, shotIds: [] });
+    const sixteen = planFor(first.data, "openai-image", "gpt-image-2.5-flare");
+    const sent = sixteen.evaluation.compatibility!.used.references;
+    expect(sent.map((r) => r.role)).toEqual([...Array.from({ length: 15 }, () => "identity"), "location"]);
+    expect(sent.at(-1)!.assetId).toBe(places[0]!.id);
+    expect(sent.slice(0, 15).map((r) => r.assetId)).toEqual(faces.slice(0, 15).map((a) => a.id));
+    const trimmed = sixteen.ignored.find((f) => f.id === "references.optional_trimmed")!;
+    expect(trimmed.label).toBe("2 optional references not sent");
+    expect(trimmed.impact).not.toContain("canonical location");
+    expect(first.state.prices[PAID]![lobbyShot.id]).toBeGreaterThan(first.state.prices[PAID]![emptyRoom.id]!);
+
+    // an engine that takes 2 pictures, and she has an outfit picture too: her two essential pictures fill it, so the
+    // Lobby's is left out. That is said for that engine and that Shot, and it is not a refusal
+    const outfit = stored(data, 201, "look_ref");
+    await repo.upsert(data.project.id, "assets", outfit);
+    const look = (await load()).looks.find((l) => l.id === lobbyShot.characters[0]!.lookId)!;
+    await repo.upsert(data.project.id, "looks", { ...look, referenceAssetIds: [outfit.id] });
     const { data: now, state } = await page();
-    const left = state.placeLeftOut[PAID]!;
-    expect(left).toMatchObject({ limit: 16, takesPlaces: true });
-    // her 17 pictures fill the engine's 16 places: the Lobby's picture is not sent
+    const LITE = "mock/mock-image-lite";
+    expect(state.engines.map((e) => e.value)).toContain(LITE);
+    const left = state.placeLeftOut[LITE]!;
+    expect(left).toMatchObject({ limit: 2, takesPlaces: true });
     expect(left.shotIds).toContain(lobbyShot.id);
-    // with nobody in frame there is room for the Restaurant's
+    expect(state.prices[LITE]![lobbyShot.id]).toBe(0);
+    const two = planFor(now, "mock", "mock-image-lite");
+    expect(two.blockers).toEqual([]);
+    expect(two.evaluation.compatibility!.used.references.map((r) => [r.role, r.assetId])).toEqual([
+      ["identity", faces[0]!.id],
+      ["character_look", outfit.id],
+    ]);
+    expect(two.ignored.find((f) => f.id === "references.optional_trimmed")!.impact).toContain(
+      "canonical location",
+    );
+    // with nobody in frame there is room for the Restaurant's picture
     expect(left.shotIds).not.toContain(emptyRoom.id);
     // and where the place has no picture, none is left out
     expect(left.shotIds).not.toContain(noPicture.id);
-    // every Shot it names can still be made, at its price: this is said, not refused
-    for (const id of left.shotIds) expect(state.prices[PAID]![id]).toBeGreaterThan(0);
-    expect(state.prices[PAID]![lobbyShot.id]).toBeGreaterThan(state.prices[PAID]![emptyRoom.id]!);
-
-    // it is the plan's own account of what is sent: 16 pictures of her, none of the Lobby, and the engine's
-    // "not sent" disclosure, which making the pictures here accepts for the creator
-    const plan = planCandidateSet({
-      data: now,
-      shotId: lobbyShot.id,
-      registry: createRegistry(world.env, readGenerationConfig(world.env)),
-      config: readGenerationConfig(world.env),
-      selections: [{ provider: "openai-image", modelId: "gpt-image-2.5-flare" }],
-      outcomes: [],
-      purpose: "production_frame",
-    });
-    const sent = plan.items[0]!.evaluation.compatibility!.used.references;
-    expect(sent).toHaveLength(16);
-    expect(sent.every((r) => r.role === "identity")).toBe(true);
-    expect(plan.items[0]!.ignored.map((f) => f.id)).toContain("references.optional_trimmed");
-    expect(plan.allowed).toBe(true);
+    // the engines with room for it are sent it: nothing is said for them
+    expect(state.placeLeftOut[PAID]!.shotIds).toEqual([]);
+    expect(state.placeLeftOut[FREE]!.shotIds).toEqual([]);
   });
 });
 
