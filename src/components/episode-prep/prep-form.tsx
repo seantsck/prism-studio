@@ -63,13 +63,16 @@ function PrepRows({
 
   return (
     <ActionForm
-      action={prepareEpisode}
+      // told as soon as the action answers: these rows are rebuilt from what is now set, and a result read from the
+      // form afterwards can be lost with them
+      action={async (form) => {
+        const r = await prepareEpisode(form);
+        if (r.ok && r.message) onDone(r.message);
+        return r;
+      }}
       className="space-y-5"
       data-testid="prep-form"
       quiet
-      onResult={(r) => {
-        if (r.ok && r.message) onDone(r.message);
-      }}
     >
       <input type="hidden" name="projectSlug" value={slug} />
       <input type="hidden" name="episodeId" value={episodeId} />

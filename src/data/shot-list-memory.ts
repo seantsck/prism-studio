@@ -62,6 +62,13 @@ export class MemoryShotListService implements ShotListRepository, ShotListWorker
       .map(clone);
   }
 
+  async listForEpisode(projectId: string, episodeId: string) {
+    return this.rows
+      .filter((r) => r.projectId === projectId && r.episodeId === episodeId)
+      .sort((a, b) => a.sceneId.localeCompare(b.sceneId) || b.version - a.version)
+      .map(clone);
+  }
+
   async get(projectId: string, id: string) {
     const r = this.rows.find((x) => x.id === id && x.projectId === projectId);
     return r ? clone(r) : null;

@@ -237,6 +237,8 @@ export function planShotListApply(args: {
   data: ProjectData;
   scene: Scene;
   now: string;
+  /** What each Character wears in this Scene (Character id → Look id): the Look a NEW Shot gives them. */
+  looks?: ReadonlyMap<string, string | null>;
 }): ShotListApplyPlan {
   const { plan, review, context: ctx, data, scene, now } = args;
   const errors: string[] = [];
@@ -297,7 +299,7 @@ export function planShotListApply(args: {
           (cid) =>
             base.characters.find((c) => c.characterId === cid) ?? {
               characterId: cid,
-              lookId: null,
+              lookId: args.looks?.get(cid) ?? null,
               performanceNotes: "",
               expression: "",
               posture: "",

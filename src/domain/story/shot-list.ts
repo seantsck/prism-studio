@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parseScreenplay, syncScript } from "@/domain/script";
+import { cueKey, parseScreenplay, syncScript } from "@/domain/script";
 import type { Episode, ProjectData, Scene } from "@/domain/schemas";
 import { sceneRanges } from "./revisions";
 import { sourceFingerprint } from "./source";
@@ -197,10 +197,13 @@ export function sceneSnapshot(data: ProjectData, episode: Episode, scene: Scene)
   const sceneText = text.slice(r.start, r.end);
   const epScenes = data.scenes.filter((s) => s.episodeId === episode.id);
   const epLines = data.dialogueLines.filter((l) => l.episodeId === episode.id);
-  const nameOf = (l: (typeof epLines)[number]) =>
-    l.characterId
-      ? (data.characters.find((c) => c.id === l.characterId)?.name.toUpperCase() ?? l.speakerLabel)
-      : l.speakerLabel;
+  // a stored line answers to its own cue as well as to its Character's name, exactly as the Script page matches them
+  const nameOf = (l: (typeof epLines)[number]) => {
+    const named = l.characterId
+      ? data.characters.find((c) => c.id === l.characterId)?.name.toUpperCase()
+      : null;
+    return named ? [named, l.speakerLabel] : [l.speakerLabel];
+  };
   const sync = syncScript(
     parseScreenplay(text),
     epScenes,
@@ -210,14 +213,32 @@ export function sceneSnapshot(data: ProjectData, episode: Episode, scene: Scene)
   );
   const synced = sync.scenes.find((s) => s.existingId === scene.id);
 
-  // Characters: the Scene's own, plus anyone who speaks or is named in its action
-  const upper = sceneText.toUpperCase();
-  const present = data.characters.filter(
+  // Who says a line is what the Script page recorded for it (a cue is not always the Character's whole name: "SEAN"
+  // is "Sean (Slam Dunk style)"), else the Character the cue names.
+  const speakerOf = new Map(epLines.map((l) => [l.id, l.characterId]));
+  const speakerIdOf = (l: NonNullable<typeof synced>["lines"][number]) =>
+    (l.existingId ? speakerOf.get(l.existingId) : null) ?? null;
+  const speaking = new Set((synced?.lines ?? []).map(speakerIdOf).filter((id): id is string => Boolean(id)));
+
+  // Characters: the Scene's own and anyone who speaks in it, plus anyone its ACTION names (a name said in dialogue
+  // does not put that person in the room). Never one in the Trash.
+  const live = data.characters.filter((c) => !c.trashedAt);
+  const inScene = live.filter(
     (c) =>
       scene.characterIds.includes(c.id) ||
-      synced?.lines.some((l) => l.parsed.speaker.toUpperCase() === c.name.toUpperCase()) ||
-      new RegExp(`\\b${c.name.toUpperCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(upper),
+      speaking.has(c.id) ||
+      Boolean(synced?.lines.some((l) => !speakerIdOf(l) && cueKey(l.parsed.speaker) === cueKey(c.name))),
   );
+  const action = (synced?.actions ?? []).map((a) => a.parsed.text.toUpperCase()).join("\n");
+  const words = (name: string) => cueKey(name).split(" ");
+  const named = live.filter((c) => {
+    const name = cueKey(c.name);
+    if (!name || inScene.includes(c)) return false;
+    if (!new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(action)) return false;
+    // "the coach" is Coach Sato when Coach Sato is in the scene, not a second person called Coach
+    return !inScene.some((o) => words(o.name).length > 1 && words(o.name).includes(name));
+  });
+  const present = live.filter((c) => inScene.includes(c) || named.includes(c));
   const characters = present.map((c, i) => ({
     key: `c${i + 1}`,
     id: c.id,
@@ -225,9 +246,12 @@ export function sceneSnapshot(data: ProjectData, episode: Episode, scene: Scene)
     role: clip(c.role, 120),
     description: clip([c.description, c.physicalDescription].filter((x) => x.trim()).join(" "), 300),
   }));
-  const keyOfSpeaker = (speaker: string) =>
-    characters.find((c) => c.name.toUpperCase() === speaker.replace(/\s*\(.*\)$/, "").toUpperCase())?.key ??
-    null;
+  const keyOfLine = (l: NonNullable<typeof synced>["lines"][number]) => {
+    const id = speakerIdOf(l);
+    if (id) return characters.find((c) => c.id === id)?.key ?? null;
+    const cue = cueKey(l.parsed.speaker);
+    return characters.find((c) => cueKey(c.name) === cue)?.key ?? null;
+  };
   const loc = data.locations.find((l) => l.id === scene.locationId);
   const locations = loc
     ? [{ key: "l1", id: loc.id, name: loc.name, description: clip(loc.description, 300) }]
@@ -259,7 +283,7 @@ export function sceneSnapshot(data: ProjectData, episode: Episode, scene: Scene)
         key: `d${i + 1}`,
         id: l.existingId,
         speaker: l.parsed.speaker,
-        characterKey: keyOfSpeaker(l.parsed.speaker),
+        characterKey: keyOfLine(l),
         parenthetical: l.parsed.parenthetical,
         text: clip(l.parsed.text, 600),
         startLine: l.parsed.line,

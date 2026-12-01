@@ -83,6 +83,8 @@ export interface ShotListRepository {
   /** Inserts a queued proposal; the version is the Scene's next one. */
   create(input: NewShotListProposal): Promise<ShotListProposal>;
   listForScene(projectId: string, sceneId: string): Promise<ShotListProposal[]>;
+  /** Every version of every Scene of an Episode, newest version first within a Scene. */
+  listForEpisode(projectId: string, episodeId: string): Promise<ShotListProposal[]>;
   get(projectId: string, id: string): Promise<ShotListProposal | null>;
   saveReview(projectId: string, id: string, review: ShotListReview): Promise<void>;
   markApplied(projectId: string, id: string, summary: Record<string, unknown>, now: string): Promise<void>;

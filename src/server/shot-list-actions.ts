@@ -5,13 +5,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ShotListError, type ShotListProposal } from "@/data/shot-list-repository";
 import { WritingError } from "@/data/writing-repository";
+import { characterWardrobe } from "@/domain/episode-shots";
 import type { ProjectData, Scene } from "@/domain/schemas";
-import {
-  planningOutputTokens,
-  sceneSnapshot,
-  SHOT_LIST_SCHEMA_VERSION,
-  type ShotPlanScope,
-} from "@/domain/story/shot-list";
+import { sceneSnapshot, SHOT_LIST_SCHEMA_VERSION, type ShotPlanScope } from "@/domain/story/shot-list";
 import {
   duplicateItem,
   moveItem,
@@ -22,16 +18,12 @@ import {
   type ShotListReview,
 } from "@/domain/story/shot-list-review";
 import { sourceFingerprint } from "@/domain/story/source";
-import { canonical, estimateWritingInputTokens } from "@/domain/story/writing";
-import { estimateUsd } from "@/story/provider";
-import {
-  SHOT_PLANNER_INSTRUCTIONS,
-  SHOT_PLANNER_PROMPT_VERSION,
-  shotPlannerInput,
-} from "@/story/shot-planner-prompt";
+import { canonical } from "@/domain/story/writing";
+import { SHOT_PLANNER_PROMPT_VERSION } from "@/story/shot-planner-prompt";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { getRepo, requireProjectFresh } from "./repo";
 import { actorId } from "./script-sync";
+import { quoteScenePlan, shotPlanEstimate } from "./shot-plan-quote";
 import { getShotListRepo, getStoryRegistry, getWritingRepo } from "./story";
 import { authorizeStorySpend, chooseStoryModel } from "./story-spend";
 
@@ -72,13 +64,19 @@ async function queuePlan(
   scene: Scene,
   scope: ShotPlanScope,
   parent: ShotListProposal | null,
+  /** the Episode's script revisions, when the caller already read them (many Scenes of one Episode at once) */
+  known?: () => Promise<Array<{ id: string; text: string }>>,
 ): Promise<ShotListProposal> {
   const episode = data.episodes.find((e) => e.id === scene.episodeId)!;
-  const snap = sceneSnapshot(data, episode, scene);
-  if (!snap)
+  const registry = getStoryRegistry();
+  const model = chooseStoryModel(registry, str(form, "model"));
+  const basePlan = scope.kind === "shot" ? (parent?.plan ?? null) : null;
+  const estimate = shotPlanEstimate(data, scene, model, scope, basePlan);
+  if (!estimate)
     throw new UserFacingError(
       "This Scene is not in the Episode's screenplay. Check its heading on the Script page.",
     );
+  const { snap, inputTokens, maxOutputTokens, usd } = estimate;
   if (scope.kind === "shot") {
     if (!parent?.plan) throw new UserFacingError("Regenerate a Shot of a written shot list.");
     if (parent.sceneFingerprint !== snap.sceneFingerprint)
@@ -86,15 +84,6 @@ async function queuePlan(
         "The Scene's screenplay changed since this plan. Re-plan the whole Scene instead.",
       );
   }
-  const basePlan = scope.kind === "shot" ? parent!.plan : null;
-  const registry = getStoryRegistry();
-  const model = chooseStoryModel(registry, str(form, "model"));
-  const inputTokens = estimateWritingInputTokens(
-    SHOT_PLANNER_INSTRUCTIONS,
-    shotPlannerInput({ context: snap.context, sceneText: snap.sceneText, scope, basePlan }),
-  );
-  const maxOutputTokens = planningOutputTokens(snap.context, model.maxOutputTokens || 32_000);
-  const usd = estimateUsd(model, inputTokens, maxOutputTokens);
   const { confirmedUsd, spendAuthorization } = await authorizeStorySpend({
     form,
     registry,
@@ -105,9 +94,9 @@ async function queuePlan(
     inputTokens,
     maxOutputTokens,
   });
-  const revisions = await (
-    await getWritingRepo({ startInlineWorker: false })
-  ).listRevisions(data.project.id, episode.id);
+  const revisions = known
+    ? await known()
+    : await (await getWritingRepo({ startInlineWorker: false })).listRevisions(data.project.id, episode.id);
   const latest = revisions[0];
   const repo = await getShotListRepo();
   return guarded(async () =>
@@ -216,10 +205,40 @@ function reviewFromForm(
   };
 }
 
-/** APPLY: deterministic Prism Shots for exactly what the creator approved; the proposal then freezes. */
-async function apply_impl(form: FormData): Promise<ActionResult> {
-  const { slug, data, repo, record, scene, episode, review } = await loadReview(form);
-  await guarded(() => repo.saveReview(data.project.id, record.id, review));
+/** What everyone a shot list can put in frame wears in its Scene: the Looks step's choice, or the creator's. */
+function wardrobeOf(
+  data: ProjectData,
+  scene: Scene,
+  record: ShotListProposal,
+  chosen: (characterId: string) => string | null | undefined = () => undefined,
+): Map<string, string | null> {
+  const looks = new Map<string, string | null>();
+  for (const c of record.context.characters) {
+    const character = data.characters.find((x) => x.id === c.id && !x.trashedAt);
+    if (!character) continue;
+    const w = characterWardrobe(data, character, scene);
+    const pick = chosen(c.id);
+    // the creator's choice counts only when it is one of this character's Looks ("" = no Look)
+    looks.set(c.id, pick === "" ? null : pick && w.looks.some((l) => l.id === pick) ? pick : w.lookId);
+  }
+  return looks;
+}
+
+/**
+ * Creates (and, where the creator approved it, replaces) the Shots of ONE reviewed shot list, each new Shot with its
+ * people dressed for the Scene; the proposal then freezes. Refused when the Scene's screenplay changed since it was
+ * planned.
+ */
+async function applyRecord(args: {
+  data: ProjectData;
+  repo: Awaited<ReturnType<typeof getShotListRepo>>;
+  record: ShotListProposal;
+  scene: Scene;
+  review: ShotListReview;
+  looks: ReadonlyMap<string, string | null>;
+}) {
+  const { data, repo, record, scene, review } = args;
+  const episode = data.episodes.find((e) => e.id === scene.episodeId)!;
   const snap = sceneSnapshot(data, episode, scene);
   if (!snap || snap.sceneFingerprint !== record.sceneFingerprint)
     throw new UserFacingError(
@@ -234,6 +253,7 @@ async function apply_impl(form: FormData): Promise<ActionResult> {
     data,
     scene,
     now: now(),
+    looks: args.looks,
   });
   if (plan.errors.length) throw new UserFacingError(plan.errors.slice(0, 3).join(" "));
   const projectRepo = await getRepo();
@@ -251,8 +271,15 @@ async function apply_impl(form: FormData): Promise<ActionResult> {
       now(),
     ),
   );
+  return plan.summary;
+}
+
+/** APPLY: deterministic Prism Shots for exactly what the creator approved; the proposal then freezes. */
+async function apply_impl(form: FormData): Promise<ActionResult> {
+  const { slug, data, repo, record, scene, review } = await loadReview(form);
+  await guarded(() => repo.saveReview(data.project.id, record.id, review));
+  const s = await applyRecord({ data, repo, record, scene, review, looks: wardrobeOf(data, scene, record) });
   refresh(slug);
-  const s = plan.summary;
   return {
     ok: true,
     message: `Applied: ${s.created} Shot${s.created === 1 ? "" : "s"} created${s.replaced ? `, ${s.replaced} replaced in place` : ""}.`,
@@ -301,4 +328,145 @@ async function submit_impl(form: FormData): Promise<ActionResult | void> {
 
 export async function submitShotListReview(form: FormData): Promise<ActionResult> {
   return runAction(() => submit_impl(form), { name: "submitShotListReview" });
+}
+
+// ───────────────────────── a whole Episode at once ─────────────────────────
+
+/**
+ * PLAN THE SHOTS OF MANY SCENES of one Episode: one shot list per chosen Scene, each queued exactly as its own page
+ * would queue it. The total shown is confirmed once; every request is then priced again on its own, and nothing is
+ * queued unless all of them can be. A Scene Prism is already planning is left alone.
+ */
+async function planEpisode_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  if (!episode) throw new UserFacingError("Choose one of this project's Episodes.");
+  const ids = new Set(form.getAll("sceneId").map(String));
+  const scenes = data.scenes
+    .filter((s) => s.episodeId === episode.id && ids.has(s.id))
+    .sort((a, b) => a.order - b.order);
+  if (scenes.length === 0) throw new UserFacingError("Choose the scenes to plan.");
+  const repo = await getShotListRepo();
+  const newest = new Map<string, ShotListProposal>();
+  for (const p of await repo.listForEpisode(data.project.id, episode.id))
+    if (!newest.has(p.sceneId)) newest.set(p.sceneId, p);
+  const busy = (s: Scene) => ["queued", "running"].includes(newest.get(s.id)?.status ?? "");
+  const todo = scenes.filter((s) => !busy(s));
+  if (todo.length === 0) return { ok: true, message: "Prism is already planning those scenes." };
+  const quotes = todo.map((s) => ({ scene: s, q: quoteScenePlan(data, s, str(form, "model") || null) }));
+  for (const { scene, q } of quotes)
+    if (!q.ok) throw new UserFacingError(`Scene ${scene.sceneNumber}: ${q.reason} Nothing was started.`);
+  const total = quotes.reduce((n, { q }) => n + (q.ok && q.paid ? q.usd : 0), 0);
+  if (total > 0) {
+    const c = Number(str(form, "confirmedTotalUsd"));
+    if (!str(form, "confirmedTotalUsd") || !Number.isFinite(c) || c + 1e-9 < total)
+      throw new UserFacingError(
+        "The price changed. Reload the page to see it, then try again. Nothing was started.",
+      );
+  }
+  // the Episode's revisions are the same for every Scene: read once
+  let read: Promise<Array<{ id: string; text: string }>> | null = null;
+  const revisions = () =>
+    (read ??= getWritingRepo({ startInlineWorker: false }).then((w) =>
+      w.listRevisions(data.project.id, episode.id),
+    ));
+  let started = 0;
+  const refused: string[] = [];
+  try {
+    for (const { scene, q } of quotes) {
+      if (!q.ok) continue;
+      const f = new FormData();
+      f.set("projectSlug", slug);
+      f.set("sceneId", scene.id);
+      f.set("model", q.model);
+      if (q.paid) f.set("confirmedTotalUsd", q.usd.toFixed(4));
+      try {
+        await queuePlan(f, data, scene, { kind: "full" }, newest.get(scene.id) ?? null, revisions);
+        started++;
+      } catch (err) {
+        // one Scene refused (its screenplay changed this second, say) does not stop the others
+        if (!(err instanceof UserFacingError)) throw err;
+        refused.push(`Scene ${scene.sceneNumber}: ${err.message}`);
+      }
+    }
+  } finally {
+    if (started) refresh(slug);
+  }
+  const planning = `Prism is planning the shots of ${started} scene${started === 1 ? "" : "s"}`;
+  if (refused.length)
+    throw new UserFacingError(
+      `${started ? `${planning}. Not started: ` : ""}${refused.slice(0, 3).join(" ")}${started ? "" : " Nothing was started."}`,
+    );
+  return { ok: true, message: `${planning}…` };
+}
+
+export async function planEpisodeShots(form: FormData): Promise<ActionResult> {
+  return runAction(() => planEpisode_impl(form), { name: "planEpisodeShots" });
+}
+
+/**
+ * CREATE THE SHOTS of every chosen, written shot list of one Episode: each as its review stands (everything Prism
+ * proposed unless the creator changed it on the Scene's plan page), in each Scene's own order, with everyone dressed
+ * for the Scene (`look:<sceneId>:<characterId>` = the creator's choice of Look, "" for none). A Scene whose screenplay
+ * changed since its plan is skipped and named; the others are still created.
+ */
+async function createEpisode_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  if (!episode) throw new UserFacingError("Choose one of this project's Episodes.");
+  const ids = [...new Set(form.getAll("proposalId").map(String))];
+  if (ids.length === 0) throw new UserFacingError("Choose the scenes whose shots to create.");
+  const repo = await getShotListRepo();
+  const all = await repo.listForEpisode(data.project.id, episode.id);
+  const order = new Map(data.scenes.map((s) => [s.id, s.order]));
+  const records = all
+    .filter((r) => ids.includes(r.id) && r.status === "ready" && r.plan)
+    .sort((a, b) => (order.get(a.sceneId) ?? 0) - (order.get(b.sceneId) ?? 0));
+  if (records.length === 0)
+    throw new UserFacingError("Those shot lists are not ready any more. Reload the page.");
+  let shots = 0;
+  let made = 0;
+  const skipped: string[] = [];
+  for (const record of records) {
+    const scene = data.scenes.find((s) => s.id === record.sceneId && s.episodeId === episode.id);
+    if (!scene) continue;
+    const parent = record.parentId ? (all.find((r) => r.id === record.parentId) ?? null) : null;
+    const review = reviewOfShotList(record, parent)!;
+    const chosen = (characterId: string) => {
+      const v = form.get(`look:${scene.id}:${characterId}`);
+      return v == null ? undefined : String(v);
+    };
+    try {
+      const s = await applyRecord({
+        data,
+        repo,
+        record,
+        scene,
+        review,
+        looks: wardrobeOf(data, scene, record, chosen),
+      });
+      shots += s.created + s.replaced;
+      made++;
+    } catch (err) {
+      if (!(err instanceof UserFacingError)) throw err;
+      skipped.push(`Scene ${scene.sceneNumber}: ${err.message}`);
+    }
+  }
+  refresh(slug);
+  if (made === 0) throw new UserFacingError(skipped.slice(0, 3).join(" ") || "Nothing could be created.");
+  return {
+    ok: true,
+    message: [
+      `Created ${shots} shot${shots === 1 ? "" : "s"} in ${made} scene${made === 1 ? "" : "s"}.`,
+      skipped.length ? `Not created: ${skipped.slice(0, 3).join(" ")}` : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  };
+}
+
+export async function createEpisodeShots(form: FormData): Promise<ActionResult> {
+  return runAction(() => createEpisode_impl(form), { name: "createEpisodeShots" });
 }
