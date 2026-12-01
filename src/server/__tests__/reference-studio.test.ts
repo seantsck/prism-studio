@@ -1002,6 +1002,20 @@ describe("a Character's reference set", () => {
     return { ...base, made, of };
   }
 
+  it("two page renders filling the same empty slots at once leave one reference per slot (and one canonical)", async () => {
+    const { yumeko, of } = await viewsScene("front,three_quarter");
+    // both renders read the project before either wrote
+    const [a, b] = [await data(), await data()];
+    await Promise.all([autoAddMadeViews(a, yumeko.id), autoAddMadeViews(b, yumeko.id)]);
+    const refs = (await data()).identityRefs.filter((r) => r.characterId === yumeko.id);
+    expect(refs.filter((r) => r.slot === "front")).toHaveLength(1);
+    expect(refs.filter((r) => r.slot === "three_quarter")).toHaveLength(1);
+    expect(
+      refs.filter((r) => (r.metadata as { visualRole?: string }).visualRole === "canonical"),
+    ).toHaveLength(1);
+    expect(refs.find((r) => r.slot === "front")!.assetId).toBe(of("portrait"));
+  });
+
   it("a view made in 4. Six views goes into its EMPTY slot by itself; a filled slot and Studio takes are left alone", async () => {
     const { yumeko, photo, of, made } = await viewsScene("front,three_quarter,half_body");
     expect(made.map((v) => v.attempt.status)).toEqual(["succeeded", "succeeded", "succeeded"]);

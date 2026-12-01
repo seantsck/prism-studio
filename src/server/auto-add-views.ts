@@ -1,5 +1,5 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { REFERENCE_SET_VIEWS, referenceSetViewOf } from "@/domain/generation/reference-studio";
 import { hasStoredImage } from "@/domain/generation/subject-image";
 import type { Asset, IdentityRef, ProjectData } from "@/domain/schemas";
@@ -36,6 +36,22 @@ export function viewSlots(data: ProjectData, characterId: string) {
 }
 
 const FINISHED = "succeeded";
+const UNIQUE_VIOLATION = "23505";
+
+/**
+ * The id of a reference this file adds by itself: always the same for the same Character and place (a view, or the
+ * canonical identity). A page fills empty places as it renders, and two renders can run at once (the page re-reading
+ * itself while an action re-renders it): with a random id both would insert their own row for the same slot, and the
+ * database refuses the second (one picture per slot), which failed the page. With the same id the second write finds
+ * the first.
+ */
+function autoRefId(characterId: string, place: string): string {
+  const h = createHash("sha1").update(`prism-studio:auto-ref:${characterId}:${place}`).digest();
+  h[6] = (h[6]! & 0x0f) | 0x50;
+  h[8] = (h[8]! & 0x3f) | 0x80;
+  const x = h.subarray(0, 16).toString("hex");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
 /** The key every view made in "4. Six views" is submitted with (src/server/reference-view-actions.ts). */
 export const VIEWS_KEY_PREFIX = "views-";
 
@@ -66,24 +82,31 @@ export async function autoAddMadeViews(data: ProjectData, characterId: string): 
     const take = newest[v.id];
     const slot = slots[v.id]!;
     if (!take || slot.asset) continue;
-    await repo.upsert(data.project.id, "identityRefs", {
-      id: slot.ref?.id ?? randomUUID(),
-      characterId,
-      slot: v.slot,
-      assetId: take.assetId,
-      label: v.label,
-      metadata: {
-        ...(v.slot === "additional" ? { view: v.id } : {}),
-        source: "generated",
-        attemptId: take.attemptId,
-        addedBy: "auto",
-      },
-      locked: false,
-    });
+    try {
+      await repo.upsert(data.project.id, "identityRefs", {
+        id: slot.ref?.id ?? autoRefId(characterId, v.id),
+        characterId,
+        slot: v.slot,
+        assetId: take.assetId,
+        label: v.label,
+        metadata: {
+          ...(v.slot === "additional" ? { view: v.id } : {}),
+          source: "generated",
+          attemptId: take.attemptId,
+          addedBy: "auto",
+        },
+        locked: false,
+      });
+    } catch (err) {
+      // the slot was filled a moment ago by something else (the creator, another request): it is not empty any more,
+      // so there is nothing to add here
+      if ((err as { code?: string }).code !== UNIQUE_VIOLATION) throw err;
+      continue;
+    }
     filled.push(v.id);
     if (v.canonical && !canonicalRef?.locked) {
       const ref: IdentityRef = {
-        id: canonicalRef?.id ?? randomUUID(),
+        id: canonicalRef?.id ?? autoRefId(characterId, "canonical"),
         characterId,
         slot: "additional",
         assetId: take.assetId,
@@ -112,7 +135,7 @@ export async function syncCanonicalToFront(data: ProjectData, characterId: strin
   await (
     await getRepo()
   ).upsert(data.project.id, "identityRefs", {
-    id: canonicalRef?.id ?? randomUUID(),
+    id: canonicalRef?.id ?? autoRefId(characterId, "canonical"),
     characterId,
     slot: "additional",
     assetId: front.asset.id,
