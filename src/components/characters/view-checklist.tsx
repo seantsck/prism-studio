@@ -70,7 +70,7 @@ export interface ViewEngine {
 }
 
 /** Views the creator confirmed that have not started yet: the project had no free slot for them. */
-interface Waiting {
+export interface Waiting {
   batch: string;
   /** the engine they were confirmed with */
   model: string;
@@ -81,10 +81,10 @@ interface Waiting {
   afterLeft?: string;
 }
 
-const storeKey = (characterId: string) => `prism-reference-views-waiting:${characterId}`;
-function readWaiting(characterId: string): Waiting | null {
+export const viewsWaitingKey = (characterId: string) => `prism-reference-views-waiting:${characterId}`;
+export function readWaiting(characterId: string): Waiting | null {
   try {
-    const raw = sessionStorage.getItem(storeKey(characterId));
+    const raw = sessionStorage.getItem(viewsWaitingKey(characterId));
     const w = raw ? (JSON.parse(raw) as Waiting) : null;
     return w &&
       typeof w.batch === "string" &&
@@ -97,10 +97,10 @@ function readWaiting(characterId: string): Waiting | null {
     return null;
   }
 }
-function writeWaiting(characterId: string, w: Waiting | null) {
+export function writeWaiting(characterId: string, w: Waiting | null) {
   try {
-    if (w && w.items.length) sessionStorage.setItem(storeKey(characterId), JSON.stringify(w));
-    else sessionStorage.removeItem(storeKey(characterId));
+    if (w && w.items.length) sessionStorage.setItem(viewsWaitingKey(characterId), JSON.stringify(w));
+    else sessionStorage.removeItem(viewsWaitingKey(characterId));
   } catch {
     /* storage unavailable: the waiting views live only in this page */
   }

@@ -1,17 +1,105 @@
 import Link from "next/link";
 import { Badge, Button, Field, PageHeader, Panel } from "@/components/ui";
 import { saveCharacter } from "@/server/actions";
-import { requireProject } from "@/server/repo";
+import { requireProject, requireProjectFresh } from "@/server/repo";
 import { ActionForm } from "@/components/action-form";
 import { LibraryPanel } from "@/components/characters/library";
 import { loadLibrary } from "@/server/character-library";
+import { AllCharactersPanel, type AllCharactersItem } from "@/components/characters/all-characters-panel";
+import { isCharacterRequest, partSizeOf } from "@/domain/character-ai";
+import type { WritingProposal } from "@/data/writing-repository";
+import { autoAddMadeViews, syncCanonicalToFront } from "@/server/auto-add-views";
+import { characterViewsState } from "@/server/character-set";
+import { getGenerationConfig, getGenerationRepo } from "@/server/generation";
+import { quoteReferenceViews, SUGGESTED_VIEWS_MODEL } from "@/server/reference-views";
+import { studioModels } from "@/server/reference-studio";
+import { quoteCharacterFill } from "@/server/series-start";
+import { autoFillCharacter } from "@/server/sheet-autofill";
+import { getWritingRepo } from "@/server/story";
 
 export const dynamic = "force-dynamic";
 
 export default async function CharactersPage({ params }: { params: Promise<{ project: string }> }) {
   const { project: slug } = await params;
-  const data = await requireProject(slug);
+  let data = await requireProject(slug);
   const library = await loadLibrary();
+  const inStory = data.project.purpose !== "library";
+
+  // the all-characters step: each Character's description from Prism and the reference views its part needs
+  let all: {
+    items: AllCharactersItem[];
+    engines: Array<{ value: string; label: string; paid: boolean; test: boolean }>;
+  } | null = null;
+  if (inStory) {
+    const cast = () => data.characters.filter((c) => !c.trashedAt);
+    // finished views go into their empty slots, and Prism's answers fill each sheet's empty fields, as on each page
+    let changed = false;
+    for (const c of cast()) {
+      if ((await autoAddMadeViews(data, c.id)).length) changed = true;
+      if (await syncCanonicalToFront(data, c.id)) changed = true;
+    }
+    if (changed) data = await requireProjectFresh(slug);
+    // the newest "Fill in with Prism" request per Character (kept with Episode 1), until it is applied or discarded
+    const latest = new Map<string, WritingProposal>();
+    const firstEpisode = [...data.episodes].sort((a, b) => a.number - b.number)[0];
+    if (firstEpisode) {
+      const writing = await getWritingRepo();
+      for (const s of await writing.listSessions(data.project.id, firstEpisode.id))
+        for (const p of await writing.listProposals(data.project.id, s.id))
+          for (const c of cast())
+            if (isCharacterRequest(p.instruction, c.id) && p.createdAt > (latest.get(c.id)?.createdAt ?? ""))
+              latest.set(c.id, p);
+    }
+    const open = (id: string) => {
+      const p = latest.get(id);
+      return p && p.status !== "rejected" && p.status !== "accepted" ? p : null;
+    };
+    let filled = false;
+    const closed = new Set<string>();
+    for (const c of cast()) {
+      const auto = await autoFillCharacter(data, c, open(c.id));
+      if (auto.filled.length) filled = true;
+      if (auto.proposalDone) closed.add(c.id);
+    }
+    if (filled) data = await requireProjectFresh(slug);
+    const engines = studioModels()
+      .models.filter((m) => m.available && (m.images || m.text))
+      .map((m) => ({ value: m.value, label: m.label, paid: m.paid, test: m.test }));
+    const generation = await getGenerationRepo({ startInlineWorker: false });
+    const items: AllCharactersItem[] = [];
+    for (const c of cast()) {
+      const attempts = await generation.listSubjectImageAttempts({ kind: "character", characterId: c.id });
+      const views = characterViewsState(data, c, attempts);
+      const missing = views.filter((v) => v.needed && !v.picture && !v.making);
+      // each missing view's price with each engine (only for a Character with something to make)
+      const prices: Record<string, Record<string, number | null>> = {};
+      if (missing.length) {
+        const done = new Set(views.filter((v) => v.picture || v.making).map((v) => v.id));
+        for (const e of engines) {
+          const q = await quoteReferenceViews(data, c, done, null, e.value);
+          prices[e.value] = Object.fromEntries(q.views.map((v) => [v.id, v.costUsd]));
+        }
+      }
+      const request = closed.has(c.id) ? null : open(c.id);
+      const fill = quoteCharacterFill(data, c.id, undefined, { size: partSizeOf(c) });
+      items.push({
+        id: c.id,
+        name: c.name,
+        size: partSizeOf(c),
+        described: !!(c.physicalDescription.trim() || c.description.trim()),
+        describing: !!request && (request.status === "queued" || request.status === "running"),
+        fillUsd: fill.ok ? (fill.paid ? fill.usd : 0) : null,
+        fillWriter: fill.ok ? { model: fill.model, label: fill.label, paid: fill.paid } : null,
+        views: views.filter((v) => v.needed || v.picture || v.making),
+        missing: missing.map((v) => ({ id: v.id, label: v.label })),
+        prices,
+      });
+    }
+    all = { items, engines };
+  }
+  const activeInProject = inStory
+    ? (await (await getGenerationRepo()).listActiveProjectJobs(data.project.id)).length
+    : 0;
 
   return (
     <div>
@@ -28,6 +116,20 @@ export default async function CharactersPage({ params }: { params: Promise<{ pro
       )}
       <div className="grid gap-6 p-6 lg:grid-cols-[1fr_320px]">
         <div className="space-y-2">
+          {all && all.items.length ? (
+            <Panel title="All characters: descriptions and pictures" className="mb-2">
+              <div className="p-3" id="all-characters">
+                <AllCharactersPanel
+                  slug={slug}
+                  items={all.items}
+                  engines={all.engines}
+                  suggested={SUGGESTED_VIEWS_MODEL}
+                  atOnce={getGenerationConfig().limits.maxActivePerProject}
+                  activeInProject={activeInProject}
+                />
+              </div>
+            </Panel>
+          ) : null}
           {data.characters.map((c) => {
             const looks = data.looks.filter((l) => l.characterId === c.id);
             const voices = data.voiceProfiles.filter((v) => v.characterId === c.id);

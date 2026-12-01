@@ -162,3 +162,50 @@ export async function fillCharacter(form: FormData): Promise<ActionResult> {
 export async function reviewCharacterFill(form: FormData): Promise<ActionResult> {
   return runAction(() => reviewCharacterFill_impl(form), { name: "reviewCharacterFill" });
 }
+
+/**
+ * Fill in every Character the creator chose with Prism in one go, each exactly like its own "Fill in with Prism" (for
+ * its size of part): priced again here, and the confirmed total must cover them all, or none starts. Each answer fills
+ * its Character's empty fields when it arrives (as one fill does).
+ */
+async function fillCharacters_impl(form: FormData) {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const ids = [...new Set(form.getAll("characterId").map(String))];
+  const chosen = data.characters.filter((c) => ids.includes(c.id) && !c.trashedAt);
+  if (chosen.length === 0) throw new UserFacingError("Choose the characters to fill in.");
+  const model = str(form, "model");
+  const quotes = chosen.map((c) => quoteCharacterFill(data, c.id, model, { size: partSizeOf(c) }));
+  const refused = quotes.find((q) => !q.ok);
+  if (refused && !refused.ok) throw new UserFacingError(refused.reason);
+  const total = quotes.reduce((s, q) => s + (q.ok && q.paid ? q.usd : 0), 0);
+  if (total > 0) {
+    const c = Number(str(form, "confirmedTotalUsd"));
+    if (!str(form, "confirmedTotalUsd") || !Number.isFinite(c) || c + 1e-9 < total)
+      throw new UserFacingError(
+        "The price changed. Reload the page to see it, then try again. Nothing was started.",
+      );
+  }
+  let started = 0;
+  for (const c of chosen) {
+    const f = new FormData();
+    f.set("projectSlug", slug);
+    f.set("characterId", c.id);
+    f.set("model", model);
+    const loaded = await load(f);
+    const q = quoteCharacterFill(loaded.data, loaded.character.id, model, {
+      size: partSizeOf(loaded.character),
+    });
+    if (q.ok && q.paid) f.set("confirmedTotalUsd", q.usd.toFixed(4));
+    await queue(loaded.data, slug, loaded.character, { size: partSizeOf(loaded.character) }, f);
+    started++;
+  }
+  return {
+    ok: true as const,
+    message: `Prism is filling in ${started} character${started === 1 ? "" : "s"}…`,
+  };
+}
+
+export async function fillCharacters(form: FormData): Promise<ActionResult> {
+  return runAction(() => fillCharacters_impl(form), { name: "fillCharacters" });
+}
