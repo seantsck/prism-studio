@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { CandidateError } from "@/data/candidates-repository";
 import { isOffered } from "@/domain/generation/models/offered";
 import { userPrice } from "@/domain/pricing/user-price";
+import { planStandInSwap } from "@/domain/shot-stand-in";
 import {
   episodeShots,
   framedShotIds,
@@ -73,6 +74,48 @@ async function readyEpisodeScene_impl(form: FormData): Promise<ActionResult> {
 
 export async function readyEpisodeScene(form: FormData): Promise<ActionResult> {
   return runAction(() => readyEpisodeScene_impl(form), { name: "readyEpisodeScene" });
+}
+
+/**
+ * Someone in the Episode's Shots has no outfit (Look), so those Shots cannot be drawn: the Character chosen is put in
+ * them instead, in the Look each Scene calls for, or (`takeOut`) the person is taken out of them. One request for all
+ * of that person's Shots; free; planned again here from the project as it is now (src/domain/shot-stand-in.ts), so the
+ * browser only names the two Characters. A locked Shot, a Shot that has its picture and a Shot whose picture is being
+ * made are left as they are.
+ */
+async function swapShotPerson_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  await requireUser();
+  const data = await requireProjectFresh(slug);
+  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  if (!episode) throw new UserFacingError("Choose one of this project's Episodes.");
+  const takeOut = str(form, "takeOut") === "1";
+  const instead = str(form, "replacementId");
+  if (!takeOut && !instead) throw new UserFacingError("Choose who is in these shots instead.");
+  const making = new Set(
+    episodeShots(data, episode.id)
+      .filter((s) => pictureTries(data, s.id).some((a) => a.status === "queued" || a.status === "running"))
+      .map((s) => s.id),
+  );
+  const plan = planStandInSwap(data, episode.id, str(form, "characterId"), takeOut ? null : instead, {
+    skip: making,
+  });
+  if (!plan.ok) throw new UserFacingError(plan.reason);
+  const repo = await getRepo();
+  // the lock first, as the details step does: a Shot is only ever left with what it is drawn from already locked
+  for (const look of plan.looks) await repo.upsert(data.project.id, "looks", look);
+  const at = now();
+  await repo.upsertMany(
+    data.project.id,
+    "shots",
+    plan.shots.map((s) => ({ ...s, updatedAt: at })),
+  );
+  refresh(slug);
+  return { ok: true, message: plan.message };
+}
+
+export async function swapShotPerson(form: FormData): Promise<ActionResult> {
+  return runAction(() => swapShotPerson_impl(form), { name: "swapShotPerson" });
 }
 
 /** What starting Shot pictures says: which started, which wait for a free slot, and which could not be made. */

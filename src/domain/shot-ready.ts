@@ -44,6 +44,23 @@ export function nameList(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** The names of the people in a Shot, in the order they are assigned (someone no longer in the project has none). */
+export const castNames = (
+  data: Pick<ProjectData, "characters">,
+  cast: ReadonlyArray<{ characterId: string }>,
+): string[] =>
+  cast.map((c) => data.characters.find((x) => x.id === c.characterId)?.name).filter((x): x is string => !!x);
+
+/**
+ * The blocking the details step writes for a Shot that says none: who is in frame, placed as the plan's framing
+ * sentence already describes them. Kept in one place so a later change of who is in the Shot can tell this sentence
+ * from one the creator wrote, and write it again for the new people (src/domain/shot-stand-in.ts).
+ */
+export function castBlocking(names: readonly string[], hasFraming: boolean): string {
+  const who = nameList(names) || "Everyone";
+  return hasFraming ? `${who} in frame, placed as the framing describes.` : `${who} in frame.`;
+}
+
 export interface EpisodeReadyPlan {
   /** the Shots that change (whole records, ready to save) */
   shots: Shot[];
@@ -122,13 +139,7 @@ export function planEpisodeReady(
         changed = true;
       }
       if (shot.characters.length > 0 && !filled(spatial.subjectBlocking) && spatial.marks.length === 0) {
-        const names = shot.characters
-          .map((c) => data.characters.find((x) => x.id === c.characterId)?.name)
-          .filter((x): x is string => !!x);
-        const who = nameList(names) || "Everyone";
-        spatial.subjectBlocking = filled(composition.framing)
-          ? `${who} in frame, placed as the framing describes.`
-          : `${who} in frame.`;
+        spatial.subjectBlocking = castBlocking(castNames(data, shot.characters), filled(composition.framing));
         counts.blocking++;
         changed = true;
       }
@@ -168,12 +179,16 @@ export function planEpisodeReady(
       .map((l) => ({ ...l, locked: true })),
     counts,
   };
-  counts.outdated = outdatedByLocks(data, plan, framed);
+  counts.outdated = picturesOutdatedByLocks(data, plan, framed);
   return plan;
 }
 
 /** Shots, in any Episode, whose picture is up to date now and would not be once the plan's locks are set. */
-function outdatedByLocks(data: ProjectData, plan: EpisodeReadyPlan, framed: ReadonlySet<string>): number {
+export function picturesOutdatedByLocks(
+  data: ProjectData,
+  plan: Pick<EpisodeReadyPlan, "shots" | "looks" | "locations">,
+  framed: ReadonlySet<string> = framedShotIds(data),
+): number {
   if (plan.looks.length + plan.locations.length === 0 || framed.size === 0) return 0;
   const looks = new Set(plan.looks.map((l) => l.id));
   const locations = new Set(plan.locations.map((l) => l.id));

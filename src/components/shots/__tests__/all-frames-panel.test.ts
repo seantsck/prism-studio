@@ -1,7 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { EpisodeFrameShot, EpisodeFramesState } from "@/server/episode-frames";
+import type { EpisodeFrameShot, EpisodeFramesState, OutfitFix } from "@/server/episode-frames";
 
 /**
  * Pictures for every shot, as the page first shows it (markup only: nothing runs, the server actions are stubbed).
@@ -15,7 +15,11 @@ vi.mock("next/link", () => ({
     createElement("a", { href, ...rest }, children),
 }));
 vi.mock("@/components/images/refresh-while-active", () => ({ RefreshWhileActive: () => null }));
-vi.mock("@/server/episode-frame-actions", () => ({ makeEpisodeFrames: vi.fn(), readyEpisodeScene: vi.fn() }));
+vi.mock("@/server/episode-frame-actions", () => ({
+  makeEpisodeFrames: vi.fn(),
+  readyEpisodeScene: vi.fn(),
+  swapShotPerson: vi.fn(),
+}));
 
 const { AllFramesPanel } = await import("../all-frames-panel");
 
@@ -71,6 +75,7 @@ const state = (over: Partial<EpisodeFramesState> = {}): EpisodeFramesState => ({
     [PAID]: { limit: 16, takesPlaces: true, shotIds: [] },
     [TEST]: { limit: 0, takesPlaces: false, shotIds: ["shot-1A", "shot-1B", "shot-2A", "shot-2B"] },
   },
+  outfitFixes: [],
   atOnce: 3,
   activeInProject: 0,
   ...over,
@@ -174,5 +179,105 @@ describe("pictures for every shot: what is said before anything is made", () => 
     expect(before).not.toContain('data-testid="all-frames-no-place"');
     // one scene only: there is nothing to tick all of
     expect(before).not.toContain('data-testid="all-frames-pick-all"');
+  });
+});
+
+describe("pictures for every shot: someone in the shots has no outfit", () => {
+  const WHY = "Coach has no outfit (look) yet";
+  /** Scene 1's two shots cannot be drawn: Coach, who has no outfit, is in both. */
+  const blocked = (fix: Partial<OutfitFix> | null, codes: string[] = ["1A", "1B"]) =>
+    state({
+      scenes: [
+        {
+          id: "s1",
+          number: "1",
+          heading: "INT. RIVAL GYM - EVENING",
+          outdoors: false,
+          shots: [
+            shot("1A", { blockers: [WHY] }),
+            shot("1B", codes.includes("1B") ? { blockers: [WHY] } : {}),
+          ],
+        },
+        state().scenes[1]!,
+      ],
+      outfitFixes: fix
+        ? [
+            {
+              characterId: "c-coach",
+              name: "Coach",
+              shots: codes.map((code) => ({ id: `shot-${code}`, code })),
+              alone: 0,
+              lines: 0,
+              choices: [
+                {
+                  id: "c-nakamura",
+                  name: "Coach Nakamura",
+                  wears: "Rival-school coaching tracksuit",
+                  locks: true,
+                },
+                { id: "c-sato", name: "Coach Sato", wears: null, locks: false },
+              ],
+              suggested: { id: "c-nakamura", why: "Coach Nakamura speaks in other scenes at Rival Gym" },
+              ...fix,
+            },
+          ]
+        : [],
+    });
+  /** The choices of the one list of who could be there instead, as shown (the chosen one marked). */
+  const choices = (markup: string) =>
+    [...markup.matchAll(/<option value="([^"]*)"( selected="")?>(.*?)<\/option>/g)]
+      .filter((m) => /^(|c-.*|nobody)$/.test(m[1]!))
+      .map((m) => `${m[2] ? "> " : ""}${m[3]!.replace(/<!-- -->/g, "")}`);
+
+  it("offers one press that puts the suggested person in those shots, and says why and what they wear", () => {
+    const page = html(blocked({}));
+    expect(said(page, "all-frames-blocked")).toBe(`2 shots can't be drawn yet.${WHY}: 1A, 1B`);
+    expect(said(page, "all-frames-fix-go")).toBe("Put Coach Nakamura in these 2 shots instead · free");
+    expect(page).toMatch(/Who is Coach in 1A and 1B\?/);
+    expect(choices(page)).toEqual(["> Coach Nakamura (suggested)", "Coach Sato", "Nobody: take Coach out"]);
+    expect(said(page, "all-frames-fix-why")).toBe(
+      "Suggested because Coach Nakamura speaks in other scenes at Rival Gym. Coach Nakamura wears “Rival-school coaching tracksuit” there. Nothing else in the shots changes. If Coach is not one of these people, give Coach an outfit on Looks instead.",
+    );
+    // the way to give Coach an outfit instead is still one click away
+    expect(page).toContain('href="/projects/p/looks"');
+    // the shots that can be drawn are still priced: 2A alone ($0.0248 × 3, in whole cents)
+    expect(said(page, "all-frames-make")).toBe("Make 1 picture · $0.08");
+  });
+
+  it("asks who it is when nothing points at one person: nothing can be pressed until someone is chosen", () => {
+    const page = html(blocked({ suggested: null }, ["1A"]));
+    expect(page).toMatch(/Who is Coach in 1A\?/);
+    expect(choices(page)).toEqual(["> Choose…", "Coach Nakamura", "Coach Sato", "Nobody: take Coach out"]);
+    expect(said(page, "all-frames-fix-go")).toBe("Choose who it is first");
+    expect(page).toMatch(/<button[^>]*disabled=""[^>]*data-testid="all-frames-fix-go"/);
+    expect(said(page, "all-frames-fix-why")).toBe(
+      "Nothing else in the shot changes. If Coach is not one of these people, give Coach an outfit on Looks instead.",
+    );
+  });
+
+  it("without anything to press here (a locked shot, another kind of reason) it says to settle it on the shot", () => {
+    // nobody to offer: the hint to Looks stays beside the reason
+    const none = html(blocked(null));
+    expect(said(none, "all-frames-blocked")).toBe(
+      `2 shots can't be drawn yet. Open a shot to fix it, then come back.${WHY}: 1A, 1B (give them one on Looks, or change who is in the shot)`,
+    );
+    expect(none).not.toContain('data-testid="all-frames-fixes"');
+    // a reason of another kind beside it is still settled on the shot
+    const mixed = html({
+      ...blocked({}, ["1A"]),
+      scenes: [
+        {
+          id: "s1",
+          number: "1",
+          heading: "INT. RIVAL GYM - EVENING",
+          outdoors: false,
+          shots: [shot("1A", { blockers: [WHY] }), shot("1B", { blockers: ["No location chosen"] })],
+        },
+      ],
+    });
+    expect(said(mixed, "all-frames-blocked")).toBe(
+      `2 shots can't be drawn yet. Open a shot to fix it, then come back.${WHY}: 1ANo location chosen: 1B`,
+    );
+    expect(said(mixed, "all-frames-fix-go")).toBe("Put Coach Nakamura in this shot instead · free");
   });
 });

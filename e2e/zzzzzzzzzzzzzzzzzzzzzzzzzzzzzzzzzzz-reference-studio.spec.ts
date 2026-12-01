@@ -4239,3 +4239,158 @@ test("ZZL: every shot of an episode gets its picture: the details a picture need
   await expect(page.getByTestId("prep-step").nth(4)).toHaveAttribute("data-done", "true");
   await expect(page.locator("#prep-5")).not.toHaveAttribute("open", "");
 });
+
+test("ZZM: someone in the shots has no outfit: one press puts the person the story means in those shots, and they can be drawn", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // a series of its own. The first scene's action speaks of "the coach"; Coach Ida, who has that part, only speaks in
+  // the second scene, in the same hall.
+  await page.goto("/");
+  await page.getByTestId("new-series-title").fill("Stand In");
+  await page.locator("#premise").fill("A point guard and the coach who will not let her coast.");
+  await page.getByTestId("new-series-create").click();
+  await expect(page).toHaveURL(/\/projects\/stand-in\/start/, { timeout: 30_000 });
+  const base = "/projects/stand-in";
+  await page.goto(`${base}/episodes/ep-1/script`);
+  await page
+    .locator('textarea[name="scriptText"]')
+    .fill(
+      [
+        "INT. TEST GAMES HALL - DAY",
+        "",
+        "Kaede looks to the coach, then ties her shoes at the baseline.",
+        "",
+        "KAEDE MORI",
+        "Ready when you are.",
+        "",
+        "INT. TEST GAMES HALL - NIGHT",
+        "",
+        "COACH IDA",
+        "Lights out in five.",
+        "",
+        "KAEDE MORI",
+        "One more set.",
+        "",
+      ].join("\n"),
+    );
+  await page.getByRole("button", { name: "Save & sync structure" }).click();
+  await expect(page.getByText("Saved").first()).toBeVisible({ timeout: 30_000 });
+  await page.goto(`${base}/prepare?ep=ep-1`);
+  for (const [key, name] of [
+    ["KAEDE MORI", "Kaede Mori"],
+    ["COACH IDA", "Coach Ida"],
+  ] as const) {
+    const person = page.locator(`[data-testid="prep-person"][data-key="${key}"]`);
+    await person.getByTestId("prep-person-choice").selectOption("new");
+    await person.getByTestId("prep-person-name").fill(name);
+  }
+  await page.getByTestId("prep-apply").click();
+  await expect(page.getByTestId("prep-done")).toHaveText(/2 scenes placed and 3 lines linked/, {
+    timeout: 30_000,
+  });
+  await page.goto(`${base}/looks`);
+  page.once("dialog", (d) => void d.accept());
+  await page.getByTestId("all-looks-plan-go").click();
+  const looks = page.getByTestId("all-looks-review");
+  await expect(looks).toBeVisible({ timeout: 90_000 });
+  await looks.getByTestId("all-looks-apply").click();
+  await expect(page.getByTestId("all-looks-applied")).toContainText("Created 4 looks for 2 characters", {
+    timeout: 30_000,
+  });
+  // an old part nobody dressed: a Character called "Coach", with no look and no lines
+  await page.goto(`${base}/characters`);
+  const fresh = page.locator("form", { has: page.getByRole("button", { name: "Create" }) });
+  await fresh.locator('input[name="name"]').fill("Coach");
+  await fresh.locator('input[name="role"]').fill("The team's coach");
+  await fresh.getByRole("button", { name: "Create" }).click();
+  // (a new Character opens on its own page)
+  await expect(page).toHaveURL(/\/projects\/stand-in\/characters\/[0-9a-f-]{36}/, { timeout: 30_000 });
+
+  // the shots: the plan reads "the coach" in the first scene's action as that Character, so it is in its shots
+  await page.goto(`${base}/episodes/ep-1/shots`);
+  const shots = page.getByTestId("all-shots");
+  page.once("dialog", (d) => void d.accept());
+  await shots.getByTestId("all-shots-plan").click();
+  const scene = (n: number) => shots.locator(`[data-testid="all-shots-scene"][data-scene="${n}"]`);
+  await expect(scene(1)).toHaveAttribute("data-status", "planned", { timeout: 120_000 });
+  await expect(scene(2)).toHaveAttribute("data-status", "planned", { timeout: 120_000 });
+  await shots.getByTestId("all-shots-create").click();
+  await shots.getByTestId("all-shots-confirm").getByTestId("all-shots-yes").click();
+  await expect(shots.getByTestId("all-shots-done")).toHaveText(/^Created \d+ shots in 2 scenes\.$/, {
+    timeout: 60_000,
+  });
+
+  // the pictures step: once the details are filled in, the shots with the Coach in them cannot be drawn
+  await page.goto(`${base}/episodes/ep-1/shots`);
+  const panel = page.getByTestId("all-frames");
+  const ask = panel.getByTestId("all-frames-confirm");
+  await panel.getByTestId("all-frames-fill").click();
+  await ask.getByTestId("all-frames-yes").click();
+  await expect(panel.getByTestId("all-frames-details-done")).toBeVisible({ timeout: 60_000 });
+  const blocked = panel.getByTestId("all-frames-blocked");
+  await expect(blocked).toContainText("2 shots can't be drawn yet.");
+  await expect(blocked).not.toContainText("Open a shot to fix it");
+  await expect(blocked.getByTestId("all-frames-reason")).toHaveText("Coach has no outfit (look) yet: 1A, 1C");
+  const inState = (state: string) => panel.locator(`[data-testid="all-frames-shot"][data-state="${state}"]`);
+  await expect(inState("blocked")).toHaveCount(2);
+
+  // who it probably is, why, and what one press does
+  const fix = panel.locator('[data-testid="all-frames-fix"][data-person="Coach"]');
+  await expect(fix).toContainText("Who is Coach in 1A and 1C?");
+  const who = fix.getByTestId("all-frames-fix-who");
+  await expect(who.locator("option")).toHaveText([
+    "Coach Ida (suggested)",
+    "Kaede Mori",
+    "Nobody: take Coach out",
+  ]);
+  await expect(who.locator("option:checked")).toHaveText("Coach Ida (suggested)");
+  const go = fix.getByTestId("all-frames-fix-go");
+  await expect(go).toHaveText("Put Coach Ida in these 2 shots instead · free");
+  await expect(fix.getByTestId("all-frames-fix-why")).toHaveText(
+    /^Suggested because Coach Ida speaks in other scenes at Test Games Hall\. Coach Ida wears “.+” there\. Nothing else in the shots changes\. If Coach is not one of these people, give Coach an outfit on Looks instead\.$/,
+  );
+  // the other ways out are one choice away
+  await who.selectOption({ label: "Nobody: take Coach out" });
+  await expect(go).toHaveText("Take Coach out of these 2 shots · free");
+  await go.click();
+  // (one of the two shots is the Coach alone: taking him out would leave an empty frame, and that is said first)
+  await expect(ask).toContainText("Take Coach out of 1A and 1C? 1 of them will then have nobody in frame.");
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(inState("blocked")).toHaveCount(2);
+
+  // one press, one question, done
+  await who.selectOption({ label: "Coach Ida (suggested)" });
+  await go.click();
+  await expect(ask).toContainText(
+    /^Put Coach Ida in 1A and 1C instead of Coach\? Coach Ida wears ".+" there/,
+  );
+  await expect(ask).toContainText("Free. Nothing else in these shots changes.");
+  await ask.getByTestId("all-frames-yes").click();
+  await expect(panel.getByTestId("all-frames-fixed")).toHaveText(
+    "Coach Ida is now in 1A and 1C instead of Coach.",
+    { timeout: 30_000 },
+  );
+  await expect(blocked).toHaveCount(0);
+  await expect(panel.getByTestId("all-frames-fixes")).toHaveCount(0);
+  await expect(inState("blocked")).toHaveCount(0);
+  await expect(inState("details")).toHaveCount(0);
+  await expect(panel.getByTestId("all-frames-details-done")).toBeVisible();
+
+  // every shot can now be made (with the free test engine here), the two that were held back included
+  const total = await panel.getByTestId("all-frames-shot").count();
+  await panel.getByTestId("all-frames-engine").selectOption("mock/mock-image-1");
+  await panel.getByTestId("all-frames-with-lines").check();
+  await expect(panel.getByTestId("all-frames-make")).toHaveText(`Make ${total} pictures · free`);
+
+  // on the shot itself: Coach Ida is in frame, dressed; the Coach is not
+  await panel.locator('[data-testid="all-frames-shot"][data-shot="1C"]').click();
+  await expect(page).toHaveURL(/\/projects\/stand-in\/episodes\/ep-1\/shots\/[^/]+/, { timeout: 30_000 });
+  const cast = page.locator('div[class*="p-2.5"]', {
+    has: page.locator('input[name="characterId"]:checked'),
+  });
+  await expect(cast).toHaveCount(1);
+  await expect(cast).toContainText("Coach Ida");
+  await expect(cast.locator('select[name^="look:"] option:checked')).toHaveText(/^Test .+ 🔒$/);
+});

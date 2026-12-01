@@ -7,7 +7,7 @@ import { MemoryRepository } from "@/data/memory-repository";
 import { GenerationSubmitError } from "@/data/generation-repository";
 import { isProductionFrameAttempt } from "@/domain/generation/schemas";
 import { userPrice } from "@/domain/pricing/user-price";
-import type { Asset, ProjectData, Shot } from "@/domain/schemas";
+import type { Asset, Character, ProjectData, Shot } from "@/domain/schemas";
 import { INDOOR_WEATHER, STILL_CAMERA } from "@/domain/shot-ready";
 import { planCandidateSet, submitCandidateSet } from "@/generation/candidate-set";
 import { readGenerationConfig } from "@/generation/config";
@@ -77,7 +77,12 @@ vi.mock("@/server/storage", () => ({
   checksum: (b: Uint8Array) => createHash("sha256").update(b).digest("hex"),
 }));
 
-import { makeEpisodeFrames, readyEpisodeScene, type EpisodeFramesResult } from "../episode-frame-actions";
+import {
+  makeEpisodeFrames,
+  readyEpisodeScene,
+  swapShotPerson,
+  type EpisodeFramesResult,
+} from "../episode-frame-actions";
 import { autoUseShotPictures, episodeFramesState, episodeFramesStateOrNull } from "../episode-frames";
 
 const SLUG = "ojousama";
@@ -779,5 +784,238 @@ describe("the repository's refusal keeps its reason", () => {
       expect.objectContaining({ code: "project_busy", error: expect.stringMatching(/already has 1 active/) }),
     ]);
     expect(new GenerationSubmitError("throttled", "x").code).toBe("throttled");
+  });
+});
+
+describe("someone in the Shots has no outfit: one press puts the right person there", () => {
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  /**
+   * The dinner's "Waiter" (no Look at all) is put in 4B and 4C as a shot plan does. Waiter Kenji has an open Look and
+   * speaks in scene 6, in the same restaurant; Waiter Abe has no Look either.
+   */
+  async function dinner() {
+    const data = await load();
+    const person = (n: number, name: string): Character => ({
+      ...data.characters[0]!,
+      id: id(n),
+      name,
+      role: "",
+      continuityRules: [],
+    });
+    const waiter = person(901, "Waiter");
+    const kenji = person(902, "Waiter Kenji");
+    const abe = person(903, "Waiter Abe");
+    for (const c of [waiter, kenji, abe]) await repo.upsert(data.project.id, "characters", c);
+    await repo.upsert(data.project.id, "looks", {
+      ...data.looks[0]!,
+      id: id(911),
+      characterId: kenji.id,
+      name: "Service uniform",
+      referenceAssetIds: [],
+      locked: false,
+    });
+    await repo.upsert(data.project.id, "dialogueLines", {
+      ...data.dialogueLines[0]!,
+      id: id(921),
+      sceneId: data.scenes.find((s) => s.sceneNumber === "6")!.id,
+      characterId: kenji.id,
+      speakerLabel: "WAITER KENJI",
+    });
+    for (const code of ["4B", "4C"]) {
+      const s = byCode(data, code);
+      const characters = [...s.characters, { ...s.characters[0]!, characterId: waiter.id, lookId: null }];
+      await repo.upsert(data.project.id, "shots", {
+        ...s,
+        characters,
+        continuity: { ...s.continuity, characterCount: characters.length },
+      });
+    }
+    return { waiter, kenji, abe };
+  }
+  const swap = async (fields: Record<string, string>) =>
+    swapShotPerson(form({ episodeId: episodeOf(await load()).id, ...fields }));
+  const castOf = (data: ProjectData, code: string) =>
+    byCode(data, code).characters.map(
+      (c) =>
+        `${data.characters.find((x) => x.id === c.characterId)!.name}:${
+          data.looks.find((l) => l.id === c.lookId)?.name ?? "-"
+        }`,
+    );
+
+  it("the step says who it is, who it probably is and what a press would do, before anything is changed", async () => {
+    const { waiter, kenji } = await dinner();
+    const before = await load();
+    const { state } = await page();
+    const blocked = shotsOf(state).filter((s) => s.blockers.length);
+    expect(blocked.map((s) => [s.code, s.blockers])).toEqual([
+      ["4B", ["Waiter has no outfit (look) yet"]],
+      ["4C", ["Waiter has no outfit (look) yet"]],
+    ]);
+    expect(state.outfitFixes).toEqual([
+      {
+        characterId: waiter.id,
+        name: "Waiter",
+        shots: [
+          { id: byCode(before, "4B").id, code: "4B" },
+          { id: byCode(before, "4C").id, code: "4C" },
+        ],
+        alone: 0,
+        lines: 0,
+        // Waiter Abe has no Look either and is not offered; everyone offered comes with what they would wear
+        choices: [
+          { id: kenji.id, name: "Waiter Kenji", wears: "Service uniform", locks: true },
+          expect.objectContaining({ name: "Yumeko", wears: "Episode 1 — Formal Black", locks: false }),
+          expect.objectContaining({ name: "Takumi", wears: "Episode 1 — Navy Dinner Suit" }),
+          expect.objectContaining({ name: "Sean", wears: "Episode 1 — Charcoal Suit", locks: false }),
+        ],
+        suggested: { id: kenji.id, why: "Waiter Kenji speaks in other scenes at Sky-View Restaurant" },
+      },
+    ]);
+    // nothing was written by looking
+    expect(await load()).toEqual(before);
+  });
+
+  it("puts the one chosen in those Shots, locks the outfit they wear there, and the Shots are then drawn like any other", async () => {
+    const { waiter, kenji } = await dinner();
+    await getReady();
+    const before = await load();
+    // the details step wrote who is in frame, naming the stand-in
+    expect(byCode(before, "4C").spatial.subjectBlocking).toBe(
+      "Yumeko and Waiter in frame, placed as the framing describes.",
+    );
+    expect((await page()).state.outfitFixes.map((f) => [f.name, f.shots.length])).toEqual([["Waiter", 2]]);
+
+    expect(await swap({ characterId: waiter.id, replacementId: kenji.id })).toEqual({
+      ok: true,
+      message: "Waiter Kenji is now in 4B and 4C instead of Waiter.",
+    });
+    const after = await load();
+    expect(castOf(after, "4B")).toEqual([
+      "Takumi:Episode 1 — Navy Dinner Suit",
+      "Waiter Kenji:Service uniform",
+    ]);
+    expect(castOf(after, "4C")).toEqual(["Yumeko:Episode 1 — Formal Black", "Waiter Kenji:Service uniform"]);
+    expect(byCode(after, "4C").spatial.subjectBlocking).toBe(
+      "Yumeko and Waiter Kenji in frame, placed as the framing describes.",
+    );
+    expect(after.looks.find((l) => l.name === "Service uniform")!.locked).toBe(true);
+    // written like any other Shot edit: the two Shots' clocks move, and nothing else in the project changed
+    const changed = new Set(["4B", "4C"]);
+    for (const s of after.shots) {
+      const was = before.shots.find((x) => x.id === s.id)!;
+      if (changed.has(s.shotCode)) expect(s.updatedAt > was.updatedAt).toBe(true);
+      else expect(s).toEqual(was);
+    }
+    const sameBut = (d: ProjectData) => ({
+      ...d,
+      shots: null,
+      looks: d.looks.map((l) => ({ ...l, locked: true })),
+    });
+    expect(sameBut(after)).toEqual(sameBut(before));
+
+    // nothing is left to fix or to fill in: both are priced and can be made
+    const { state } = await page();
+    expect(state.outfitFixes).toEqual([]);
+    expect(state.details.sceneIds).toEqual([]);
+    const rows = shotsOf(state).filter((s) => changed.has(s.code));
+    expect(rows.map((s) => [s.code, s.blockers, s.needsDetails])).toEqual([
+      ["4B", [], false],
+      ["4C", [], false],
+    ]);
+    for (const s of rows) expect(state.prices[PAID]![s.id]).toBeGreaterThan(0);
+    const r = await make(
+      FREE,
+      rows.map((s) => s.id),
+    );
+    expect(r.started).toHaveLength(2);
+    await work();
+    const done = shotsOf((await page()).state).filter((s) => changed.has(s.code));
+    expect(done.map((s) => [s.code, !!s.picture, s.outdated])).toEqual([
+      ["4B", true, false],
+      ["4C", true, false],
+    ]);
+    // asked again, there is nobody left to change, and nothing is written
+    const settled = await load();
+    expect(await swap({ characterId: waiter.id, replacementId: kenji.id })).toEqual({
+      ok: false,
+      error: "Nobody in these shots is missing an outfit any more. Reload the page.",
+    });
+    expect(await load()).toEqual(settled);
+  });
+
+  it("takes the person out of those Shots when nobody is to stand there", async () => {
+    const { waiter } = await dinner();
+    await getReady();
+    expect(await swap({ characterId: waiter.id, takeOut: "1" })).toEqual({
+      ok: true,
+      message: "Waiter is no longer in 4B and 4C.",
+    });
+    const after = await load();
+    expect(castOf(after, "4B")).toEqual(["Takumi:Episode 1 — Navy Dinner Suit"]);
+    expect(castOf(after, "4C")).toEqual(["Yumeko:Episode 1 — Formal Black"]);
+    expect(byCode(after, "4C").spatial.subjectBlocking).toBe(
+      "Yumeko in frame, placed as the framing describes.",
+    );
+    expect(["4B", "4C"].map((c) => byCode(after, c).continuity.characterCount)).toEqual([1, 1]);
+    // the Waiter's own Character is untouched: only who is in the Shots changed
+    expect(after.characters.find((c) => c.id === waiter.id)).toBeDefined();
+    const { state } = await page();
+    expect(state.outfitFixes).toEqual([]);
+    expect(shotsOf(state).flatMap((s) => s.blockers)).toEqual([]);
+  });
+
+  it("refuses what cannot be done and writes nothing", async () => {
+    const { waiter, kenji, abe } = await dinner();
+    await getReady();
+    const before = await load();
+    expect(await swap({ characterId: waiter.id })).toEqual({
+      ok: false,
+      error: "Choose who is in these shots instead.",
+    });
+    expect(await swap({ characterId: waiter.id, replacementId: abe.id })).toEqual({
+      ok: false,
+      error: "Waiter Abe has no outfit (look) either: give them one on Looks first, or choose someone else.",
+    });
+    expect(await swap({ characterId: waiter.id, replacementId: id(999) })).toEqual({
+      ok: false,
+      error: "Choose one of this project's characters.",
+    });
+    expect(await swap({ characterId: kenji.id, takeOut: "1" })).toEqual({
+      ok: false,
+      error: "Nobody in these shots is missing an outfit any more. Reload the page.",
+    });
+    expect(
+      await swapShotPerson(form({ episodeId: "nope", characterId: waiter.id, replacementId: kenji.id })),
+    ).toEqual({ ok: false, error: "Choose one of this project's Episodes." });
+    expect(await load()).toEqual(before);
+  });
+
+  it("leaves a Shot whose picture is being made, and a locked Shot, as they are", async () => {
+    const { waiter, kenji } = await dinner();
+    await getReady();
+    let data = await load();
+    // 6A's picture is started, then the Waiter is added to it; 4C is locked
+    expect((await make(FREE, [byCode(data, "6A").id])).started).toHaveLength(1);
+    data = await load();
+    const a = byCode(data, "6A");
+    const characters = [...a.characters, { ...a.characters[0]!, characterId: waiter.id, lookId: null }];
+    await repo.upsert(data.project.id, "shots", {
+      ...a,
+      characters,
+      continuity: { ...a.continuity, characterCount: characters.length },
+    });
+    await repo.upsert(data.project.id, "shots", { ...byCode(data, "4C"), status: "locked" });
+    const { state } = await page();
+    expect(state.outfitFixes.map((f) => [f.name, f.shots.map((s) => s.code)])).toEqual([["Waiter", ["4B"]]]);
+
+    const before = await load();
+    expect(await swap({ characterId: waiter.id, replacementId: kenji.id })).toEqual({
+      ok: true,
+      message: "Waiter Kenji is now in 4B instead of Waiter. 4C is locked and was left as it is.",
+    });
+    const after = await load();
+    expect(castOf(after, "4B").at(-1)).toBe("Waiter Kenji:Service uniform");
+    expect(byCode(after, "4C")).toEqual(byCode(before, "4C"));
+    expect(byCode(after, "6A")).toEqual(byCode(before, "6A"));
   });
 });
