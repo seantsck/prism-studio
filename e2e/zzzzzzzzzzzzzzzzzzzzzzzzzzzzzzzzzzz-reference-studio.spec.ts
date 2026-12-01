@@ -3385,6 +3385,72 @@ test("ZZD: every location at once: the empty ones described by Prism, then the p
       timeout: 1000,
     });
   }).toPass({ timeout: 180_000 });
-  await expect(page.locator('[data-testid="all-locations-picture"][data-state="done"]').first()).toBeVisible();
+  await expect(
+    page.locator('[data-testid="all-locations-picture"][data-state="done"]').first(),
+  ).toBeVisible();
   await expect(page.locator('[data-testid="all-locations-picture"][data-state="making"]')).toHaveCount(0);
+});
+
+test("ZZE: every character at once: the ones with no sheet described by Prism, then the views each part needs, with their progress", async ({
+  page,
+}) => {
+  test.setTimeout(400_000);
+  await page.goto("/projects/ojousama/characters");
+  // a new supporting part with nothing written yet
+  await page.locator('input[name="name"]').fill("Team Captain");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(async () => {
+    await page.goto("/projects/ojousama/characters");
+    await expect(page.getByTestId("all-characters-row").filter({ hasText: "Team Captain" })).toHaveCount(1, {
+      timeout: 1000,
+    });
+  }).toPass({ timeout: 30_000 });
+  const all = page.getByTestId("all-characters");
+  await expect(all.getByTestId("all-characters-progress")).toContainText(/\d+ of \d+ pictures made/);
+  // 1. described by Prism from the script, one price, one click
+  const fill = all.getByTestId("all-characters-fill");
+  await expect(fill).toHaveText(/^Describe \d+ with Prism · free$/);
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await fill.click();
+  await expect.poll(() => asked).toContain("from the script");
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByTestId("all-characters-fill")).toHaveCount(0, { timeout: 1000 });
+    await expect(page.getByTestId("all-characters-describing")).toHaveCount(0, { timeout: 1000 });
+  }).toPass({ timeout: 90_000 });
+  await expect(page.getByTestId("all-characters-describe")).toContainText(
+    "Every character has a description",
+  );
+  // 2. the views each part needs, one confirmation; each shows its progress and ends made, with no reload
+  await page.getByTestId("all-characters-engine").selectOption({ label: "Mock Image 1 (test pattern)" });
+  const make = page.getByTestId("all-characters-make");
+  await expect(make).toHaveText(/^Make \d+ pictures? for \d+ characters? · free$/);
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await make.click();
+  await expect.poll(() => asked).toContain("front view is made first");
+  await expect(page.getByTestId("all-characters-message")).toContainText("Making the pictures of", {
+    timeout: 30_000,
+  });
+  await expect(
+    page.locator('[data-testid="all-characters-picture"][data-state="making"]').first(),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("all-characters-make")).toHaveCount(0);
+  // the count goes up as pictures finish, with no reload, and the new character's front view is made
+  const madeNow = async () =>
+    Number(/^(\d+) of/.exec(await page.getByTestId("all-characters-progress").innerText())?.[1] ?? "0");
+  const before = await madeNow();
+  await expect.poll(madeNow, { timeout: 90_000 }).toBeGreaterThan(before);
+  await expect(
+    page
+      .getByTestId("all-characters-row")
+      .filter({ hasText: "Team Captain" })
+      .locator('[data-testid="all-characters-picture"][data-view="front"]'),
+  ).toHaveAttribute("data-state", "done", { timeout: 240_000 });
 });

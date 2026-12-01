@@ -238,7 +238,7 @@ const stored = (a: Asset | undefined): a is Asset => hasStoredImage(a);
  * model is always listed, with the reason when it cannot be used; a test model only where it is offered and switched
  * on.
  */
-function studioModels(): { models: StudioModel[]; testModels: boolean } {
+export function studioModels(): { models: StudioModel[]; testModels: boolean } {
   const listed = everyImageModel();
   const testModels = offersTestModels(listed, getGenerationConfig().mock.showBesideRealModels === true);
   return { models: listed.filter((m) => !m.test || (testModels && m.available)), testModels };
