@@ -3454,3 +3454,46 @@ test("ZZE: every character at once: the ones with no sheet described by Prism, t
       .locator('[data-testid="all-characters-picture"][data-view="front"]'),
   ).toHaveAttribute("data-state", "done", { timeout: 240_000 });
 });
+
+test("ZZF: the supporting cast is settled for the whole series: Prism says who each generic cue is, the creator edits it, applies it", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.goto("/projects/ojousama/characters");
+  const panel = page.getByTestId("supporting-cast");
+  await expect(panel).toContainText("Reporter (1 line in 1 episode)");
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await panel.getByTestId("supporting-cast-plan").click();
+  await expect.poll(() => asked).toContain("Nothing changes until you review and apply it");
+  const review = page.getByTestId("supporting-cast-review");
+  await expect(review).toBeVisible({ timeout: 90_000 });
+  // Prism's people, renamed by the creator; one cue made an extra
+  const reporter = review.locator('[data-testid="supporting-cast-person"][data-key="TEST REPORTER"]');
+  await reporter.getByTestId("supporting-cast-name").fill("Kaori Tanaka");
+  await review
+    .locator('[data-testid="supporting-cast-group"][data-group="1:MOTHER"] select')
+    .selectOption("extra");
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await review.getByTestId("supporting-cast-apply").click();
+  await expect.poll(() => asked).toContain("1 new character (Kaori Tanaka)");
+  await expect(page.getByTestId("supporting-cast-done")).toContainText("Added Kaori Tanaka.", {
+    timeout: 30_000,
+  });
+  // settled, after a reload too; the new person is a character of the story, described from the plan
+  await page.reload();
+  await expect(page.getByTestId("supporting-cast-settled")).toContainText("Reporter → Kaori Tanaka (ep 1)");
+  await expect(page.getByTestId("supporting-cast-review")).toHaveCount(0);
+  await page
+    .locator('a[href^="/projects/ojousama/characters/"]')
+    .filter({ hasText: "Kaori Tanaka" })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { name: "Kaori Tanaka" })).toBeVisible();
+});

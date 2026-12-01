@@ -157,7 +157,8 @@ export function syncScript(
   parsed: readonly ParsedScene[],
   existingScenes: readonly Scene[],
   existingLines: readonly DialogueLine[],
-  speakerNameFor: (line: DialogueLine) => string,
+  /** the names a stored line answers to (its cue, and the Character it is set to) */
+  speakerNameFor: (line: DialogueLine) => string | readonly string[],
   existingActions: readonly ActionBlock[] = [],
 ): ScriptSyncResult {
   const usedScenes = new Set<string>();
@@ -181,7 +182,9 @@ export function syncScript(
       .map<SyncedLine>((b) => {
         const key = b.speaker.toLowerCase();
         const sameSpeaker = sceneLines.filter(
-          (l) => speakerNameFor(l).toLowerCase() === key && !usedLines.has(l.id),
+          (l) =>
+            ([] as string[]).concat(speakerNameFor(l)).some((n) => n.toLowerCase() === key) &&
+            !usedLines.has(l.id),
         );
         const exact = sameSpeaker.find((l) => l.originalText === b.text);
         const positional = sameSpeaker[0];
