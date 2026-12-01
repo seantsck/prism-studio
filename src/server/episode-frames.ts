@@ -8,6 +8,7 @@ import { isProductionFrameAttempt, type GenerationJob } from "@/domain/generatio
 import { hasStoredImage } from "@/domain/generation/subject-image";
 import { selectedProductionFrameFreshness } from "@/domain/production-frame";
 import type { Asset, Episode, GenerationAttempt, ProjectData, Shot } from "@/domain/schemas";
+import { planStandInSwap, standInAdvice, undressedPeople } from "@/domain/shot-stand-in";
 import {
   blockerText,
   DEFAULT_OUTDOOR_WEATHER,
@@ -106,6 +107,32 @@ export interface PlaceLeftOut {
   shotIds: string[];
 }
 
+/**
+ * Someone in the Shots who has no outfit (Look), and what one press can do about it (src/domain/shot-stand-in.ts): put
+ * someone who has their Looks in those Shots instead, or take the person out. Only the Shots that can be changed are
+ * counted: not a locked one, one that has its picture, or one whose picture is being made.
+ */
+export interface OutfitFix {
+  characterId: string;
+  name: string;
+  shots: Array<{ id: string; code: string }>;
+  /** of those, the Shots this person is alone in: taking them out leaves a frame with nobody in it */
+  alone: number;
+  /** this person's lines in those Shots: who is drawn changes, who speaks does not */
+  lines: number;
+  /** who could be there instead, the likeliest first, each with the outfit they would wear */
+  choices: Array<{
+    id: string;
+    name: string;
+    /** the one Look they would wear in every one of the Shots (null: it differs from Scene to Scene) */
+    wears: string | null;
+    /** putting them there also locks that Look (it is what the pictures are drawn from) */
+    locks: boolean;
+  }>;
+  /** the one the name and the story both point at, and why in a sentence (null: the creator chooses) */
+  suggested: { id: string; why: string } | null;
+}
+
 export interface EpisodeFramesState {
   scenes: EpisodeFrameScene[];
   /** what "fill in the details" would do; `sceneIds` is empty when there is nothing left to fill in */
@@ -125,6 +152,8 @@ export interface EpisodeFramesState {
   problems: Record<string, Record<string, string>>;
   /** by engine: the drawable Shots it would draw without any picture of their place (see `PlaceLeftOut`) */
   placeLeftOut: Record<string, PlaceLeftOut>;
+  /** the people with no outfit among the Shots that cannot be drawn, each with what one press can do about it */
+  outfitFixes: OutfitFix[];
   atOnce: number;
   activeInProject: number;
 }
@@ -372,6 +401,45 @@ function pictureOf(
   };
 }
 
+/**
+ * The people with no outfit in the Episode's Shots still to be drawn, each with who could be there instead and what
+ * that would change. Every choice is planned with the SAME plan the action writes (`planStandInSwap`), so what the
+ * page says a press does is what it does. `making`: the Shots whose picture is being made (left as they are).
+ */
+export function outfitFixesOf(
+  data: ProjectData,
+  after: ProjectData,
+  episodeId: string,
+  making: ReadonlySet<string>,
+): OutfitFix[] {
+  const opts = { after, skip: making };
+  return undressedPeople(data, episodeId, opts)
+    .filter((p) => p.shots.length > 0)
+    .map((p) => {
+      const advice = standInAdvice(data, episodeId, p);
+      const out = planStandInSwap(data, episodeId, p.characterId, null, opts);
+      const choices = advice.choices.flatMap((c) => {
+        const plan = planStandInSwap(data, episodeId, p.characterId, c.characterId, opts);
+        return plan.ok
+          ? [{ id: c.characterId, name: c.name, wears: plan.wears, locks: plan.looks.length > 0 }]
+          : [];
+      });
+      const suggested = advice.suggested;
+      return {
+        characterId: p.characterId,
+        name: p.name,
+        shots: p.shots.map((s) => ({ id: s.id, code: s.shotCode })),
+        alone: p.shots.filter((s) => s.characters.length === 1).length,
+        lines: out.ok ? out.lines : 0,
+        choices,
+        suggested:
+          suggested && choices.some((c) => c.id === suggested.characterId)
+            ? { id: suggested.characterId, why: suggested.why }
+            : null,
+      };
+    });
+}
+
 /** How many failed tries are asked for their reason on one page (each is one small read). */
 const FAILURE_REASONS = 20;
 
@@ -479,6 +547,12 @@ export async function episodeFramesState(data: ProjectData, episode: Episode): P
     prices,
     problems,
     placeLeftOut,
+    outfitFixes: outfitFixesOf(
+      data,
+      after,
+      episode.id,
+      new Set(shots.filter((s) => rows.get(s.id)!.making).map((s) => s.id)),
+    ),
     atOnce: getGenerationConfig().limits.maxActivePerProject,
     activeInProject: active.length,
   };

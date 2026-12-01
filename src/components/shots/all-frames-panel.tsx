@@ -10,8 +10,8 @@ import { PRICE_MULTIPLIER, showsOwnerCost, userPrice } from "@/domain/pricing/us
 import { confirmNow } from "@/lib/confirm-now";
 import { cn } from "@/lib/utils";
 import type { ActionResult } from "@/server/action-result";
-import { makeEpisodeFrames, readyEpisodeScene } from "@/server/episode-frame-actions";
-import type { EpisodeFrameShot, EpisodeFramesState } from "@/server/episode-frames";
+import { makeEpisodeFrames, readyEpisodeScene, swapShotPerson } from "@/server/episode-frame-actions";
+import type { EpisodeFrameShot, EpisodeFramesState, OutfitFix } from "@/server/episode-frames";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -51,7 +51,24 @@ const LABEL: Record<Exclude<Kind, "making" | "done">, string> = {
   ready: "no picture yet",
 };
 
-type Step = { kind: "details" | "make"; question: string };
+/** In the list of who could be in the Shots instead: nobody (the person is taken out of them). */
+const NOBODY = "nobody";
+
+type Step =
+  | { kind: "details" | "make"; question: string }
+  // someone with no outfit: `instead` is put in their Shots (NOBODY: they are taken out)
+  | { kind: "swap"; question: string; fix: OutfitFix; instead: string };
+
+/** "13A", "13A and 13B", "13A, 13B and 13C"; a long list is counted instead. */
+const codeList = (shots: ReadonlyArray<{ code: string }>) =>
+  shots.length > 6
+    ? `${shots.length} shots`
+    : shots.length <= 1
+      ? (shots[0]?.code ?? "")
+      : `${shots
+          .slice(0, -1)
+          .map((s) => s.code)
+          .join(", ")} and ${shots[shots.length - 1]!.code}`;
 
 /**
  * A picture for every Shot of the Episode (its Production Frame), like All locations, All characters, All looks and All
@@ -70,6 +87,7 @@ export function AllFramesPanel({
   prices,
   problems,
   placeLeftOut,
+  outfitFixes,
   atOnce,
   activeInProject,
 }: { slug: string; episodeId: string } & EpisodeFramesState) {
@@ -85,7 +103,11 @@ export function AllFramesPanel({
   // Shots with lines whose voices are not chosen yet are left out unless the creator asks for them
   const [withLines, setWithLines] = useState(false);
   const [unpicked, setUnpicked] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState<"details" | "make" | null>(null);
+  const [busy, setBusy] = useState<"details" | "make" | "swap" | null>(null);
+  // who the creator chose to put in a person's Shots instead (by that person; unset: the one suggested, if any)
+  const [picks, setPicks] = useState<Record<string, string>>({});
+  // what the last such change did, or why it was not done
+  const [fixed, setFixed] = useState<{ ok: boolean; text: string } | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   // `live`: it says what is being made, so it goes once nothing is being made or waiting any more
   const [message, setMessage] = useState<{ ok: boolean; text: string; live?: boolean } | null>(null);
@@ -340,11 +362,52 @@ export function AllFramesPanel({
     router.refresh();
   };
 
+  const swap = async (fix: OutfitFix, instead: string) => {
+    setAsking(null);
+    setBusy("swap");
+    setFixed(null);
+    try {
+      const form = new FormData();
+      form.set("projectSlug", slug);
+      form.set("episodeId", episodeId);
+      form.set("characterId", fix.characterId);
+      if (instead === NOBODY) form.set("takeOut", "1");
+      else form.set("replacementId", instead);
+      const res = await swapShotPerson(form);
+      setFixed(
+        res.ok ? { ok: true, text: res.message ?? "Done." } : { ok: false, text: `Not done: ${res.error}` },
+      );
+    } catch {
+      setFixed({ ok: false, text: "The request did not go through. Try again." });
+    } finally {
+      setBusy(null);
+    }
+    router.refresh();
+  };
+
+  const go = (step: Step) =>
+    void (step.kind === "swap" ? swap(step.fix, step.instead) : step.kind === "details" ? fill() : make());
   const run = (step: Step) => {
     if (busy) return;
     const answer = confirmNow(step.question);
-    if (answer) void (step.kind === "details" ? fill() : make());
+    if (answer) go(step);
     else if (answer === null) setAsking(step);
+  };
+  const askSwap = (fix: OutfitFix, instead: string) => {
+    const where = codeList(fix.shots);
+    const these = fix.shots.length === 1 ? "this shot" : "these shots";
+    const who = fix.choices.find((c) => c.id === instead);
+    const stays = fix.lines
+      ? ` ${fix.name}'s ${fix.lines === 1 ? "line" : `${fix.lines} lines`} in ${these} ${fix.lines === 1 ? "stays" : "stay"} ${fix.name}'s.`
+      : "";
+    run({
+      kind: "swap",
+      fix,
+      instead,
+      question: who
+        ? `Put ${who.name} in ${where} instead of ${fix.name}? ${who.name} wears ${who.wears ? `"${who.wears}"` : "the outfit each scene calls for"} there${who.locks ? ", and that outfit is locked for the pictures like the others" : ""}.${stays} Free. Nothing else in ${these} changes.`
+        : `Take ${fix.name} out of ${where}?${fix.alone ? ` ${fix.alone === fix.shots.length ? (fix.alone === 1 ? "It" : "They") : `${fix.alone} of them`} will then have nobody in frame.` : ""}${stays} Free. Nothing else in ${these} changes.`,
+    });
   };
   const lockWords = [
     details.looks.length ? plural(details.looks.length, "look") : "",
@@ -370,9 +433,30 @@ export function AllFramesPanel({
       </p>
     );
 
+  // a confirmation asked in the page (the browser's own dialogs are blocked), shown beside what it is about
+  const confirmBox = asking ? (
+    <div
+      role="alertdialog"
+      aria-label="Confirm"
+      className="flex flex-wrap items-center gap-2 rounded-[3px] border border-accent/60 bg-accent/5 p-2"
+      data-testid="all-frames-confirm"
+    >
+      <span className="max-w-[70ch]">{asking.question}</span>
+      <Button type="button" variant="primary" onClick={() => go(asking)} data-testid="all-frames-yes">
+        Yes, go ahead
+      </Button>
+      <button type="button" className="px-2 py-0.5 text-muted hover:text-fg" onClick={() => setAsking(null)}>
+        Cancel
+      </button>
+    </div>
+  ) : null;
+
   // the Shots a reason holds back, by reason
   const reasons = new Map<string, typeof blocked>();
   for (const s of blocked) for (const why of s.blockers) reasons.set(why, [...(reasons.get(why) ?? []), s]);
+  const NO_OUTFIT = /no outfit \(look\) yet$/;
+  // a reason with nothing to press for it here is settled on the Shot
+  const settleOnShot = outfitFixes.length === 0 || [...reasons.keys()].some((why) => !NO_OUTFIT.test(why));
 
   return (
     <div className="space-y-3 text-[12.5px]" data-testid="all-frames">
@@ -473,10 +557,20 @@ export function AllFramesPanel({
             ✓ Every shot has the details a picture needs.
           </p>
         )}
+        {fixed ? (
+          <p
+            className={fixed.ok ? "text-pass" : "text-fail"}
+            role={fixed.ok ? "status" : "alert"}
+            data-testid="all-frames-fixed"
+          >
+            {fixed.text}
+          </p>
+        ) : null}
         {reasons.size ? (
           <div className="space-y-0.5 text-warn" data-testid="all-frames-blocked">
             <p>
-              {plural(blocked.length, "shot")} can&apos;t be drawn yet. Open a shot to fix it, then come back.
+              {plural(blocked.length, "shot")} can&apos;t be drawn yet.
+              {settleOnShot ? " Open a shot to fix it, then come back." : ""}
             </p>
             <ul className="space-y-0.5">
               {[...reasons.entries()].map(([why, shots]) => (
@@ -495,7 +589,7 @@ export function AllFramesPanel({
                       </Link>
                     </span>
                   ))}
-                  {/no outfit \(look\) yet$/.test(why) ? (
+                  {NO_OUTFIT.test(why) && outfitFixes.length === 0 ? (
                     <span className="text-muted">
                       {" "}
                       (give them one on{" "}
@@ -510,6 +604,80 @@ export function AllFramesPanel({
             </ul>
           </div>
         ) : null}
+        {reasons.size && outfitFixes.length ? (
+          <ul className="space-y-2" data-testid="all-frames-fixes">
+            {outfitFixes.map((f) => {
+              // (a choice that is no longer offered after a re-read falls back to the one suggested)
+              const picked = picks[f.characterId];
+              const instead =
+                picked === NOBODY || f.choices.some((c) => c.id === picked)
+                  ? picked!
+                  : (f.suggested?.id ?? "");
+              const who = f.choices.find((c) => c.id === instead);
+              const these = f.shots.length === 1 ? "this shot" : `these ${f.shots.length} shots`;
+              return (
+                <li
+                  key={f.characterId}
+                  className="space-y-1"
+                  data-testid="all-frames-fix"
+                  data-person={f.name}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex flex-wrap items-center gap-2">
+                      <span>
+                        Who is {f.name} in {codeList(f.shots)}?
+                      </span>
+                      <select
+                        value={instead}
+                        onChange={(e) => setPicks((p) => ({ ...p, [f.characterId]: e.target.value }))}
+                        className="!w-auto"
+                        disabled={busy !== null}
+                        data-testid="all-frames-fix-who"
+                      >
+                        {f.suggested ? null : <option value="">Choose…</option>}
+                        {f.choices.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                            {c.id === f.suggested?.id ? " (suggested)" : ""}
+                          </option>
+                        ))}
+                        <option value={NOBODY}>Nobody: take {f.name} out</option>
+                      </select>
+                    </label>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={() => askSwap(f, instead)}
+                      disabled={busy !== null || !instead}
+                      data-testid="all-frames-fix-go"
+                    >
+                      {busy === "swap"
+                        ? "Changing…"
+                        : who
+                          ? `Put ${who.name} in ${these} instead · free`
+                          : instead === NOBODY
+                            ? `Take ${f.name} out of ${these} · free`
+                            : "Choose who it is first"}
+                    </Button>
+                  </div>
+                  <p className="max-w-[80ch] text-muted" data-testid="all-frames-fix-why">
+                    {who && who.id === f.suggested?.id ? `Suggested because ${f.suggested.why}. ` : ""}
+                    {who
+                      ? `${who.name} wears ${who.wears ? `“${who.wears}”` : "the outfit each scene calls for"} there. `
+                      : ""}
+                    Nothing else in {f.shots.length === 1 ? "the shot" : "the shots"} changes. If {f.name} is
+                    not one of these people, give {f.name} an outfit on{" "}
+                    <Link href={`/projects/${slug}/looks`} className="underline">
+                      Looks
+                    </Link>{" "}
+                    instead.
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        {asking && asking.kind !== "make" ? confirmBox : null}
       </section>
 
       <section className="space-y-2" data-testid="all-frames-pictures">
@@ -623,31 +791,7 @@ export function AllFramesPanel({
             come back and press Make again; nothing already made is made twice.
           </p>
         ) : null}
-        {asking ? (
-          <div
-            role="alertdialog"
-            aria-label="Confirm"
-            className="flex flex-wrap items-center gap-2 rounded-[3px] border border-accent/60 bg-accent/5 p-2"
-            data-testid="all-frames-confirm"
-          >
-            <span className="max-w-[70ch]">{asking.question}</span>
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => void (asking.kind === "details" ? fill() : make())}
-              data-testid="all-frames-yes"
-            >
-              Yes, go ahead
-            </Button>
-            <button
-              type="button"
-              className="px-2 py-0.5 text-muted hover:text-fg"
-              onClick={() => setAsking(null)}
-            >
-              Cancel
-            </button>
-          </div>
-        ) : null}
+        {asking?.kind === "make" ? confirmBox : null}
         {message && (active || !message.live) ? (
           <p
             className={message.ok ? "text-pass" : "text-fail"}
