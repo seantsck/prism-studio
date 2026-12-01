@@ -2,6 +2,7 @@ import "server-only";
 import { BIBLE_AI_FIELDS, bibleDraftInstruction, bibleRefineInstruction } from "@/domain/bible-ai";
 import { characterAiFields, characterFillInstruction, partSizeOf } from "@/domain/character-ai";
 import { LOCATION_AI_FIELDS, locationFillInstruction, type LocationAiKey } from "@/domain/location-ai";
+import { lookEvidence, looksInstruction } from "@/domain/look-plan";
 import { castGroups, castInstruction } from "@/domain/supporting-cast";
 import type { Episode, PartSize, ProjectData } from "@/domain/schemas";
 import {
@@ -585,6 +586,40 @@ export function quoteCastPlan(data: ProjectData, writer?: string | null): QuoteR
     bibleText: null,
   });
   const refused = over(r.model, p.usd, "Settling the supporting cast");
+  if (refused || p.tooLong)
+    return { ok: false, reason: refused ?? "The episode script is too long to send." };
+  return { ok: true, model: r.writer.value, label: r.writer.label, paid: r.model.paid, usd: p.usd };
+}
+
+/**
+ * Planning the Looks with Prism: one brainstorm, an idea per character with no Look yet (src/domain/look-plan.ts), sent
+ * with the Bible and Episode 1's script, kept with Episode 1. Priced for the request exactly as it is sent.
+ */
+export function quoteLooksPlan(data: ProjectData, writer?: string | null): QuoteResult {
+  const r = resolveWriter(writer);
+  if (!r) return { ok: false, reason: WRITING_AI_OFF };
+  const { text: instruction, covered } = looksInstruction(data, lookEvidence(data));
+  if (covered.length === 0) return { ok: false, reason: "Every character in the scripts has a Look." };
+  const episode = [...data.episodes].sort((a, b) => a.number - b.number)[0];
+  if (!episode) return { ok: false, reason: "This project has no episodes yet." };
+  const text = canonical(episode.scriptText);
+  const p = priceWriting({
+    data,
+    episode,
+    text,
+    scope: scopeOf(text, "episode", { start: 0, end: text.length }, null),
+    mode: "brainstorm",
+    instruction,
+    count: covered.length,
+    targetText: text,
+    draftText: null,
+    conversation: [],
+    model: r.model,
+    withPlan: false,
+    withBible: true,
+    bibleText: null,
+  });
+  const refused = over(r.model, p.usd, "Planning the Looks");
   if (refused || p.tooLong)
     return { ok: false, reason: refused ?? "The episode script is too long to send." };
   return { ok: true, model: r.writer.value, label: r.writer.label, paid: r.model.paid, usd: p.usd };

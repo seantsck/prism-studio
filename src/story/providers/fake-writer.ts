@@ -1,6 +1,7 @@
 import { BIBLE_AI_FIELDS, isBibleRequest } from "@/domain/bible-ai";
 import { CHARACTER_AI_FIELDS, isCharacterRequest } from "@/domain/character-ai";
 import { LOCATION_AI_FIELDS, isLocationRequest } from "@/domain/location-ai";
+import { isLooksRequest } from "@/domain/look-plan";
 import { isCastRequest } from "@/domain/supporting-cast";
 import type { WritingResult } from "@/domain/story/writing";
 import type { WritingRequest } from "../provider";
@@ -166,6 +167,21 @@ export function fakeWriting(req: WritingRequest): WritingResult {
       };
     });
     return { message: "Here is a test cast (a placeholder from the test writer).", alternatives: [], ideas };
+  }
+
+  // the looks: one idea per character listed, each with two test looks (a test pattern, never real outfits)
+  if (req.mode === "brainstorm" && isLooksRequest(req.instruction)) {
+    const names = [...req.instruction.matchAll(/^- (.+?) \((?:lead|supporting|minor part or extra)\)/gm)].map(
+      (m) => m[1]!,
+    );
+    const ideas = names.map((name) => ({
+      title: name,
+      detail: [
+        `Look: Test uniform | Wardrobe: Test jersey and shorts for ${name} | Shoes: Test sneakers | Hair: Tied back | Accessories: none | When: test games`,
+        `Look: Test casual | Wardrobe: Test hoodie and jeans for ${name} | Shoes: Test boots | Hair: Worn down | Accessories: Test watch | When: test days off`,
+      ].join("\n"),
+    }));
+    return { message: "Here are test looks (a placeholder from the test writer).", alternatives: [], ideas };
   }
 
   // a location sheet: one idea per field (named lists as "Name: description"), a test pattern

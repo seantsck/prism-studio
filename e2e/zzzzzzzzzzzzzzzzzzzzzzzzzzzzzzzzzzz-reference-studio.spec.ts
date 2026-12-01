@@ -3563,3 +3563,88 @@ test("ZZF: the supporting cast is settled for the whole series: Prism says who e
   expect(script).toMatch(/^TEST DRIVER \(O\.S\.\)$/m);
   expect(script).toContain("The car is outside.");
 });
+
+test("ZZG: looks are planned from the scripts by Prism, edited and created, then a picture of each is made with its progress", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // a character of her own, with a photo (a look's picture is drawn from the character's own pictures)
+  await page.goto("/projects/ojousama/characters");
+  await page.locator('input[name="name"]').fill("Hana Sato");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("heading", { name: "Hana Sato" })).toBeVisible({ timeout: 30_000 });
+  const upload = page.getByTestId("character-photo-upload");
+  await upload.getByTestId("studio-upload-file").setInputFiles({
+    name: "hana.jpg",
+    mimeType: "image/jpeg",
+    buffer: await drawnJpeg(page, 1200, 1600, 0),
+  });
+  await expect(upload.getByTestId("studio-upload-item")).toHaveCount(1, { timeout: 30_000 });
+  await upload.getByTestId("studio-upload-submit").click();
+  await expect(upload.getByTestId("studio-upload-status")).toContainText("1 photo added to Hana Sato", {
+    timeout: 30_000,
+  });
+  // an episode that puts her on a court
+  await page.goto("/projects/ojousama/episodes");
+  await page.locator('input[name="title"]').fill("Looks test");
+  await page.getByRole("button", { name: "Create episode" }).click();
+  await expect(page).toHaveURL(/\/episodes\/ep-\d+\/script/, { timeout: 30_000 });
+  await page
+    .locator('textarea[name="scriptText"]')
+    .fill(["INT. RIVERSIDE GYM - COURT - DAY", "", "HANA SATO", "Pass it here!", ""].join("\n"));
+  await page.getByRole("button", { name: "Save & sync structure" }).click();
+  await expect(page.getByText("Saved").first()).toBeVisible({ timeout: 30_000 });
+
+  // 1. Prism plans what she wears from where the script puts her; nothing is created until it is reviewed
+  await page.goto("/projects/ojousama/looks");
+  const all = page.getByTestId("all-looks");
+  await expect(all.getByTestId("all-looks-plan")).toContainText("Hana Sato (Riverside Gym - Court)");
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await all.getByTestId("all-looks-plan-go").click();
+  await expect.poll(() => asked).toContain("Nothing is created until you review it");
+  const review = page.getByTestId("all-looks-review");
+  await expect(review).toBeVisible({ timeout: 90_000 });
+  // only her first look, renamed; everything else unticked
+  const hers = review.locator('[data-testid="all-looks-review-character"]').filter({ hasText: "Hana Sato" });
+  await expect(hers.getByTestId("all-looks-review-look")).toHaveCount(2);
+  const boxes = review.getByTestId("all-looks-review-use");
+  for (let i = 0; i < (await boxes.count()); i++) await boxes.nth(i).uncheck();
+  await hers.getByTestId("all-looks-review-use").first().check();
+  await hers.getByTestId("all-looks-review-name").first().fill("Game uniform");
+  await expect(review.getByTestId("all-looks-apply")).toHaveText("Create 1 look");
+  await review.getByTestId("all-looks-apply").click();
+  await expect(page.getByTestId("all-looks-applied")).toContainText("Created 1 look for 1 character", {
+    timeout: 30_000,
+  });
+
+  // 2. her look has no picture: one click makes it, shown with its progress, and it becomes the look's picture
+  const row = page.locator('[data-testid="all-looks-row"]').filter({ hasText: "Hana Sato" });
+  await expect(row).toContainText("1 to make", { timeout: 30_000 });
+  await page.getByTestId("all-looks-engine").selectOption({ label: "Mock Image 1 (test pattern)" });
+  const make = page.getByTestId("all-looks-make");
+  await expect(make).toHaveText(/^Make \d+ pictures? for \d+ characters? · free$/);
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await make.click();
+  await expect.poll(() => asked).toContain("drawn from their own reference pictures");
+  await expect(row.getByTestId("all-looks-picture")).toHaveAttribute("data-state", "done", {
+    timeout: 180_000,
+  });
+  // it is the look's own picture now (after a reload too), and the Bible says what she wears where
+  await page.reload();
+  const editor = page.locator('[data-testid="looks-character"]').filter({ hasText: "Hana Sato" });
+  await expect(editor.getByTestId("look-ref-thumb")).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.locator('[data-testid="all-looks-row"]').filter({ hasText: "Hana Sato" })).toContainText(
+    "✓ all made",
+  );
+  await page.goto("/projects/ojousama/bible");
+  expect(await page.locator('textarea[name="continuityRules"]').inputValue()).toContain(
+    "Hana Sato wears: Game uniform (test games).",
+  );
+});
