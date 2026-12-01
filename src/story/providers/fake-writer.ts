@@ -151,14 +151,20 @@ export function fakeWriting(req: WritingRequest): WritingResult {
     };
   }
 
-  // the supporting cast: one idea per cue of each Episode, in order; the same cue is the same test person throughout
-  // (a cue said by many at once is an extra), a test pattern, never a real cast
+  // the supporting cast: one idea per cue of each Episode and side, in order. The same cue is the same test person,
+  // except where it is on more than one side in an Episode (then each side's is its own); a cue said by many at once
+  // is an extra. A test pattern, never a real cast.
   if (req.mode === "brainstorm" && isCastRequest(req.instruction)) {
-    const cues = [...req.instruction.matchAll(/^(E\d+ [^·\n]+?)\s+·/gm)].map((m) => m[1]!.trim());
-    const ideas = cues.map((title) => {
-      const cue = title.replace(/^E\d+ /, "");
+    const titles = [...req.instruction.matchAll(/^(E\d+ .+? \[with [^\]]+\])\s+·/gm)].map((m) =>
+      m[1]!.trim(),
+    );
+    const noSide = (t: string) => t.replace(/\s*\[with [^\]]+\]$/, "");
+    const ideas = titles.map((title) => {
+      const cue = noSide(title).replace(/^E\d+ /, "");
+      const side = /\[with ([^\]]+)\]$/.exec(title)?.[1] ?? "";
+      const split = titles.filter((t) => noSide(t) === noSide(title)).length > 1;
       const crowd = /S$/.test(cue) && !/SS$/.test(cue);
-      const name = `Test ${cue.charAt(0)}${cue.slice(1).toLowerCase()}`;
+      const name = `Test ${cue.charAt(0)}${cue.slice(1).toLowerCase()}${split ? ` of ${side}` : ""}`;
       return {
         title,
         detail: crowd

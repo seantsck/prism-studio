@@ -128,7 +128,7 @@ describe("looks: the request", () => {
     } as unknown as ProjectData;
     const groups = castGroups(cast);
     expect(groups).toHaveLength(1);
-    expect(requestedCount(castInstruction(cast, groups), "ideas")).toBe(1);
+    expect(requestedCount(castInstruction(cast, groups).text, "ideas")).toBe(1);
   });
 });
 

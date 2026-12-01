@@ -3502,7 +3502,7 @@ test("ZZF: the supporting cast is settled for the whole series: Prism says who e
     .locator('[data-testid="supporting-cast-person"][data-key="TEST BARISTA"]')
     .getByTestId("supporting-cast-name")
     .fill("Kaori Tanaka");
-  const driver = review.locator('[data-testid="supporting-cast-group"][data-group$=":DRIVER"]');
+  const driver = review.locator('[data-testid="supporting-cast-group"][data-group*=":DRIVER:"]');
   await driver.locator("select").selectOption("extra");
   await review.getByTestId("supporting-cast-write-names").uncheck();
   page.once("dialog", (d) => {
@@ -3647,4 +3647,277 @@ test("ZZG: looks are planned from the scripts by Prism, edited and created, then
   expect(await page.locator('textarea[name="continuityRules"]').inputValue()).toContain(
     "Hana Sato wears: Game uniform (test games).",
   );
+});
+
+test("ZZH: a role with a sheet is still sorted out: its lines split by whose scenes they are in, and the role becomes the person it mostly was", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  // "Teammate" was described before the cast was settled (it has a sheet), and the script uses it on both leads' sides
+  await page.goto("/projects/ojousama/characters");
+  await page.locator('input[name="name"]').fill("Teammate");
+  await page.locator('textarea[name="description"]').fill("A tall girl with a ponytail.");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("heading", { name: "Teammate" })).toBeVisible({ timeout: 30_000 });
+  await page.goto("/projects/ojousama/episodes");
+  await page.locator('input[name="title"]').fill("Sides test");
+  await page.getByRole("button", { name: "Create episode" }).click();
+  await expect(page).toHaveURL(/\/episodes\/ep-\d+\/script/, { timeout: 30_000 });
+  const scriptUrl = page.url();
+  await page
+    .locator('textarea[name="scriptText"]')
+    .fill(
+      [
+        "INT. HOME GYM - DAY",
+        "",
+        "YUMEKO",
+        "Ready?",
+        "",
+        "TEAMMATE",
+        "Always.",
+        "",
+        "TEAMMATE",
+        "Let's run it again.",
+        "",
+        "INT. AWAY GYM - NIGHT",
+        "",
+        "SEAN",
+        "Nice shot.",
+        "",
+        "TEAMMATE (O.S.)",
+        "Thanks, captain.",
+        "",
+        "INT. CITY ARENA - DAY",
+        "",
+        "SEAN",
+        "We are up.",
+        "",
+        "YUMEKO",
+        "So are we.",
+        "",
+        "TEAMMATE",
+        "Good luck, both of you.",
+        "",
+      ].join("\n"),
+    );
+  await page.getByRole("button", { name: "Save & sync structure" }).click();
+  await expect(page.getByText("Saved").first()).toBeVisible({ timeout: 30_000 });
+
+  // still open, sheet or not, and flagged as probably more than one person
+  await page.goto("/projects/ojousama/characters");
+  const panel = page.getByTestId("supporting-cast");
+  await expect(panel).toContainText("Teammate (4 lines in 1 episode)");
+  await expect(panel.getByTestId("supporting-cast-split")).toContainText("probably more than one person");
+  page.once("dialog", (d) => void d.accept());
+  await panel.getByTestId("supporting-cast-plan").click();
+  const review = page.getByTestId("supporting-cast-review");
+  await expect(review).toBeVisible({ timeout: 90_000 });
+  // one person per side; the one the role mostly was keeps its sheet
+  const hers = review.locator('[data-testid="supporting-cast-person"][data-key="TEST TEAMMATE OF YUMEKO"]');
+  const his = review.locator('[data-testid="supporting-cast-person"][data-key="TEST TEAMMATE OF SEAN"]');
+  await expect(hers).toContainText("with Yumeko");
+  await expect(his).toContainText("with Sean");
+  await expect(hers.getByTestId("supporting-cast-takes")).toContainText("Teammate becomes this person");
+  await expect(hers.getByTestId("supporting-cast-takes").locator("input")).toBeChecked();
+  await expect(his.getByTestId("supporting-cast-takes")).toHaveCount(0);
+  await expect(his).toContainText("a new supporting character");
+  // a line left with the role follows it: the choice says who that will be
+  await expect(
+    review.locator(
+      '[data-testid="supporting-cast-group"][data-group*=":TEAMMATE:YUMEKO"] option[value="keep"]',
+    ),
+  ).toHaveText(/Teammate, who becomes Test Teammate of Yumeko/);
+  await expect(review.getByTestId("supporting-cast-leaving")).toHaveCount(0);
+  // the one who speaks to both leads is left an extra; everything else is left as it is
+  await review
+    .locator('[data-testid="supporting-cast-group"][data-group$=":TEAMMATE:SEAN+YUMEKO"] select')
+    .selectOption("extra");
+  const rows = review.locator('[data-testid="supporting-cast-group"]');
+  for (let i = 0; i < (await rows.count()); i++)
+    if (!((await rows.nth(i).getAttribute("data-group")) ?? "").includes(":TEAMMATE:"))
+      await rows.nth(i).locator("select").selectOption("keep");
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await review.getByTestId("supporting-cast-apply").click();
+  await expect.poll(() => asked).toContain("1 new character (Test Teammate of Sean)");
+  expect(asked).toContain("Teammate becomes Test Teammate of Yumeko");
+  const done = page.getByTestId("supporting-cast-done");
+  await expect(done).toContainText("Added Test Teammate of Sean.", { timeout: 30_000 });
+  await expect(done).toContainText("Teammate is now Test Teammate of Yumeko (sheet and pictures kept).");
+  await expect(done).toContainText("Their names are in the scripts now (3 cues in 1 episode");
+
+  // the script names each line's own person; nothing else changed
+  await page.goto(scriptUrl);
+  const script = await page.locator('textarea[name="scriptText"]').inputValue();
+  expect(script.match(/^TEST TEAMMATE OF YUMEKO$/gm)).toHaveLength(2);
+  expect(script).toMatch(/^TEST TEAMMATE OF SEAN \(O\.S\.\)$/m);
+  expect(script.match(/^TEAMMATE$/gm)).toHaveLength(1);
+  expect(script).toContain("Thanks, captain.");
+  // the role is the person now, with its sheet. The extra is still no one: its cue did not go to the people who
+  // share it in this episode when the script was written
+  await page.goto("/projects/ojousama/characters");
+  await expect(page.getByTestId("supporting-cast")).toContainText("Teammate (1 line in 1 episode)");
+  await expect(page.getByTestId("supporting-cast")).not.toContainText("Teammate →");
+  await page
+    .locator('a[href^="/projects/ojousama/characters/"]')
+    .filter({ hasText: "Test Teammate of Yumeko" })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { name: "Test Teammate of Yumeko" })).toBeVisible();
+  expect(await page.locator('textarea[name="description"]').first().inputValue()).toContain(
+    "A tall girl with a ponytail.",
+  );
+});
+
+test("ZZI: a role with a sheet whose lines all go elsewhere stays unless the creator sends it to the Trash, where it can be restored", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  // two roles described before the cast was settled: a coach, and the fans (a crowd)
+  for (const [name, description] of [
+    ["Coach", "A stern man in a tracksuit."],
+    ["Fans", "A noisy row of students."],
+  ] as const) {
+    await page.goto("/projects/ojousama/characters");
+    await page.locator('input[name="name"]').fill(name);
+    await page.locator('textarea[name="description"]').fill(description);
+    await page.getByRole("button", { name: "Create" }).click();
+    await expect(page.getByRole("heading", { name })).toBeVisible({ timeout: 30_000 });
+  }
+  await page.goto("/projects/ojousama/episodes");
+  await page.locator('input[name="title"]').fill("Leaving test");
+  await page.getByRole("button", { name: "Create episode" }).click();
+  await expect(page).toHaveURL(/\/episodes\/ep-\d+\/script/, { timeout: 30_000 });
+  const scriptUrl = page.url();
+  await page
+    .locator('textarea[name="scriptText"]')
+    .fill(
+      [
+        "INT. SCHOOL GYM - DAY",
+        "",
+        "YUMEKO",
+        "Again.",
+        "",
+        "COACH",
+        "Too slow.",
+        "",
+        "FANS",
+        "Go, Yumeko!",
+        "",
+      ].join("\n"),
+    );
+  await page.getByRole("button", { name: "Save & sync structure" }).click();
+  await expect(page.getByText("Saved").first()).toBeVisible({ timeout: 30_000 });
+
+  await page.goto("/projects/ojousama/characters");
+  const panel = page.getByTestId("supporting-cast");
+  await expect(panel).toContainText("Coach (1 line in 1 episode)");
+  await expect(panel).toContainText("Fans (1 line in 1 episode)");
+  page.once("dialog", (d) => void d.accept());
+  await panel.getByTestId("supporting-cast-plan").click();
+  const review = page.getByTestId("supporting-cast-review");
+  await expect(review).toBeVisible({ timeout: 90_000 });
+
+  // Prism calls the fans extras: the role has a sheet, so it is not thrown away for that. It stays unless chosen
+  const fans = review.locator('[data-testid="supporting-cast-leaving"][data-role="Fans"]');
+  await expect(fans).toContainText("Every line of Fans is given to someone else or made an extra.");
+  await expect(fans).toContainText("restored for 30 days, then it is deleted for good");
+  await expect(fans.locator('input[type="checkbox"]')).not.toBeChecked();
+  // the coach would become Prism's person; made a new character instead, the role is left with nothing
+  const coach = review.locator('[data-testid="supporting-cast-leaving"][data-role="Coach"]');
+  await expect(coach).toHaveCount(0);
+  const person = review.locator('[data-testid="supporting-cast-person"][data-key="TEST COACH"]');
+  await person.getByTestId("supporting-cast-takes").locator("input").uncheck();
+  await expect(coach).toContainText("Coach will have no lines left.");
+  await expect(coach.locator('input[type="checkbox"]')).not.toBeChecked();
+  await coach.locator('input[type="checkbox"]').check();
+  // everything else is left as it is
+  const rows = review.locator('[data-testid="supporting-cast-group"]');
+  for (let i = 0; i < (await rows.count()); i++)
+    if (!/:(COACH|FANS):/.test((await rows.nth(i).getAttribute("data-group")) ?? ""))
+      await rows.nth(i).locator("select").selectOption("keep");
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await review.getByTestId("supporting-cast-apply").click();
+  await expect.poll(() => asked).toContain("1 new character (Test Coach)");
+  expect(asked).toContain("Coach goes to the Trash (kept there for 30 days)");
+  expect(asked).not.toContain("Fans");
+  const done = page.getByTestId("supporting-cast-done");
+  await expect(done).toContainText("Added Test Coach.", { timeout: 30_000 });
+  await expect(done).toContainText("Coach had no lines left and went to the Trash (kept there for 30 days).");
+  await expect(done).toContainText(
+    "1 line chosen as an extra stays with Fans (kept, not moved to the Trash).",
+  );
+
+  // the coach's cue is his name now; the fans' cue and line are as they were
+  await page.goto(scriptUrl);
+  const script = await page.locator('textarea[name="scriptText"]').inputValue();
+  expect(script).toMatch(/^TEST COACH$/m);
+  expect(script).toMatch(/^FANS$/m);
+  await page.goto("/projects/ojousama/characters");
+  await expect(page.getByTestId("supporting-cast")).toContainText("Fans (1 line in 1 episode)");
+  await expect(page.getByTestId("supporting-cast")).not.toContainText("Coach (1 line");
+  const sheet = page
+    .locator('a[href^="/projects/ojousama/characters/"]')
+    .filter({ hasText: "A stern man in a tracksuit." });
+  await expect(sheet).toHaveCount(0);
+
+  // the role is in the Trash with its days left, and comes back from there with its sheet
+  await page.goto("/projects/ojousama/trash");
+  const trashed = page.locator('[data-testid="trash-subject"][data-name="Coach"]');
+  await expect(trashed).toContainText("days left");
+  await trashed.getByTestId("trash-subject-restore").click();
+  await expect(trashed).toHaveCount(0, { timeout: 30_000 });
+  await page.goto("/projects/ojousama/characters");
+  await expect(sheet).toHaveCount(1);
+});
+
+test("ZZJ: once everyone who speaks is a named person the cast step says so, and the result of the plan stays on screen", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  // a series of its own, with one person its script names only by what they are
+  await page.goto("/");
+  await page.getByTestId("new-series-title").fill("Counter Service");
+  await page.locator("#premise").fill("A night-shift barista hears every secret in the city.");
+  await page.getByTestId("new-series-create").click();
+  await expect(page).toHaveURL(/\/projects\/counter-service\/start/, { timeout: 30_000 });
+  await page.goto("/projects/counter-service/episodes/ep-1/script");
+  await page
+    .locator('textarea[name="scriptText"]')
+    .fill(
+      ["INT. CAFE - NIGHT", "", "BARISTA", "Last orders.", "", "BARISTA (O.S.)", "We close in ten.", ""].join(
+        "\n",
+      ),
+    );
+  await page.getByRole("button", { name: "Save & sync structure" }).click();
+  await expect(page.getByText("Saved").first()).toBeVisible({ timeout: 30_000 });
+
+  await page.goto("/projects/counter-service/characters");
+  const panel = page.getByTestId("supporting-cast");
+  await expect(panel).toContainText("Barista (2 lines in 1 episode)");
+  page.once("dialog", (d) => void d.accept());
+  await panel.getByTestId("supporting-cast-plan").click();
+  const review = page.getByTestId("supporting-cast-review");
+  await expect(review).toBeVisible({ timeout: 90_000 });
+  page.once("dialog", (d) => void d.accept());
+  await review.getByTestId("supporting-cast-apply").click();
+  const done = page.getByTestId("supporting-cast-done");
+  await expect(done).toContainText("Their names are in the scripts now (2 cues in 1 episode", {
+    timeout: 30_000,
+  });
+  // nothing is left to settle: the step stays, says so, and still shows what was just done
+  await expect(panel).toContainText("Everyone who speaks is a named person.");
+  await expect(review).toHaveCount(0);
+  await page.waitForTimeout(3000);
+  await expect(done).toContainText("Added Test Barista.");
+  await page.reload();
+  await expect(page.getByTestId("supporting-cast")).toContainText("Everyone who speaks is a named person.");
+  await expect(page.getByTestId("supporting-cast-plan")).toHaveCount(0);
 });
