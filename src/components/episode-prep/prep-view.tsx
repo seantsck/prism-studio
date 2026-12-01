@@ -1,19 +1,24 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { PageHeader, Panel } from "@/components/ui";
+import { FoldPanel } from "@/components/fold-panel";
+import { PageHeader } from "@/components/ui";
 import { episodePrep } from "@/domain/episode-prep";
 import { coverPictureOfLocation } from "@/domain/generation/cover-art";
 import { hasStoredImage } from "@/domain/generation/subject-image";
 import type { Episode, ProjectData } from "@/domain/schemas";
 import { canonicalRefOf } from "@/domain/visual-bible";
 import { cn } from "@/lib/utils";
+import { autoUseShotPictures } from "@/server/episode-frames";
 import { PrepForm } from "./prep-form";
 
 /**
  * GET READY TO FILM, one Episode at a time: 1) its places become Locations and its speakers Characters (free, one
- * click), 2) what each still needs before shots can be made (pictures, outfits), 3) on to the breakdown and storyboard.
+ * click), 2) their pictures, 3) what everyone wears, 4) each scene's shots, 5) a picture of every shot. The step to do
+ * next is said at the top, and a step that is done is folded away so the next one is the one in front.
  */
-export function PrepView({ data, episode }: { data: ProjectData; episode: Episode }) {
+export async function PrepView({ data: loaded, episode }: { data: ProjectData; episode: Episode }) {
+  // a finished picture becomes its Shot's picture (a Shot with none only), so step 5 counts it
+  const data = await autoUseShotPictures(loaded, episode.id);
   const slug = data.project.slug;
   const base = `/projects/${slug}`;
   const { places, people } = episodePrep(data, episode);
@@ -57,6 +62,69 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
   const dressed = cast.every((x) => x.looks > 0);
   const shots = data.shots.filter((s) => s.episodeId === episode.id);
   const withShots = scenes.filter((s) => shots.some((x) => x.sceneId === s.id)).length;
+  const framed = new Set((data.productionFrameSelections ?? []).map((s) => s.shotId));
+  const pictured = shots.filter((s) => framed.has(s.id)).length;
+  const shotsHref = `${base}/episodes/${episode.slug}/shots`;
+
+  const steps = [
+    {
+      n: 1,
+      done: setUp,
+      label: "Places and people",
+      detail: `${placed}/${scenes.length} scenes placed · ${linked}/${lines.length} lines linked`,
+      next: {
+        text: "Say where each scene happens and who speaks in it.",
+        href: "#prep-1",
+        go: "Go to step 1",
+      },
+    },
+    {
+      n: 2,
+      done: setUp && pictures,
+      label: "Their pictures",
+      detail: `${locations.filter((x) => x.pictured).length + cast.filter((x) => x.pictured).length}/${locations.length + cast.length} have pictures`,
+      next: {
+        text: "Make the pictures of this episode's places and people, so each is drawn the same way in every shot.",
+        href: "#prep-2",
+        go: "Go to step 2",
+      },
+    },
+    {
+      n: 3,
+      done: setUp && dressed,
+      label: "Outfits (looks)",
+      detail: `${cast.filter((x) => x.looks > 0).length}/${cast.length} characters dressed`,
+      next: {
+        text: "Plan what everyone wears and make a picture of each outfit.",
+        href: `${base}/looks#all-looks`,
+        go: "Open the looks",
+      },
+    },
+    {
+      n: 4,
+      done: scenes.length > 0 && withShots === scenes.length,
+      label: "Shots",
+      detail: `${withShots}/${scenes.length} scenes have shots${shots.length ? ` · ${shots.length} shot${shots.length === 1 ? "" : "s"}` : ""}`,
+      next: {
+        text: "Have Prism plan the shots of every scene, look them over and create them.",
+        href: `${shotsHref}#all-shots`,
+        go: "Plan the shots",
+      },
+    },
+    {
+      n: 5,
+      done: shots.length > 0 && pictured === shots.length,
+      label: "Pictures of the shots",
+      detail: `${pictured}/${shots.length} shots have a picture`,
+      next: {
+        text: "Make a picture of every shot: the frame each one is filmed from.",
+        href: `${shotsHref}#all-frames`,
+        go: "Make the pictures",
+      },
+    },
+  ];
+  const next = steps.find((x) => !x.done) ?? null;
+  const done = (n: number) => steps[n - 1]!.done;
 
   return (
     <div>
@@ -65,34 +133,53 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
         subtitle="Before shots are made: where each scene happens, who is in it, and what everyone looks like. One episode at a time."
       />
       <div className="space-y-4 p-6">
-        <ol className="grid gap-2 text-[12.5px] md:grid-cols-4" data-testid="prep-steps">
-          <StepChip
-            n={1}
-            done={setUp}
-            label="Places and people"
-            detail={`${placed}/${scenes.length} scenes placed · ${linked}/${lines.length} lines linked`}
-          />
-          <StepChip
-            n={2}
-            done={setUp && pictures}
-            label="Their pictures"
-            detail={`${locations.filter((x) => x.pictured).length + cast.filter((x) => x.pictured).length}/${locations.length + cast.length} have pictures`}
-          />
-          <StepChip
-            n={3}
-            done={setUp && dressed}
-            label="Outfits (looks)"
-            detail={`${cast.filter((x) => x.looks > 0).length}/${cast.length} characters dressed`}
-          />
-          <StepChip
-            n={4}
-            done={scenes.length > 0 && withShots === scenes.length}
-            label="Shots"
-            detail={`${withShots}/${scenes.length} scenes have shots${shots.length ? ` · ${shots.length} shot${shots.length === 1 ? "" : "s"}` : ""}`}
-          />
+        <div
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-3 rounded-[3px] border px-3 py-2.5 text-[13px]",
+            next ? "border-accent/60 bg-accent/5" : "border-pass/50 bg-pass/5",
+          )}
+          data-testid="prep-next"
+          data-step={next?.n ?? "done"}
+        >
+          {next ? (
+            <>
+              <span>
+                <span className="font-medium">
+                  Next: step {next.n}, {next.label.toLowerCase()}.
+                </span>{" "}
+                <span className="text-muted">{next.next.text}</span>
+              </span>
+              <Link
+                href={next.next.href}
+                className="inline-flex h-7 shrink-0 items-center rounded-[3px] border border-accent bg-accent px-3 text-[12px] font-medium text-accentfg hover:brightness-110"
+                data-testid="prep-next-go"
+              >
+                {next.next.go}
+              </Link>
+            </>
+          ) : (
+            <>
+              <span>
+                <span className="font-medium text-pass">✓ Every shot of this episode has its picture.</span>{" "}
+                <span className="text-muted">See them in the order they are cut.</span>
+              </span>
+              <Link
+                href={`${base}/episodes/${episode.slug}/sequence`}
+                className="shrink-0 text-accent hover:underline"
+                data-testid="prep-next-go"
+              >
+                Open the sequence
+              </Link>
+            </>
+          )}
+        </div>
+        <ol className="grid gap-2 text-[12.5px] md:grid-cols-5" data-testid="prep-steps">
+          {steps.map((x) => (
+            <StepChip key={x.n} n={x.n} done={x.done} label={x.label} detail={x.detail} />
+          ))}
         </ol>
 
-        <Panel title="1 · Places and people">
+        <FoldPanel id="prep-1" title="1 · Places and people" done={done(1)} summary={steps[0]!.detail}>
           <PrepForm
             resetKey={`${places.map((p) => `${p.key}:${p.current?.id ?? ""}`).join("|")}#${people.map((p) => `${p.key}:${p.current?.id ?? ""}`).join("|")}`}
             slug={slug}
@@ -102,9 +189,14 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
             locations={data.locations.filter((l) => !l.trashedAt).map((l) => ({ id: l.id, name: l.name }))}
             characters={data.characters.filter((c) => !c.trashedAt).map((c) => ({ id: c.id, name: c.name }))}
           />
-        </Panel>
+        </FoldPanel>
 
-        <Panel title="2 · Pictures: every place and person drawn the same way in every shot">
+        <FoldPanel
+          id="prep-2"
+          title="2 · Pictures: every place and person drawn the same way in every shot"
+          done={done(2)}
+          summary={steps[1]!.detail}
+        >
           {locations.length + cast.length === 0 ? (
             <p className="text-[12.5px] text-muted">Set up the places and people first.</p>
           ) : (
@@ -156,9 +248,14 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
               </ul>
             </>
           )}
-        </Panel>
+        </FoldPanel>
 
-        <Panel title="3 · Outfits: what each character wears in this episode">
+        <FoldPanel
+          id="prep-3"
+          title="3 · Outfits: what each character wears in this episode"
+          done={done(3)}
+          summary={steps[2]!.detail}
+        >
           {cast.length === 0 ? (
             <p className="text-[12.5px] text-muted">Set up the people first.</p>
           ) : (
@@ -188,12 +285,17 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
               </ul>
             </>
           )}
-        </Panel>
+        </FoldPanel>
 
-        <Panel title="4 · Shots: each scene split into the shots that will be filmed">
+        <FoldPanel
+          id="prep-4"
+          title="4 · Shots: each scene split into the shots that will be filmed"
+          done={done(4)}
+          summary={steps[3]!.detail}
+        >
           <p className="mb-2 text-[12.5px]">
             <Link
-              href={`${base}/episodes/${episode.slug}/shots#all-shots`}
+              href={`${shotsHref}#all-shots`}
               className="font-medium text-accent hover:underline"
               data-testid="prep-all-shots"
             >
@@ -219,7 +321,35 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
             </Link>
             .
           </p>
-        </Panel>
+        </FoldPanel>
+
+        <FoldPanel
+          id="prep-5"
+          title="5 · Pictures of the shots: the frame each shot is filmed from"
+          done={done(5)}
+          summary={steps[4]!.detail}
+        >
+          {shots.length === 0 ? (
+            <p className="text-[12.5px] text-muted">Plan the shots first.</p>
+          ) : (
+            <>
+              <p className="mb-2 text-[12.5px]">
+                <Link
+                  href={`${shotsHref}#all-frames`}
+                  className="font-medium text-accent hover:underline"
+                  data-testid="prep-all-frames"
+                >
+                  Fill in what each shot still needs and make a picture of every shot, all at once
+                </Link>
+              </p>
+              <p className="text-[12.5px] text-muted" data-testid="prep-frames-count">
+                {pictured} of {shots.length} shot{shots.length === 1 ? "" : "s"}{" "}
+                {pictured === 1 ? "has" : "have"} a picture. Or one at a time: open a shot and make its
+                Production Frame there.
+              </p>
+            </>
+          )}
+        </FoldPanel>
       </div>
     </div>
   );

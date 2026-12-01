@@ -3,7 +3,11 @@ import type { ImageEditSpec } from "@/domain/generation/image-edit";
 import type { CreatorDirection } from "@/domain/generation/prompt-plan";
 import type { CandidateRepository, CandidateSetView } from "@/data/candidates-repository";
 import { animationSource, type AnimationSourceFrame } from "@/domain/generation/animation";
-import { GenerationSubmitError, type GenerationRepository } from "@/data/generation-repository";
+import {
+  GenerationSubmitError,
+  isGenerationSubmitError,
+  type GenerationRepository,
+} from "@/data/generation-repository";
 import {
   CANDIDATE_LABELS,
   describeComparison,
@@ -262,7 +266,8 @@ export function animationPreSpendByModel(args: {
 export interface CandidateSubmitResult {
   view: CandidateSetView;
   submitted: number;
-  failed: Array<{ label: string; model: string; error: string }>;
+  /** `code`: the repository's reason when it refused the submission (e.g. `project_busy`); absent otherwise. */
+  failed: Array<{ label: string; model: string; error: string; code?: string }>;
 }
 
 /** Deterministic per (set, position, package, model): a repeated submit replays instead of duplicating. */
@@ -474,7 +479,12 @@ export async function submitCandidateSet(args: {
       const message = err instanceof Error ? err.message : String(err);
       // the repository's atomic check is the final authority: once it refused the source, nothing more is sent
       if (err instanceof GenerationSubmitError && err.code === "stale_animation_source") sourceMoved = true;
-      failed.push({ label: it.label, model: it.fit.displayName, error: message });
+      failed.push({
+        label: it.label,
+        model: it.fit.displayName,
+        error: message,
+        ...(isGenerationSubmitError(err) ? { code: err.code } : {}),
+      });
       await args.candidates.markSubmitFailed(member.id, message).catch(() => undefined);
     }
   }

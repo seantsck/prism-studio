@@ -1,0 +1,178 @@
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { EpisodeFrameShot, EpisodeFramesState } from "@/server/episode-frames";
+
+/**
+ * Pictures for every shot, as the page first shows it (markup only: nothing runs, the server actions are stubbed).
+ * What is checked here is what is SAID before anything is made: the price of exactly the pictures chosen, and which of
+ * them the engine would draw without a picture of their place.
+ */
+vi.mock("server-only", () => ({}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...rest }: { href: string; children: ReactNode }) =>
+    createElement("a", { href, ...rest }, children),
+}));
+vi.mock("@/components/images/refresh-while-active", () => ({ RefreshWhileActive: () => null }));
+vi.mock("@/server/episode-frame-actions", () => ({ makeEpisodeFrames: vi.fn(), readyEpisodeScene: vi.fn() }));
+
+const { AllFramesPanel } = await import("../all-frames-panel");
+
+const PAID = "openai-image/gpt-image-2.5-flare";
+const TEST = "mock/mock-image-1";
+const shot = (code: string, extra: Partial<EpisodeFrameShot> = {}): EpisodeFrameShot => ({
+  id: `shot-${code}`,
+  code,
+  title: `Shot ${code}`,
+  href: `/projects/p/episodes/ep-1/shots/shot-${code}`,
+  unvoiced: 0,
+  picture: null,
+  outdated: false,
+  making: null,
+  failed: null,
+  unused: null,
+  settle: false,
+  needsDetails: false,
+  blockers: [],
+  ...extra,
+});
+/** Two scenes, three shots ready to draw (1A, 1B, 2A) and one with lines (2B): details filled in, nothing made. */
+const state = (over: Partial<EpisodeFramesState> = {}): EpisodeFramesState => ({
+  scenes: [
+    { id: "s1", number: "1", heading: "INT. GYM - DAY", outdoors: false, shots: [shot("1A"), shot("1B")] },
+    {
+      id: "s2",
+      number: "2",
+      heading: "EXT. GATE - DAY",
+      outdoors: true,
+      shots: [shot("2A"), shot("2B", { unvoiced: 2 })],
+    },
+  ],
+  details: {
+    sceneIds: [],
+    counts: { shots: 0, links: 0, camera: 0, blocking: 0, weather: 0, outdoor: 0, dressed: 0, outdated: 0 },
+    looks: [],
+    locations: [],
+    weather: "Clear",
+    maxWeather: 120,
+  },
+  engines: [
+    { value: PAID, label: "GPT Image 2.5 Flare", paid: true, test: false },
+    { value: TEST, label: "Mock Image 1", paid: false, test: true },
+  ],
+  suggested: PAID,
+  prices: {
+    [PAID]: { "shot-1A": 0.2318, "shot-1B": 0.2318, "shot-2A": 0.0248, "shot-2B": 0.2318 },
+    [TEST]: { "shot-1A": 0, "shot-1B": 0, "shot-2A": 0, "shot-2B": 0 },
+  },
+  problems: { [PAID]: {}, [TEST]: {} },
+  placeLeftOut: {
+    [PAID]: { limit: 16, takesPlaces: true, shotIds: [] },
+    [TEST]: { limit: 0, takesPlaces: false, shotIds: ["shot-1A", "shot-1B", "shot-2A", "shot-2B"] },
+  },
+  atOnce: 3,
+  activeInProject: 0,
+  ...over,
+});
+const html = (s: EpisodeFramesState) =>
+  renderToStaticMarkup(createElement(AllFramesPanel, { slug: "p", episodeId: "e1", ...s }));
+/** The text of the one element with this test id ("" when it is not on the page). */
+const said = (markup: string, testId: string) => {
+  const m = markup.match(new RegExp(`<([a-z0-9]+)[^>]*data-testid="${testId}"[^>]*>(.*?)</\\1>`, "s"));
+  return m
+    ? m[2]!
+        .replace(/<!-- -->/g, "")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&#x27;/g, "'")
+        .replace(/&amp;/g, "&")
+    : "";
+};
+
+describe("pictures for every shot: what is said before anything is made", () => {
+  it("prices exactly the pictures to be made (each at three times its cost, in whole cents), and leaves shots with lines out", () => {
+    const page = html(state());
+    // 1A and 1B at $0.70 each, 2A at $0.08; 2B has lines and is left for later
+    expect(said(page, "all-frames-make")).toBe("Make 3 pictures · $1.48");
+    expect(said(page, "all-frames-lines")).toContain("Also draw the 1 shot with lines");
+    expect(page).not.toContain('data-testid="all-frames-no-place"');
+    // several scenes can be made: all of them can be ticked or unticked at once
+    expect(said(page, "all-frames-tick-all")).toBe("tick all");
+    expect(said(page, "all-frames-tick-none")).toBe("untick all");
+  });
+
+  it("says how many of those pictures the engine would draw without a picture of their place, and why", () => {
+    const some = html(
+      state({
+        placeLeftOut: {
+          [PAID]: { limit: 16, takesPlaces: true, shotIds: ["shot-1A", "shot-1B", "shot-2B"] },
+          [TEST]: { limit: 0, takesPlaces: false, shotIds: [] },
+        },
+      }),
+    );
+    // 2B is among them but is not being made (it has lines): it is not counted
+    expect(said(some, "all-frames-no-place")).toBe(
+      "2 of these 3 pictures are drawn without a picture of their place: GPT Image 2.5 Flare takes at most 16 reference pictures, and the pictures of the people in a shot come first. The place is then drawn from its description alone, so it can look different from shot to shot. Open a shot to see what its picture is drawn from.",
+    );
+    const all = html(
+      state({
+        placeLeftOut: {
+          [PAID]: { limit: null, takesPlaces: true, shotIds: ["shot-1A", "shot-1B", "shot-2A"] },
+          [TEST]: { limit: 0, takesPlaces: false, shotIds: [] },
+        },
+      }),
+    );
+    expect(said(all, "all-frames-no-place")).toMatch(
+      /^All 3 of these pictures are drawn without a picture of their place: GPT Image 2\.5 Flare takes only so many reference pictures, and/,
+    );
+    // an engine that takes no pictures of places at all says so
+    const none = html(
+      state({
+        placeLeftOut: {
+          [PAID]: { limit: 16, takesPlaces: false, shotIds: ["shot-2A"] },
+          [TEST]: { limit: 0, takesPlaces: false, shotIds: [] },
+        },
+      }),
+    );
+    expect(said(none, "all-frames-no-place")).toMatch(
+      /^1 of these 3 pictures is drawn without a picture of their place: GPT Image 2\.5 Flare takes no pictures of places\. The place is then/,
+    );
+  });
+
+  it("says nothing of the kind for a test engine (a test pattern is drawn from nothing), nor when nothing is to be made", () => {
+    // only the test engine is offered: it is the one chosen
+    const test = html(
+      state({
+        engines: [{ value: TEST, label: "Mock Image 1", paid: false, test: true }],
+        suggested: TEST,
+      }),
+    );
+    expect(said(test, "all-frames-make")).toBe("Make 3 pictures · free");
+    expect(test).not.toContain('data-testid="all-frames-no-place"');
+    // the details are not filled in yet: nothing is priced, nothing can be made, and nothing is said about places
+    const before = html(
+      state({
+        scenes: [
+          {
+            id: "s1",
+            number: "1",
+            heading: "INT. GYM - DAY",
+            outdoors: false,
+            shots: [shot("1A", { needsDetails: true })],
+          },
+        ],
+        details: { ...state().details, sceneIds: ["s1"], counts: { ...state().details.counts, shots: 1 } },
+        prices: { [PAID]: {}, [TEST]: {} },
+        placeLeftOut: {
+          [PAID]: { limit: 16, takesPlaces: true, shotIds: [] },
+          [TEST]: { limit: 0, takesPlaces: false, shotIds: [] },
+        },
+      }),
+    );
+    expect(said(before, "all-frames-make")).toBe("Nothing to make right now");
+    expect(said(before, "all-frames-why-none")).toBe("Fill in the details above first.");
+    expect(before).not.toContain('data-testid="all-frames-no-place"');
+    // one scene only: there is nothing to tick all of
+    expect(before).not.toContain('data-testid="all-frames-pick-all"');
+  });
+});
