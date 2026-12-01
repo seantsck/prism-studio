@@ -3921,3 +3921,164 @@ test("ZZJ: once everyone who speaks is a named person the cast step says so, and
   await expect(page.getByTestId("supporting-cast")).toContainText("Everyone who speaks is a named person.");
   await expect(page.getByTestId("supporting-cast-plan")).toHaveCount(0);
 });
+
+test("ZZK: an episode's shots are planned by Prism for every scene at once, looked over, and created with their place, people and outfits", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // a series of its own: two scenes, two people, one of them in both
+  await page.goto("/");
+  await page.getByTestId("new-series-title").fill("Shot Day");
+  await page.locator("#premise").fill("A point guard learns what to do with a day off.");
+  await page.getByTestId("new-series-create").click();
+  await expect(page).toHaveURL(/\/projects\/shot-day\/start/, { timeout: 30_000 });
+  const base = "/projects/shot-day";
+  await page.goto(`${base}/episodes/ep-1/script`);
+  await page
+    .locator('textarea[name="scriptText"]')
+    .fill(
+      [
+        "INT. TEST GAMES HALL - DAY",
+        "",
+        "Kaede ties her shoes at the baseline.",
+        "",
+        "KAEDE MORI",
+        "Ready when you are.",
+        "",
+        "REN OKADA",
+        "Then let's go.",
+        "",
+        "EXT. STREET - DAYS OFF - DAY",
+        "",
+        "KAEDE MORI",
+        "No practice today.",
+        "",
+        "KAEDE MORI",
+        "I don't know what to do with my hands.",
+        "",
+      ].join("\n"),
+    );
+  await page.getByRole("button", { name: "Save & sync structure" }).click();
+  await expect(page.getByText("Saved").first()).toBeVisible({ timeout: 30_000 });
+
+  // before the places are set the step says so, scene by scene
+  await page.goto(`${base}/episodes/ep-1/shots`);
+  const panel = page.getByTestId("all-shots");
+  await expect(panel.getByTestId("all-shots-unplaced-note")).toContainText("2 scenes have no location yet");
+  await expect(panel.getByTestId("all-shots-unplaced")).toHaveCount(2);
+
+  // steps 1 to 3 of getting the episode ready: its places and people, then what they wear (the test writer's looks)
+  await page.goto(`${base}/prepare?ep=ep-1`);
+  for (const [key, name] of [
+    ["KAEDE MORI", "Kaede Mori"],
+    ["REN OKADA", "Ren Okada"],
+  ] as const) {
+    const person = page.locator(`[data-testid="prep-person"][data-key="${key}"]`);
+    await person.getByTestId("prep-person-choice").selectOption("new");
+    await person.getByTestId("prep-person-name").fill(name);
+  }
+  await page.getByTestId("prep-apply").click();
+  await expect(page.getByTestId("prep-done")).toHaveText(/2 scenes placed and 4 lines linked/, {
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("prep-step").nth(3)).toContainText("0/2 scenes have shots");
+  await page.goto(`${base}/looks`);
+  page.once("dialog", (d) => void d.accept());
+  await page.getByTestId("all-looks-plan-go").click();
+  const looks = page.getByTestId("all-looks-review");
+  await expect(looks).toBeVisible({ timeout: 90_000 });
+  await looks.getByTestId("all-looks-apply").click();
+  await expect(page.getByTestId("all-looks-applied")).toContainText("Created 4 looks for 2 characters", {
+    timeout: 30_000,
+  });
+
+  // 1. the Shots step, reached from the episode's steps: every scene is ticked, one price, one question
+  await page.goto(`${base}/prepare?ep=ep-1`);
+  await page.getByTestId("prep-all-shots").click();
+  await expect(page).toHaveURL(/\/projects\/shot-day\/episodes\/ep-1\/shots#all-shots$/);
+  await expect(panel.getByTestId("all-shots-summary")).toContainText("0 of 2 scenes have shots.");
+  await expect(panel.getByTestId("all-shots-unplaced-note")).toHaveCount(0);
+  const scene = (n: number) => panel.locator(`[data-testid="all-shots-scene"][data-scene="${n}"]`);
+  await expect(scene(1)).toHaveAttribute("data-status", "none");
+  await expect(scene(1)).toContainText("INT. TEST GAMES HALL - DAY · 2 lines");
+  await expect(scene(2).getByTestId("all-shots-status")).toHaveText("Not planned yet");
+  const plan = panel.getByTestId("all-shots-plan");
+  await expect(plan).toHaveText("Plan the shots of 2 scenes with Prism · free");
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.accept();
+  });
+  await plan.click();
+  await expect.poll(() => asked).toContain("Nothing is created until you have looked the plans over.");
+  // the page keeps itself up to date until both plans are written; nothing is created yet
+  await expect(scene(1)).toHaveAttribute("data-status", "planned", { timeout: 120_000 });
+  await expect(scene(2)).toHaveAttribute("data-status", "planned", { timeout: 120_000 });
+  await expect(panel.getByTestId("all-shots-summary")).toContainText("0 of 2 scenes have shots.");
+  await expect(panel.getByTestId("all-shots-planning")).toHaveCount(0);
+  await expect(panel.getByTestId("all-shots-done")).toHaveCount(0);
+  await expect(scene(1).getByTestId("all-shots-status")).toContainText(/\d+ shots planned/);
+
+  // 2. what each plan would create is listed in its row, and each plan has its own page for changes
+  const list = scene(1).getByTestId("all-shots-list");
+  await list.locator("summary").click();
+  await expect(list.locator("li").first()).toContainText("wide · Kaede Mori, Ren Okada · 2 lines");
+  // what everyone wears is the Look that fits where the scene is
+  const review = await scene(1).getByTestId("all-shots-review").getAttribute("href");
+  expect(review).toMatch(/^\/projects\/shot-day\/episodes\/ep-1\/scenes\/[^/]+\/plan\?proposal=/);
+  expect((await page.request.get(review!)).status()).toBe(200);
+  const worn = (n: number, who: string) =>
+    scene(n).getByTestId("all-shots-wear").getByLabel(`What ${who} wears in scene ${n}`);
+  await expect(worn(1, "Kaede Mori").locator("option:checked")).toHaveText("Test uniform");
+  await expect(worn(1, "Ren Okada").locator("option:checked")).toHaveText("Test uniform");
+  await expect(worn(2, "Kaede Mori").locator("option:checked")).toHaveText("Test casual");
+  await expect(scene(2).getByTestId("all-shots-wear")).not.toContainText("Ren Okada");
+  // the creator decides otherwise for the street
+  await worn(2, "Kaede Mori").selectOption({ label: "Test uniform" });
+
+  // 3. created together. The browser's own question is blocked here, so it is asked in the page
+  const create = panel.getByTestId("all-shots-create");
+  await expect(create).toHaveText(/^Create the \d+ shots of 2 scenes$/);
+  await create.click();
+  const ask = panel.getByTestId("all-shots-confirm");
+  await expect(ask).toContainText(
+    "Each one gets its scene's location, the people in frame and their outfits.",
+  );
+  await ask.getByTestId("all-shots-yes").click();
+  const done = panel.getByTestId("all-shots-done");
+  await expect(done).toHaveText(/^Created \d+ shots in 2 scenes\.$/, { timeout: 60_000 });
+  const count = Number((await done.innerText()).match(/Created (\d+)/)![1]);
+  await expect(panel.getByTestId("all-shots-summary")).toContainText(
+    `✓ 2 of 2 scenes have shots (${count} shots).`,
+    { timeout: 30_000 },
+  );
+  await expect(scene(1)).toHaveAttribute("data-status", "made");
+  await expect(scene(2).getByTestId("all-shots-status")).toHaveText(/^✓ \d+ shots? · plan again$/);
+  const again = await scene(2).getByTestId("all-shots-again").getAttribute("href");
+  expect(again).toMatch(/^\/projects\/shot-day\/episodes\/ep-1\/scenes\/[^/]+\/plan$/);
+  expect((await page.request.get(again!)).status()).toBe(200);
+  await expect(plan).toHaveCount(0);
+  await expect(create).toHaveCount(0);
+  await expect(done).toBeVisible(); // what was done stays on screen
+
+  // the Shots are in the episode's list, each in its scene's place with the people in frame
+  await page.reload();
+  const rows = page.locator("tbody tr");
+  await expect(rows).toHaveCount(count);
+  await expect(rows.filter({ hasText: "Test Games Hall" }).first()).toBeVisible();
+  await expect(rows.filter({ hasText: "Kaede Mori, Ren Okada" }).first()).toBeVisible();
+  await expect(rows.filter({ hasText: "No practice today." }).first()).toContainText("Street");
+  // and dressed: in the street, as the creator chose
+  await rows.filter({ hasText: "No practice today." }).first().getByRole("link").first().click();
+  await expect(page).toHaveURL(/\/projects\/shot-day\/episodes\/ep-1\/shots\/[^/]+/, { timeout: 30_000 });
+  const cast = page.locator('div[class*="p-2.5"]', {
+    has: page.locator('input[name="characterId"]:checked'),
+  });
+  await expect(cast).toHaveCount(1);
+  await expect(cast).toContainText("Kaede Mori");
+  await expect(cast.locator('select[name^="look:"] option:checked')).toHaveText("Test uniform");
+
+  // the episode's steps say so too
+  await page.goto(`${base}/prepare?ep=ep-1`);
+  await expect(page.getByTestId("prep-step").nth(3)).toContainText(`2/2 scenes have shots · ${count} shots`);
+});

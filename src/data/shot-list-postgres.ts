@@ -137,6 +137,16 @@ export class PostgresShotListData implements ShotListRepository {
     });
   }
 
+  async listForEpisode(projectId: string, episodeId: string) {
+    return this.tx(async (c) => {
+      const r = await c.query(
+        "select * from shot_list_proposals where project_id = $1 and episode_id = $2 order by scene_id, version desc",
+        [projectId, episodeId],
+      );
+      return r.rows.map((x) => mapShotList(x as Row));
+    });
+  }
+
   async get(projectId: string, id: string) {
     return this.tx(async (c) => {
       const r = await c.query("select * from shot_list_proposals where id = $1 and project_id = $2", [

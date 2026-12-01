@@ -55,6 +55,8 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
     people.every((p) => p.current || p.suggestion.kind !== "new");
   const pictures = locations.every((x) => x.pictured) && cast.every((x) => x.pictured);
   const dressed = cast.every((x) => x.looks > 0);
+  const shots = data.shots.filter((s) => s.episodeId === episode.id);
+  const withShots = scenes.filter((s) => shots.some((x) => x.sceneId === s.id)).length;
 
   return (
     <div>
@@ -82,7 +84,12 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
             label="Outfits (looks)"
             detail={`${cast.filter((x) => x.looks > 0).length}/${cast.length} characters dressed`}
           />
-          <StepChip n={4} done={false} label="Breakdown & storyboard" detail="Shots for each scene" />
+          <StepChip
+            n={4}
+            done={scenes.length > 0 && withShots === scenes.length}
+            label="Shots"
+            detail={`${withShots}/${scenes.length} scenes have shots${shots.length ? ` · ${shots.length} shot${shots.length === 1 ? "" : "s"}` : ""}`}
+          />
         </ol>
 
         <Panel title="1 · Places and people">
@@ -183,9 +190,18 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
           )}
         </Panel>
 
-        <Panel title="4 · Shots">
-          <p className="text-[12.5px]">
-            With places, people and outfits set, each scene is broken into shots:{" "}
+        <Panel title="4 · Shots: each scene split into the shots that will be filmed">
+          <p className="mb-2 text-[12.5px]">
+            <Link
+              href={`${base}/episodes/${episode.slug}/shots#all-shots`}
+              className="font-medium text-accent hover:underline"
+              data-testid="prep-all-shots"
+            >
+              Plan every scene&apos;s shots with Prism and create them, all at once
+            </Link>
+          </p>
+          <p className="text-[12.5px] text-muted">
+            Or by hand:{" "}
             <Link
               href={`${base}/episodes/${episode.slug}/breakdown`}
               className="text-accent hover:underline"

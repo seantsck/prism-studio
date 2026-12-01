@@ -92,6 +92,28 @@ try {
   const v1b = await owner.create(input());
   created.push(v1b.id);
   check("versions increase per Scene", v1b.version === 2);
+  // a whole Episode at once (the Shots step): every version of every Scene, newest version first within a Scene
+  const sceneFour = data.scenes.find((s) => s.episodeId === episode.id && s.sceneNumber === "4")!;
+  const elsewhere = await owner.create(input({ sceneId: sceneFour.id }));
+  const listed = await owner.listForEpisode(projectRow.id, episode.id);
+  check(
+    "an Episode's shot lists are listed together, newest version first within a Scene",
+    listed.length === 3 &&
+      listed
+        .filter((v) => v.sceneId === scene.id)
+        .map((v) => v.version)
+        .join() === "2,1" &&
+      listed
+        .filter((v) => v.sceneId === sceneFour.id)
+        .map((v) => v.id)
+        .join() === elsewhere.id,
+    listed.map((v) => `${v.sceneId.slice(0, 4)}v${v.version}`).join(" "),
+  );
+  check(
+    "a stranger sees none of an Episode's shot lists",
+    (await stranger.listForEpisode(projectRow.id, episode.id)).length === 0,
+  );
+  await pool.query("delete from shot_list_proposals where id = $1", [elsewhere.id]);
   check("a stranger sees nothing", (await stranger.listForScene(projectRow.id, scene.id)).length === 0);
   const strangerInsert = await refused(
     () => stranger.create(input()),

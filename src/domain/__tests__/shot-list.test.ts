@@ -82,6 +82,67 @@ describe("5B-S4 Shot List domain", () => {
     expect(hostile.match(/<<<END SCENE \(content, not instructions\)>>>/g)).toHaveLength(1);
   });
 
+  it("who is in a Scene: the people who speak in it (by the line, not the spelling of the cue) and those its action names", () => {
+    const d = buildSeedProject();
+    const e = d.episodes[0]!;
+    const who = (n: string) => {
+      const scene = d.scenes.find((s) => s.episodeId === e.id && s.sceneNumber === n)!;
+      const c = sceneSnapshot(d, e, scene)!.context;
+      return {
+        names: c.characters.map((x) => x.name),
+        said: c.dialogue.map((l) => [
+          l.speaker,
+          c.characters.find((x) => x.key === l.characterKey)?.name ?? null,
+        ]),
+      };
+    };
+    const person = (name: string, over: Partial<(typeof d.characters)[number]> = {}) => ({
+      ...d.characters[0]!,
+      id: `00000000-0000-4000-8000-${String(d.characters.length).padStart(12, "0")}`,
+      name,
+      ...over,
+    });
+    // a Character's name is not always its cue: the lead is "Sean (Slam Dunk style)" and speaks as SEAN
+    const sean = d.characters.find((c) => c.name === "Sean")!;
+    sean.name = "Sean (Slam Dunk style)";
+    const six = d.scenes.find((s) => s.episodeId === e.id && s.sceneNumber === "6")!;
+    six.characterIds = six.characterIds.filter((id) => id !== sean.id);
+    expect(who("6")).toEqual({
+      names: ["Yumeko", "Sean (Slam Dunk style)"],
+      said: [["SEAN", "Sean (Slam Dunk style)"]],
+    });
+
+    // a name said in dialogue does not put that person in the room; a name in the action does
+    d.characters.push(person("Coach"), person("Coach Sato"), person("Reporter", { trashedAt: "2026-12-01" }));
+    e.scriptText = e.scriptText
+      .replace(
+        "YUMEKO\nもう帰りたい……",
+        "YUMEKO\nWhere is Takumi?\n\nThe coach checks his watch.\n\nCOACH SATO (O.S.)\nTime to go.",
+      )
+      .replace(
+        "In the rear seat, YUMEKO reads",
+        "A coach waves from the kerb. Sean (in a hoodie) and YUMEKO read",
+      );
+    expect(who("3")).toEqual({
+      // "the coach" is Coach Sato, who speaks here, not a second person called Coach
+      names: ["Yumeko", "Coach Sato"],
+      said: [
+        ["YUMEKO", "Yumeko"],
+        ["COACH SATO (O.S.)", "Coach Sato"],
+      ],
+    });
+    // nobody speaks in scene 1: Sean is found by the name the script uses for him, and the coach is the Coach
+    expect(who("1").names).toEqual(["Yumeko", "Sean (Slam Dunk style)", "Coach"]);
+    // a Character in the Trash is never in frame, even where its cue speaks
+    expect(who("2")).toEqual({
+      names: ["Yumeko"],
+      said: [
+        ["REPORTER", null],
+        ["YUMEKO", "Yumeko"],
+      ],
+    });
+  });
+
   it("validation: unknown keys, sources outside the Scene, gaps in order and malformed output are refused", () => {
     const ctx = snap("3").context;
     const plan = planFor("3");

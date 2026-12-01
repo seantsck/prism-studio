@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { ReadinessBadge, ScoreBar } from "@/components/shared";
-import { Badge, Button, PageHeader, STATUS_TONE } from "@/components/ui";
+import { AllShotsPanel } from "@/components/shots/all-shots-panel";
+import { Badge, Button, PageHeader, Panel, STATUS_TONE } from "@/components/ui";
 import { formatSeconds } from "@/domain/duration";
 import type { Episode, ProjectData } from "@/domain/schemas";
 import { dialogueSummary, summarizeEpisode } from "@/domain/summary";
 import { QA_STATUS_LABELS } from "@/domain/continuity/status";
 import { shotPath } from "@/lib/paths";
+import { episodeShotsState } from "@/server/episode-shots";
 import { loadPipeline } from "@/server/pipeline";
 import { createShot } from "@/server/actions";
 import { ActionForm } from "@/components/action-form";
@@ -15,6 +17,7 @@ export async function ShotsView({ data, episode }: { data: ProjectData; episode:
   const pipeline = await loadPipeline(data);
   const scenes = data.scenes.filter((s) => s.episodeId === episode.id).sort((a, b) => a.order - b.order);
   const slug = data.project.slug;
+  const step = scenes.length ? await episodeShotsState(data, episode) : null;
 
   return (
     <div>
@@ -23,6 +26,13 @@ export async function ShotsView({ data, episode }: { data: ProjectData; episode:
         subtitle={`${summaries.length} shots · ${summaries.filter((s) => s.report.ready).length} ready to generate`}
       />
       <div className="space-y-6 p-6">
+        {step ? (
+          <Panel title="All shots: plan every scene of this episode">
+            <div id="all-shots" className="scroll-mt-4">
+              <AllShotsPanel slug={slug} episodeId={episode.id} {...step} />
+            </div>
+          </Panel>
+        ) : null}
         {scenes.map((scene) => {
           const items = summaries.filter((s) => s.ctx.shot.sceneId === scene.id);
           return (
