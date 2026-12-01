@@ -163,8 +163,11 @@ export function AllCharactersPanel({
   const lastTry = useRef<Record<string, number>>({});
   const inFlight = useRef<Set<string>>(new Set());
   useEffect(() => {
+    // every character's front view goes first (each one's face is seen early, and its other views are made from it)
+    const frontsWaiting = Object.values(waiting).some((w) => w.items.some((i) => i.id === "front"));
     for (const [id, w] of Object.entries(waiting)) {
       if (inFlight.current.has(id)) continue;
+      if (frontsWaiting && !w.items.some((i) => i.id === "front")) continue;
       if (!w.afterFront && !w.afterLeft && activeInProject >= atOnce) continue;
       if (Date.now() - (lastTry.current[id] ?? 0) < 4000) continue;
       lastTry.current[id] = Date.now();

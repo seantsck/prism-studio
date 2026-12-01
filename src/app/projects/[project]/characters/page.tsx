@@ -13,7 +13,15 @@ import { characterViewsState } from "@/server/character-set";
 import { getGenerationConfig, getGenerationRepo } from "@/server/generation";
 import { quoteReferenceViews, SUGGESTED_VIEWS_MODEL } from "@/server/reference-views";
 import { studioModels } from "@/server/reference-studio";
-import { quoteCharacterFill } from "@/server/series-start";
+import { quoteCastPlan, quoteCharacterFill } from "@/server/series-start";
+import { SupportingCastPanel } from "@/components/characters/supporting-cast-panel";
+import {
+  castGroups,
+  isCastRequest,
+  parseCastIdeas,
+  type CastGroup,
+  type CastPlan,
+} from "@/domain/supporting-cast";
 import { autoFillCharacter } from "@/server/sheet-autofill";
 import { getWritingRepo } from "@/server/story";
 
@@ -26,6 +34,12 @@ export default async function CharactersPage({ params }: { params: Promise<{ pro
   const inStory = data.project.purpose !== "library";
 
   // the all-characters step: each Character's description from Prism and the reference views its part needs
+  let castLatest: WritingProposal | null = null;
+  let castStep: {
+    groups: CastGroup[];
+    quote: Parameters<typeof SupportingCastPanel>[0]["quote"];
+    request: { id: string; status: string; plan: CastPlan | null } | null;
+  } | null = null;
   let all: {
     items: AllCharactersItem[];
     engines: Array<{ value: string; label: string; paid: boolean; test: boolean }>;
@@ -49,6 +63,17 @@ export default async function CharactersPage({ params }: { params: Promise<{ pro
           for (const c of cast())
             if (isCharacterRequest(p.instruction, c.id) && p.createdAt > (latest.get(c.id)?.createdAt ?? ""))
               latest.set(c.id, p);
+    }
+    // the newest "Settle the supporting cast" request, while it is not applied or discarded
+    if (firstEpisode) {
+      const writing = await getWritingRepo();
+      for (const s of await writing.listSessions(data.project.id, firstEpisode.id))
+        for (const p of await writing.listProposals(data.project.id, s.id))
+          if (
+            isCastRequest(p.instruction, data.project.id) &&
+            (!castLatest || p.createdAt > castLatest.createdAt)
+          )
+            castLatest = p;
     }
     const open = (id: string) => {
       const p = latest.get(id);
@@ -96,6 +121,27 @@ export default async function CharactersPage({ params }: { params: Promise<{ pro
       });
     }
     all = { items, engines };
+    const groups = castGroups(data);
+    if (groups.length) {
+      const q = quoteCastPlan(data);
+      const live =
+        castLatest && castLatest.status !== "rejected" && castLatest.status !== "accepted"
+          ? castLatest
+          : null;
+      castStep = {
+        groups,
+        quote: q.ok
+          ? { ok: true, model: q.model, label: q.label, paid: q.paid, usd: q.usd }
+          : { ok: false, reason: q.reason },
+        request: live
+          ? {
+              id: live.id,
+              status: live.status,
+              plan: live.status === "ready" && live.result ? parseCastIdeas(live.result.ideas, groups) : null,
+            }
+          : null,
+      };
+    }
   }
   const activeInProject = inStory
     ? (await (await getGenerationRepo()).listActiveProjectJobs(data.project.id)).length
@@ -116,6 +162,21 @@ export default async function CharactersPage({ params }: { params: Promise<{ pro
       )}
       <div className="grid gap-6 p-6 lg:grid-cols-[1fr_320px]">
         <div className="space-y-2">
+          {castStep ? (
+            <Panel title="Supporting cast: who is who in every episode" className="mb-2">
+              <div className="p-3" id="supporting-cast">
+                <SupportingCastPanel
+                  slug={slug}
+                  groups={castStep.groups}
+                  characters={data.characters
+                    .filter((c) => !c.trashedAt)
+                    .map((c) => ({ id: c.id, name: c.name }))}
+                  quote={castStep.quote}
+                  request={castStep.request}
+                />
+              </div>
+            </Panel>
+          ) : null}
           {all && all.items.length ? (
             <Panel title="All characters: descriptions and pictures" className="mb-2">
               <div className="p-3" id="all-characters">

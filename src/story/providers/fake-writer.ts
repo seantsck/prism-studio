@@ -1,6 +1,7 @@
 import { BIBLE_AI_FIELDS, isBibleRequest } from "@/domain/bible-ai";
 import { CHARACTER_AI_FIELDS, isCharacterRequest } from "@/domain/character-ai";
 import { LOCATION_AI_FIELDS, isLocationRequest } from "@/domain/location-ai";
+import { isCastRequest } from "@/domain/supporting-cast";
 import type { WritingResult } from "@/domain/story/writing";
 import type { WritingRequest } from "../provider";
 
@@ -147,6 +148,24 @@ export function fakeWriting(req: WritingRequest): WritingResult {
       alternatives: [],
       ideas,
     };
+  }
+
+  // the supporting cast: one idea per cue of each Episode, in order; the same cue is the same test person throughout
+  // (a cue said by many at once is an extra), a test pattern, never a real cast
+  if (req.mode === "brainstorm" && isCastRequest(req.instruction)) {
+    const cues = [...req.instruction.matchAll(/^(E\d+ [^·\n]+?)\s+·/gm)].map((m) => m[1]!.trim());
+    const ideas = cues.map((title) => {
+      const cue = title.replace(/^E\d+ /, "");
+      const crowd = /S$/.test(cue) && !/SS$/.test(cue);
+      const name = `Test ${cue.charAt(0)}${cue.slice(1).toLowerCase()}`;
+      return {
+        title,
+        detail: crowd
+          ? "Person: extra\nWho: a crowd\nLook: varied"
+          : `Person: ${name}\nWho: Test who for ${name}.\nLook: Test look for ${name}.`,
+      };
+    });
+    return { message: "Here is a test cast (a placeholder from the test writer).", alternatives: [], ideas };
   }
 
   // a location sheet: one idea per field (named lists as "Name: description"), a test pattern

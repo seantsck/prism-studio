@@ -11,7 +11,7 @@ import {
   type ProjectData,
 } from "@/domain/schemas";
 import { changedSceneIds } from "@/domain/story/revisions";
-import { castMatcher, placeMatcher } from "@/domain/episode-prep";
+import { castMatcher, personKey, placeMatcher } from "@/domain/episode-prep";
 import { sourceFingerprint } from "@/domain/story/source";
 import { requireUser } from "./auth";
 import { getWritingRepo } from "./story";
@@ -28,10 +28,14 @@ export async function syncEpisodeScript(data: ProjectData, repo: Repository, epi
   const parsed = parseScreenplay(text);
   const epScenes = data.scenes.filter((s) => s.episodeId === episode.id);
   const epLines = data.dialogueLines.filter((l) => l.episodeId === episode.id);
-  const nameOf = (l: (typeof epLines)[number]) =>
-    l.characterId
-      ? (data.characters.find((c) => c.id === l.characterId)?.name.toUpperCase() ?? l.speakerLabel)
-      : l.speakerLabel;
+  // a stored line answers to its own cue as well as to its Character's name: a cue set to a named person ("TEAMMATE"
+  // → Kenji) still finds its line, so its id, its translation and who it is are kept
+  const nameOf = (l: (typeof epLines)[number]) => {
+    const named = l.characterId
+      ? data.characters.find((c) => c.id === l.characterId)?.name.toUpperCase()
+      : null;
+    return named ? [named, l.speakerLabel] : [l.speakerLabel];
+  };
   const epActions = data.actionBlocks.filter((a) => a.episodeId === episode.id);
   const sync = syncScript(parsed, epScenes, epLines, nameOf, epActions);
 
@@ -66,7 +70,14 @@ export async function syncEpisodeScript(data: ProjectData, repo: Repository, epi
 
     for (const l of s.lines) {
       const prevLine = epLines.find((x) => x.id === l.existingId);
-      const characterId = castOf(l.parsed.speaker);
+      // the same cue on the same line keeps who it was set to (a cue can be different people in different Episodes)
+      const kept =
+        prevLine?.characterId &&
+        personKey(prevLine.speakerLabel) === personKey(l.parsed.speaker) &&
+        data.characters.some((c) => c.id === prevLine.characterId && !c.trashedAt)
+          ? prevLine.characterId
+          : null;
+      const characterId = kept ?? castOf(l.parsed.speaker, episode.id);
       const line = dialogueLineSchema.parse({
         id: prevLine?.id ?? randomUUID(),
         projectId: data.project.id,

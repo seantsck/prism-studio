@@ -47,20 +47,28 @@ export function castMatcher(data: Pick<ProjectData, "characters" | "dialogueLine
   const ids = new Set(live.map((c) => c.id));
   const exact = new Map(live.map((c) => [c.name.toUpperCase(), c.id]));
   const learned = new Map<string, Map<string, number>>();
+  // the same, within each Episode: a cue set to one person in an Episode is that person there first
+  const learnedIn = new Map<string, Map<string, number>>();
+  const count = (m: Map<string, Map<string, number>>, key: string, id: string) => {
+    const counts = m.get(key) ?? new Map<string, number>();
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+    m.set(key, counts);
+  };
   for (const l of data.dialogueLines) {
     if (!l.characterId || !ids.has(l.characterId)) continue;
     const key = personKey(l.speakerLabel);
-    const counts = learned.get(key) ?? new Map<string, number>();
-    counts.set(l.characterId, (counts.get(l.characterId) ?? 0) + 1);
-    learned.set(key, counts);
+    count(learned, key, l.characterId);
+    count(learnedIn, `${l.episodeId}|${key}`, l.characterId);
   }
   const byKey = new Map<string, string[]>();
   for (const c of live) byKey.set(personKey(c.name), [...(byKey.get(personKey(c.name)) ?? []), c.id]);
-  return (cue: string): string | null => {
+  return (cue: string, episodeId?: string): string | null => {
     const raw = cue.toUpperCase().trim();
     if (exact.has(raw)) return exact.get(raw)!;
     const key = personKey(cue);
     if (exact.has(key)) return exact.get(key)!;
+    const here = episodeId ? learnedIn.get(`${episodeId}|${key}`) : undefined;
+    if (here && here.size > 0) return [...here.entries()].sort((a, b) => b[1] - a[1])[0]![0];
     const seen = learned.get(key);
     if (seen && seen.size > 0) return [...seen.entries()].sort((a, b) => b[1] - a[1])[0]![0];
     const named = byKey.get(key);
@@ -183,4 +191,12 @@ export function episodePrep(
   }
   people.sort((a, b) => b.lines - a.lines);
   return { places, people };
+}
+
+/** The most common art style of the cast, so a new side character is drawn like the leads (or none). */
+export function castArtStyle(data: Pick<ProjectData, "characters">): string | null {
+  const counts = new Map<string, number>();
+  for (const c of data.characters)
+    if (!c.trashedAt && c.artStyle) counts.set(c.artStyle, (counts.get(c.artStyle) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }

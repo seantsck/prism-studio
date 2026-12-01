@@ -2,8 +2,8 @@
 
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { personKey, placeKey } from "@/domain/episode-prep";
-import { characterSchema, locationSchema, sceneSchema, type ProjectData } from "@/domain/schemas";
+import { castArtStyle, personKey, placeKey } from "@/domain/episode-prep";
+import { characterSchema, locationSchema, sceneSchema } from "@/domain/schemas";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
 import { keepInLibrary } from "./character-library";
@@ -28,14 +28,6 @@ function rowsOf(form: FormData, prefix: string) {
     });
   }
   return out;
-}
-
-/** The most common art style of the cast, so a new side character is drawn like the leads (or none). */
-function castArtStyle(data: ProjectData): string | null {
-  const counts = new Map<string, number>();
-  for (const c of data.characters)
-    if (!c.trashedAt && c.artStyle) counts.set(c.artStyle, (counts.get(c.artStyle) ?? 0) + 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
 /**
