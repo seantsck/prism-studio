@@ -111,6 +111,16 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
                   Describe every location and make the pictures their scripts need, all at once
                 </Link>
               </p>
+              <p className="mb-2 text-[12.5px]">
+                <Link
+                  href={`${base}/characters`}
+                  className="font-medium text-accent hover:underline"
+                  data-testid="prep-all-characters"
+                >
+                  Settle the supporting cast, describe every character and make the views their parts need,
+                  all at once
+                </Link>
+              </p>
               <ul className="space-y-1 text-[12.5px]" data-testid="prep-pictures">
                 {locations.map(({ l, scenes: n, pictured }) => (
                   <Need
@@ -145,20 +155,31 @@ export function PrepView({ data, episode }: { data: ProjectData; episode: Episod
           {cast.length === 0 ? (
             <p className="text-[12.5px] text-muted">Set up the people first.</p>
           ) : (
-            <ul className="space-y-1 text-[12.5px]" data-testid="prep-looks">
-              {cast.map(({ c, looks }) => (
-                <Need
-                  key={c.id}
-                  done={looks > 0}
-                  testId="prep-look"
-                  what={c.name}
-                  detail={looks ? `${looks} look${looks === 1 ? "" : "s"}` : "no outfit yet"}
-                  href={`${base}/looks`}
-                  todo="Add a look (uniform, school clothes…)"
-                  doneText="Dressed"
-                />
-              ))}
-            </ul>
+            <>
+              <p className="mb-2 text-[12.5px]">
+                <Link
+                  href={`${base}/looks#all-looks`}
+                  className="font-medium text-accent hover:underline"
+                  data-testid="prep-all-looks"
+                >
+                  Plan every character&apos;s looks from the scripts and make a picture of each, all at once
+                </Link>
+              </p>
+              <ul className="space-y-1 text-[12.5px]" data-testid="prep-looks">
+                {cast.map(({ c, looks }) => (
+                  <Need
+                    key={c.id}
+                    done={looks > 0}
+                    testId="prep-look"
+                    what={c.name}
+                    detail={looks ? `${looks} look${looks === 1 ? "" : "s"}` : "no outfit yet"}
+                    href={`${base}/looks`}
+                    todo="Add a look (uniform, school clothes…)"
+                    doneText="Dressed"
+                  />
+                ))}
+              </ul>
+            </>
           )}
         </Panel>
 
