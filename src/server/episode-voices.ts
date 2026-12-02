@@ -27,6 +27,9 @@ import {
 } from "@/generation/providers/elevenlabs/config";
 import { voiceAvailability } from "@/generation/voice-submission";
 import { ELEVENLABS_REFUSED, voiceRefusalText } from "@/domain/voices";
+
+/** A design ElevenLabs turned down: before #217 such a refusal was recorded as elevenlabs_http_403. */
+const REFUSED_CODES = new Set([ELEVENLABS_REFUSED, "elevenlabs_http_403"]);
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { getRepo } from "./repo";
 
@@ -231,8 +234,13 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
         : [],
       lineCount: own.length,
       // the words last used to design a voice (kept or not), else the kept voice's, else ones written from the Character
+      // (never words ElevenLabs turned down: those would only be turned down again)
       description:
-        (lastDesign && (!keptAt || lastDesign.attempt.createdAt > keptAt) ? lastDesign.attempt.prompt : "") ||
+        (lastDesign &&
+        (!keptAt || lastDesign.attempt.createdAt > keptAt) &&
+        !REFUSED_CODES.has(lastDesign.job?.lastErrorCode ?? "")
+          ? lastDesign.attempt.prompt
+          : "") ||
         kept?.description ||
         voiceDescriptionFor(character, language),
       sampleText,

@@ -470,6 +470,9 @@ describe("voices for every line", () => {
       /^ElevenLabs turned this voice description down\. It does not make voices that sound like children or minors/,
     );
     expect(after.failed).not.toMatch(/authenticate/);
+    // the words turned down are not offered again: the box goes back to the description written from the Character
+    expect(after.description).not.toContain("youthful");
+    expect(after.description).toBe(speaker.description);
     // designing again (described as the adult voice that plays the part) works
     await designVoice(
       form({

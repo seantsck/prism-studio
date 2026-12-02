@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
+import { readsAsMinor } from "@/domain/voices";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
 import type { ActionResult } from "@/server/action-result";
@@ -476,6 +477,13 @@ function SpeakerRow({
             onChange={(e) => setDescription(e.target.value)}
             data-testid="all-voices-description"
           />
+          {readsAsMinor(description) ? (
+            <p className="text-[11.5px] text-warn" data-testid="all-voices-minor-hint">
+              ElevenLabs may turn this down: it reads as a child&apos;s or a teenager&apos;s voice, which it
+              does not make. Describe the adult voice that plays the part, as anime casting does (e.g.
+              &ldquo;voiced by an adult actor in their early twenties: a young man&apos;s voice&rdquo;).
+            </p>
+          ) : null}
           {s.sampleText ? (
             <Button
               type="button"

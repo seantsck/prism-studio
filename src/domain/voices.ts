@@ -30,6 +30,25 @@ function opening(text: string, n: number): string {
  * What the voice engine is first told about how a Character sounds, from what the project says about them. The creator
  * edits it before designing. The language follows the lines (Japanese lines: "Speaks natural Japanese").
  */
+/**
+ * Words that make a voice description read as a child's or a minor's voice. ElevenLabs makes no such voice and turns
+ * the description down (`elevenlabs_refused`); a school-age part is voiced by an adult, as anime casting does.
+ */
+const MINOR_CUES =
+  /\b(high[- ]?school(?:er)?s?|junior[- ]high|middle[- ]school|elementary|grade[- ]school|school[- ]?(?:girl|boy|kid)s?|teen(?:s|age|aged|ager|agers)?|adolescen\w*|kids?|child(?:ren|ish)?|little (?:girl|boy)|youthful|minors?|underage|1[0-7][- ]?(?:years?[- ]old|yo|-year-old))\b/i;
+
+/** The description would read as a child's or a minor's voice (see MINOR_CUES). */
+export const readsAsMinor = (text: string) => MINOR_CUES.test(text);
+
+/** "woman", "man" or null, from the first word in the text that says which (she/he count). */
+function genderOf(text: string): "woman" | "man" | null {
+  const w = /\b(woman|women|girl|female|lady|she|her|hers|mother|actress)\b/i.exec(text);
+  const m = /\b(man|men|boy|male|gentleman|he|him|his|father)\b/i.exec(text);
+  if (w && (!m || w.index < m.index)) return "woman";
+  if (m) return "man";
+  return null;
+}
+
 export function voiceDescriptionFor(
   c: Pick<Character, "name" | "role" | "description" | "personality"> & { physicalDescription?: string },
   language: string,
@@ -43,6 +62,24 @@ export function voiceDescriptionFor(
     : language.toLowerCase().startsWith("en")
       ? "Speaks natural English."
       : "";
+  // a school-age part: the adult voice that plays it (as anime casting does), never a child's voice; its looks and
+  // its school life say nothing a voice needs
+  if (readsAsMinor(`${looks} ${who}`)) {
+    const gender = genderOf(`${looks} ${who} ${manner}`);
+    return clip(
+      [
+        `Voice for ${c.name}, a character in an anime series, voiced by an adult voice actor in their early twenties: ${
+          gender ? `a young ${gender}'s voice` : "a young adult's voice"
+        }, light and lively.`,
+        readsAsMinor(manner) ? "" : manner,
+        lang,
+        "Clear, close-miked dialogue.",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      VOICE_DESCRIPTION_MAX,
+    );
+  }
   return clip(
     [
       `Voice for ${c.name}, a character in an anime series.`,
