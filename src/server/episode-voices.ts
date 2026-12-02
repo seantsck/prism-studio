@@ -26,6 +26,7 @@ import {
   elevenLabsUsdPer1kChars,
 } from "@/generation/providers/elevenlabs/config";
 import { voiceAvailability } from "@/generation/voice-submission";
+import { ELEVENLABS_REFUSED, voiceRefusalText } from "@/domain/voices";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { getRepo } from "./repo";
 
@@ -253,7 +254,9 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
           : null,
       failed:
         newest && newest.attempt.status === "failed"
-          ? newest.job?.lastErrorMessage || "The last try did not finish."
+          ? newest.job?.lastErrorCode === ELEVENLABS_REFUSED
+            ? voiceRefusalText("design")
+            : newest.job?.lastErrorMessage || "The last try did not finish."
           : null,
       designUsd: sampleText
         ? elevenLabsUsdFor([...sampleText].length * ELEVENLABS_DESIGN_PREVIEWS, rate)
@@ -292,7 +295,9 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
       making: tries.some(inFlight),
       failed:
         newest && newest.attempt.status === "failed"
-          ? newest.job?.lastErrorMessage || "The last try did not finish."
+          ? newest.job?.lastErrorCode === ELEVENLABS_REFUSED
+            ? voiceRefusalText("line")
+            : newest.job?.lastErrorMessage || "The last try did not finish."
           : null,
       failedTry: newest && newest.attempt.status === "failed" ? newest.attempt.id : null,
       usd: voice && text ? elevenLabsUsdFor([...text].length, rate) : null,
