@@ -94,3 +94,9 @@ child"), which would leave the description asking for a minor's voice.
 - A description ElevenLabs turned down (`elevenlabs_refused`, or `elevenlabs_http_403` before #217) is never offered
   again as the box's starting words.
 - The Voices page warns under the box when the words typed read as a minor's voice, and suggests the adult framing.
+
+## Who the voice is for
+
+Each speaker on the Voices page shows its Character's picture (its canonical identity; else its front view; else the
+first of its pictures that can be shown), opening large, and its name links to the Character's page. An extra
+("Student 2") shows its part's Character. A Character with no picture shows "no picture", linking to its page.

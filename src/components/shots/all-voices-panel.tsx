@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import { readsAsMinor } from "@/domain/voices";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
@@ -401,9 +403,32 @@ function SpeakerRow({
       data-voice={s.voice ? "kept" : "none"}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold" data-testid="all-voices-speaker-name">
+        {s.pictureUrl ? (
+          <ZoomImage
+            src={s.pictureUrl}
+            alt={`${s.name}: who this voice is for`}
+            className="size-14 border border-line object-cover object-top"
+            wrapperClassName="block shrink-0"
+            caption={s.name}
+            data-testid="all-voices-picture"
+          />
+        ) : (
+          <Link
+            href={s.characterHref}
+            className="flex size-14 shrink-0 items-center justify-center border border-dashed border-line text-center text-[10px] leading-tight text-muted hover:text-ink"
+            title={`${s.name} has no picture yet: open the character`}
+            data-testid="all-voices-no-picture"
+          >
+            no picture
+          </Link>
+        )}
+        <Link
+          href={s.characterHref}
+          className="font-semibold hover:underline"
+          data-testid="all-voices-speaker-name"
+        >
           {s.name}
-        </span>
+        </Link>
         {s.sceneNumber ? <span className="text-[11px] text-muted">in scene {s.sceneNumber}</span> : null}
         <span className="text-[11px] text-muted">{plural(s.lineCount, "line")}</span>
         {s.voice ? (

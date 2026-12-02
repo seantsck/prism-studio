@@ -70,6 +70,8 @@ vi.mock("@/server/storage", () => ({
 import { toneWav } from "@/generation/providers/elevenlabs/fake-transport";
 import { cloneVoice, designVoice, keepVoice, recordLines, sameVoiceAs } from "../episode-voice-actions";
 import { getRegistry } from "@/server/generation";
+import { visualRoleOf } from "@/domain/visual-bible";
+import { previewUrl } from "@/lib/utils";
 import { FakeElevenLabsTransport } from "@/generation/providers/elevenlabs/fake-transport";
 import { ElevenLabsTransportError } from "@/generation/providers/elevenlabs/transport";
 import { autoUseVoices, episodeVoicesState, type EpisodeVoiceSpeaker } from "../episode-voices";
@@ -485,6 +487,59 @@ describe("voices for every line", () => {
     await work();
     const again = (await page()).state.speakers.find((s) => s.key === speaker.key)!;
     expect([again.failed, again.samples.length]).toEqual([null, 3]);
+  });
+
+  it("shows each speaker's picture (who the voice is for) and links to the character", async () => {
+    // one speaker's character gets two stored pictures: another view, then its canonical identity
+    const before = await page();
+    const who = before.state.speakers[0]!.characterId;
+    const images = before.data.assets.filter((x) => x.type === "image").slice(0, 2);
+    expect(images).toHaveLength(2);
+    for (const x of images)
+      await repo.upsert(before.data.project.id, "assets", { ...x, objectPath: `test/${x.id}.png` });
+    await repo.upsert(before.data.project.id, "identityRefs", {
+      id: crypto.randomUUID(),
+      characterId: who,
+      slot: "additional",
+      assetId: images[0]!.id,
+      label: "Another view",
+      metadata: {},
+      locked: false,
+    });
+    for (const r of before.data.identityRefs.filter(
+      (r) => r.characterId === who && visualRoleOf(r) === "canonical",
+    ))
+      await repo.upsert(before.data.project.id, "identityRefs", { ...r, metadata: {} });
+    await repo.upsert(before.data.project.id, "identityRefs", {
+      id: crypto.randomUUID(),
+      characterId: who,
+      slot: "additional",
+      assetId: images[1]!.id,
+      label: "Canonical identity",
+      metadata: { visualRole: "canonical", source: "visual_bible" },
+      locked: false,
+    });
+    const { data, state } = await page();
+    expect(state.speakers.find((s) => s.characterId === who)!.pictureUrl).toBe(
+      `/api/assets/${images[1]!.id}/preview`,
+    );
+    const assets = new Map(data.assets.map((x) => [x.id, x]));
+    let withPicture = 0;
+    for (const s of state.speakers) {
+      expect(s.characterHref).toBe(`/projects/${data.project.slug}/characters/${s.characterId}`);
+      // the character's pictures that can be shown
+      const shown = data.identityRefs.filter(
+        (r) => r.characterId === s.characterId && !!r.assetId && !!previewUrl(assets.get(r.assetId)),
+      );
+      const canonical = shown.find((r) => visualRoleOf(r) === "canonical");
+      if (canonical) {
+        // the canonical identity is the picture shown
+        expect(s.pictureUrl).toBe(previewUrl(assets.get(canonical.assetId!)));
+        withPicture++;
+      } else if (shown.length === 0) expect(s.pictureUrl).toBeNull();
+      else expect(s.pictureUrl).not.toBeNull();
+    }
+    expect(withPicture).toBeGreaterThan(0);
   });
 
   it("says why voices cannot be made where ElevenLabs is not set up", async () => {
