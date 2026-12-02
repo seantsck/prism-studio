@@ -493,7 +493,11 @@ export function ClipsPanel({
                         <div className="aspect-video w-full bg-panel2" />
                       )}
                       <div className="flex items-center gap-1 px-1 py-0.5 text-[11px]">
-                        <Link href={s.href} className="font-mono hover:underline">
+                        <Link
+                          href={s.href}
+                          className="font-mono hover:underline"
+                          aria-label={`Open shot ${s.code}`}
+                        >
                           {s.code}
                         </Link>
                         <span
