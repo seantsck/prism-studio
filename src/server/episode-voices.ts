@@ -42,10 +42,11 @@ export interface EpisodeVoiceSpeaker {
   description: string;
   /** what a new voice is heard reading (null: too few words in the episode to design one) */
   sampleText: string | null;
-  voice: { voiceId: string; sampleUrl: string | null } | null;
+  /** `own`: copied from the creator's own recording */
+  voice: { voiceId: string; sampleUrl: string | null; own: boolean } | null;
   /** the newest design's samples, when they are newer than the kept voice */
   samples: VoiceSample[];
-  working: "designing" | "keeping" | null;
+  working: "designing" | "keeping" | "cloning" | null;
   failed: string | null;
   /** the price of designing (cost, USD), null when there is nothing to design from */
   designUsd: number | null;
@@ -80,6 +81,8 @@ export interface EpisodeVoicesState {
 
 const assetUrl = (id: string) => `/api/assets/${id}`;
 const purposeOf = (v: SubjectAttemptView) => parseGenerationPurpose(v.attempt.request?.purpose);
+/** an attempt that gives a Character its voice: a designed sample kept, or a voice copied from a recording */
+const makesVoice = (v: SubjectAttemptView) => purposeOf(v) === "voice_keep" || purposeOf(v) === "voice_clone";
 const inFlight = (v: SubjectAttemptView) => v.attempt.status === "queued" || v.attempt.status === "running";
 const factOf = (v: SubjectAttemptView, position: number, key: string): string | null => {
   const o = v.outputs.find((x) => x.output.position === position);
@@ -140,10 +143,10 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
     const newest = tries[0] ?? null;
     const design =
       tries.find((v) => purposeOf(v) === "voice_design" && v.attempt.status === "succeeded") ?? null;
-    const keptAt = kept
-      ? (tries.find((v) => purposeOf(v) === "voice_keep" && factOf(v, 0, "voiceId") === kept.providerVoiceId)
-          ?.attempt.createdAt ?? null)
+    const keptBy = kept
+      ? (tries.find((v) => makesVoice(v) && factOf(v, 0, "voiceId") === kept.providerVoiceId) ?? null)
       : null;
+    const keptAt = keptBy?.attempt.createdAt ?? null;
     const samples: VoiceSample[] =
       design && (!kept || !keptAt || design.attempt.createdAt > keptAt)
         ? design.outputs
@@ -179,11 +182,18 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
         ? {
             voiceId: kept.providerVoiceId!,
             sampleUrl: kept.sampleAssetIds[0] ? assetUrl(kept.sampleAssetIds[0]) : null,
+            own: !!keptBy && purposeOf(keptBy) === "voice_clone",
           }
         : null,
       samples,
       working:
-        newest && inFlight(newest) ? (purposeOf(newest) === "voice_keep" ? "keeping" : "designing") : null,
+        newest && inFlight(newest)
+          ? purposeOf(newest) === "voice_keep"
+            ? "keeping"
+            : purposeOf(newest) === "voice_clone"
+              ? "cloning"
+              : "designing"
+          : null,
       failed:
         newest && newest.attempt.status === "failed"
           ? newest.job?.lastErrorMessage || "The last try did not finish."
@@ -279,7 +289,7 @@ async function putVoicesToUse(data: ProjectData): Promise<ProjectData> {
 
   // kept voices: the newest keep of each Character wins, unless the Character already has that voice
   const keeps = views
-    .filter((v) => purposeOf(v) === "voice_keep" && v.attempt.status === "succeeded" && v.attempt.characterId)
+    .filter((v) => makesVoice(v) && v.attempt.status === "succeeded" && v.attempt.characterId)
     .sort((a, b) => b.attempt.createdAt.localeCompare(a.attempt.createdAt));
   const doneCharacters = new Set<string>();
   for (const v of keeps) {

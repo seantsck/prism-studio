@@ -43,6 +43,14 @@ export interface ElevenLabsTransport {
   keep(
     call: CallOptions & { name: string; description: string; generatedVoiceId: string },
   ): Promise<{ voiceId: string }>;
+  /** Instant Voice Cloning: a voice made from the creator's own recording. */
+  clone(
+    call: CallOptions & {
+      name: string;
+      description: string;
+      recording: { bytes: Uint8Array; mime: string; filename: string };
+    },
+  ): Promise<{ voiceId: string; requiresVerification: boolean }>;
 }
 
 /** A transport failure reduced to a status and a safe code (never the key, never the request). */

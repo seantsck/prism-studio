@@ -24,8 +24,12 @@ export class HttpElevenLabsTransport implements ElevenLabsTransport {
     try {
       res = await (this.opts.fetchImpl ?? fetch)(`${this.opts.base ?? ELEVENLABS_API_BASE}${path}`, {
         method: "POST",
-        headers: { "xi-api-key": this.opts.apiKey, "content-type": "application/json", accept },
-        body: JSON.stringify(body),
+        // a multipart form sets its own content type (with its boundary)
+        headers:
+          body instanceof FormData
+            ? { "xi-api-key": this.opts.apiKey, accept }
+            : { "xi-api-key": this.opts.apiKey, "content-type": "application/json", accept },
+        body: body instanceof FormData ? body : JSON.stringify(body),
         signal,
       });
     } catch (err) {
@@ -138,6 +142,32 @@ export class HttpElevenLabsTransport implements ElevenLabsTransport {
         true,
       );
     return { voiceId: body.voice_id.slice(0, 200) };
+  }
+
+  async clone(
+    call: Parameters<ElevenLabsTransport["clone"]>[0],
+  ): Promise<{ voiceId: string; requiresVerification: boolean }> {
+    const form = new FormData();
+    form.set("name", call.name);
+    if (call.description) form.set("description", call.description);
+    form.append(
+      "files",
+      new Blob([Buffer.from(call.recording.bytes)], { type: call.recording.mime }),
+      call.recording.filename,
+    );
+    const res = await this.post("/v1/voices/add", form, call, "application/json");
+    const body = (await res.json()) as { voice_id?: unknown; requires_verification?: unknown };
+    if (typeof body.voice_id !== "string" || !body.voice_id)
+      throw new ElevenLabsTransportError(
+        res.status,
+        "no_voice_id",
+        "ElevenLabs did not return the new voice.",
+        true,
+      );
+    return {
+      voiceId: body.voice_id.slice(0, 200),
+      requiresVerification: body.requires_verification === true,
+    };
   }
 }
 

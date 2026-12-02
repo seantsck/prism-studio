@@ -10,7 +10,8 @@ import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
 import { keptVoiceOf } from "./episode-voices";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
-import { requireProjectFresh } from "./repo";
+import { discardUpload, hasFile, ingestUpload } from "./ingest-upload";
+import { getRepo, requireProjectFresh } from "./repo";
 import type { ProjectData } from "@/domain/schemas";
 
 /**
@@ -125,6 +126,62 @@ async function keepVoice_impl(form: FormData): Promise<ActionResult> {
   return { ok: true, message: `Saving this voice for ${character.name}…` };
 }
 
+/** The longest recording the site takes in one request (a minute or two of MP3 or M4A is far less). */
+const MAX_RECORDING_BYTES = 4 * 1024 * 1024;
+const MIN_RECORDING_MS = 10_000;
+
+/**
+ * The creator's own voice: a recording of them speaking becomes a speaker's voice (ElevenLabs Instant Voice Cloning,
+ * part of the plan). Only with the creator's word that the voice is theirs, or that they may use it.
+ */
+async function cloneVoice_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const characterId = str(form, "characterId");
+  const character = data.characters.find((c) => c.id === characterId);
+  if (!character) throw new UserFacingError("That character no longer exists.");
+  if (str(form, "consent") !== "1")
+    throw new UserFacingError("Confirm that this is your voice, or that you have permission to use it.");
+  const file = hasFile(form, "recording");
+  if (!file) throw new UserFacingError("Choose a recording of the voice first.");
+  if (file.size > MAX_RECORDING_BYTES)
+    throw new UserFacingError("That recording is larger than 4 MB. Use an MP3 or M4A of one to two minutes.");
+  const repo = await getRepo();
+  const user = await requireUser();
+  const ingested = await ingestUpload(data, repo.currentUserId(), file, {
+    allowed: ["audio"],
+    purpose: "reference_audio",
+    source: "upload",
+    tags: ["voice", "own-recording"],
+    notes: `Recording for ${character.name}'s voice (the creator confirmed they may use this voice).`,
+    metadata: { voiceFor: characterId, consent: { confirmedBy: user.id, at: new Date().toISOString() } },
+  });
+  if ((ingested.audio?.durationMs ?? 0) < MIN_RECORDING_MS) {
+    await discardUpload(ingested.asset);
+    throw new UserFacingError(
+      "That recording is shorter than 10 seconds. One to two minutes of clear speech works best.",
+    );
+  }
+  await repo.upsert(data.project.id, "assets", ingested.asset);
+  const withRecording = { ...data, assets: [...data.assets, ingested.asset] };
+  const key = str(form, "idempotencyKey");
+  // (the recording stays in the project whatever happens next: it can be used again)
+  const out = await submit(
+    withRecording,
+    {
+      kind: "voice_clone",
+      characterId,
+      description: str(form, "description").slice(0, VOICE_DESCRIPTION_MAX) || `${character.name}'s voice`,
+      voiceName: `${character.name} (own voice) · ${data.project.title}`.slice(0, 100),
+      recordingAssetId: ingested.asset.id,
+    },
+    `voice-clone-${key.length >= 8 ? key : randomUUID()}`,
+  );
+  if (!out.ok) throw new UserFacingError(out.later ? `Not started yet: ${out.why}` : out.why);
+  refresh(slug);
+  return { ok: true, message: `Making ${character.name}'s voice from your recording…` };
+}
+
 export interface RecordLinesResult {
   ok: true;
   started: string[];
@@ -230,6 +287,10 @@ export async function designVoice(form: FormData): Promise<ActionResult> {
 
 export async function keepVoice(form: FormData): Promise<ActionResult> {
   return runAction(() => keepVoice_impl(form), { name: "keepVoice" });
+}
+
+export async function cloneVoice(form: FormData): Promise<ActionResult> {
+  return runAction(() => cloneVoice_impl(form), { name: "cloneVoice" });
 }
 
 export async function recordLines(form: FormData): Promise<RecordLinesResult | ActionResult> {

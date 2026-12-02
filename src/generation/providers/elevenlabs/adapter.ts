@@ -178,7 +178,9 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
           ? "POST /v1/text-to-voice/design"
           : op === "voice_keep"
             ? "POST /v1/text-to-voice"
-            : "POST /v1/text-to-speech/{voice_id}",
+            : op === "voice_clone"
+              ? "POST /v1/voices/add"
+              : "POST /v1/text-to-speech/{voice_id}",
       fields: {
         operation: op ?? null,
         model:
@@ -215,17 +217,23 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
       if (!str(o.generatedVoiceId)) errors.push("Choose one of the sample voices.");
       if (!str(o.voiceName)) errors.push("The voice needs a name.");
       if (request.references.length !== 1) errors.push("Keeping a voice takes its one sample.");
+    } else if (request.purpose === "voice_clone") {
+      if (!str(o.voiceName)) errors.push("The voice needs a name.");
+      if (request.references.length !== 1) errors.push("A voice is copied from one recording.");
     } else errors.push("ElevenLabs is used only for voices.");
     return { ok: errors.length === 0, errors };
   }
 
   estimateCost(request: GenerationRequest): CostEstimate {
     const rate = this.usdPer1k();
-    if (request.purpose === "voice_keep")
+    if (request.purpose === "voice_keep" || request.purpose === "voice_clone")
       return {
         amount: 0,
         currency: "USD",
-        basis: "ElevenLabs: saving a designed voice is not charged per character",
+        basis:
+          request.purpose === "voice_clone"
+            ? "ElevenLabs: copying a voice from a recording is part of the plan, not charged per character"
+            : "ElevenLabs: saving a designed voice is not charged per character",
         units: 0,
       };
     // a design reads its sample text once per sample voice (an upper estimate: ElevenLabs reports the real count)
@@ -311,6 +319,35 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
             facts: { generatedVoiceId: p.generatedVoiceId },
           });
         held.characterCost = r.characterCost;
+      } else if (request.purpose === "voice_clone") {
+        // the recording is read BEFORE anything is created, so a missing recording costs nothing
+        const recording = await ctx.assets.read(request.references[0]!.assetId);
+        if (!recording)
+          throw new GenerationProviderError(
+            "invalid_request",
+            "elevenlabs_recording_unavailable",
+            "The recording could not be read from Prism storage.",
+            { retryable: false },
+          );
+        const made = await transport.clone({
+          ...call,
+          name: str(o.voiceName, 100),
+          description: request.prompt.positive.trim().slice(0, ELEVENLABS_DESCRIPTION_MAX),
+          recording: {
+            bytes: recording.bytes,
+            mime: recording.mime ?? "audio/mpeg",
+            filename: recording.filename || "recording.mp3",
+          },
+        });
+        held.outputs.push({
+          bytes: recording.bytes,
+          mime: audioMime(recording.mime),
+          durationMs: null,
+          facts: {
+            voiceId: made.voiceId,
+            ...(made.requiresVerification ? { requiresVerification: "true" } : {}),
+          },
+        });
       } else {
         // voice_keep: the chosen sample is read BEFORE anything is created, so a missing sample costs nothing
         const sample = await ctx.assets.read(request.references[0]!.assetId);
@@ -376,11 +413,12 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
     }
     const rate = this.usdPer1k();
     const estimate = this.estimateCost(request);
-    const ext = (mime: string) => (mime === "audio/wav" ? "wav" : "mp3");
+    const ext = (mime: string) =>
+      ({ "audio/wav": "wav", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/flac": "flac" })[mime] ?? "mp3";
     const stem =
       request.purpose === "voice_design"
         ? "voice-sample"
-        : request.purpose === "voice_keep"
+        : request.purpose === "voice_keep" || request.purpose === "voice_clone"
           ? "voice"
           : "line";
     const outputs: ProviderOutput[] = held.outputs.map((o, i) => ({
@@ -438,7 +476,15 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
 
 const audioMime = (contentType: string | null) => {
   const t = (contentType ?? "").toLowerCase();
-  return t.includes("wav") ? "audio/wav" : "audio/mpeg";
+  return t.includes("wav")
+    ? "audio/wav"
+    : t.includes("mp4") || t.includes("m4a") || t.includes("aac")
+      ? "audio/mp4"
+      : t.includes("ogg")
+        ? "audio/ogg"
+        : t.includes("flac")
+          ? "audio/flac"
+          : "audio/mpeg";
 };
 
 function notRetained() {
