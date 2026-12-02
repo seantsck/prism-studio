@@ -62,12 +62,14 @@ export function RedoShotsPanel({
       else next.set(id, { characterIds: [], note: "" });
       return next;
     });
-  const update = (id: string, change: Partial<Choice>) =>
+  const update = (id: string, change: Partial<Choice>) => {
+    setMessage(null);
     setChosen((m) => {
       const next = new Map(m);
       next.set(id, { ...(next.get(id) ?? { characterIds: [], note: "" }), ...change });
       return next;
     });
+  };
   const addCodes = () => {
     const { found, unknown } = shotsByCode(
       shots.map((s) => ({ ...s, shotCode: s.code })),
@@ -426,6 +428,11 @@ export function RedoShotsPanel({
                         {s.redoing ? <span className="ml-1 font-sans text-muted">redoing…</span> : null}
                         {!s.redoing && s.failed ? (
                           <span className="ml-1 font-sans text-fail">failed</span>
+                        ) : null}
+                        {!s.redoing && !s.failed && s.lastNote ? (
+                          <span className="ml-1 font-sans text-muted" data-testid="redo-done">
+                            redone
+                          </span>
                         ) : null}
                       </span>
                     </button>
