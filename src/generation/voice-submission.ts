@@ -22,10 +22,18 @@ import type { ModelRegistry } from "./registry";
 export const VOICE_MODEL = `${ELEVENLABS_PROVIDER_ID}/${ELEVENLABS_MODEL_ID}`;
 
 export type VoiceWork =
-  | { kind: "voice_design"; characterId: string; description: string; sampleText: string }
+  | {
+      kind: "voice_design";
+      characterId: string;
+      /** an extra's scene (docs/voices.md): whose voice in that scene this is */
+      sceneId?: string | null;
+      description: string;
+      sampleText: string;
+    }
   | {
       kind: "voice_keep";
       characterId: string;
+      sceneId?: string | null;
       description: string;
       voiceName: string;
       generatedVoiceId: string;
@@ -35,6 +43,7 @@ export type VoiceWork =
   | {
       kind: "voice_clone";
       characterId: string;
+      sceneId?: string | null;
       description: string;
       voiceName: string;
       /** the creator's own recording (an audio Asset of the project) */
@@ -167,6 +176,7 @@ export function prepareVoice(args: PrepareVoiceArgs): PreparedVoice {
       : {}),
     ...(work.kind === "voice_clone" ? { recordingAssetId: work.recordingAssetId } : {}),
     ...(work.kind !== "line_voice" ? { description: work.description } : {}),
+    ...(work.kind !== "line_voice" && work.sceneId ? { sceneId: work.sceneId } : {}),
   };
   // what the Prompt Inspector shows (the worker needs a plan; the engine is sent only the text and the voice)
   const plan: PromptPlan = {

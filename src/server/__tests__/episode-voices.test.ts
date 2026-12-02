@@ -17,6 +17,8 @@ vi.setConfig({ testTimeout: 90_000 });
 const world = vi.hoisted(() => ({
   repo: null as unknown,
   root: "",
+  /** one engine for the whole test (a fake numbers its voices per engine), made again when the settings change */
+  registry: null as null | { key: string; value: unknown },
   env: {
     NODE_ENV: "test",
     PRISM_STUDIO_GENERATION_PROVIDERS: "elevenlabs",
@@ -48,7 +50,11 @@ vi.mock("@/server/generation", async () => {
   return {
     getGenerationRepo: async () => (world.repo as MemoryRepository).generation,
     getGenerationConfig: () => read(world.env),
-    getRegistry: () => create(world.env, read(world.env)),
+    getRegistry: () => {
+      const key = JSON.stringify(world.env);
+      if (world.registry?.key !== key) world.registry = { key, value: create(world.env, read(world.env)) };
+      return world.registry.value;
+    },
   };
 });
 vi.mock("@/server/storage", () => ({
@@ -62,8 +68,9 @@ vi.mock("@/server/storage", () => ({
 }));
 
 import { toneWav } from "@/generation/providers/elevenlabs/fake-transport";
-import { cloneVoice, designVoice, keepVoice, recordLines } from "../episode-voice-actions";
-import { autoUseVoices, episodeVoicesState } from "../episode-voices";
+import { cloneVoice, designVoice, keepVoice, recordLines, sameVoiceAs } from "../episode-voice-actions";
+import { getRegistry } from "@/server/generation";
+import { autoUseVoices, episodeVoicesState, type EpisodeVoiceSpeaker } from "../episode-voices";
 
 const SLUG = "ojousama";
 const sinkRoot = mkdtempSync(path.join(tmpdir(), "prism-episode-voices-"));
@@ -83,7 +90,7 @@ async function work(ticks = 6) {
   const config = readGenerationConfig(world.env);
   const worker = new GenerationWorker({
     store: repo.generation,
-    registry: createRegistry(world.env, config),
+    registry: getRegistry() as ReturnType<typeof createRegistry>,
     sink: new LocalDiskSink(sinkRoot),
     config,
     logger: { info() {}, warn() {}, error() {} },
@@ -100,6 +107,7 @@ beforeEach(async () => {
   repo = new MemoryRepository();
   world.repo = repo;
   world.root = sinkRoot;
+  world.registry = null;
   // the seed's lines start with no recording, so every one is to be recorded here
   const data = (await repo.loadProject(SLUG))!;
   await repo.upsertMany(
@@ -302,6 +310,135 @@ describe("voices for every line", () => {
       true,
     );
     void episodeId;
+  });
+
+  it("an extra (a part like Teammate) gets a voice of its own in each scene, numbered, or the same voice for free", async () => {
+    // two of the episode's lines, in different scenes, are said by a "Teammate"
+    let { data, state } = await page();
+    const episodeId = data.episodes[0]!.id;
+    const sceneOf = new Map(data.dialogueLines.map((l) => [l.id, l.sceneId]));
+    const first = state.lines[0]!;
+    const second = state.lines.find((l) => sceneOf.get(l.id) !== sceneOf.get(first.id))!;
+    expect(second).toBeDefined();
+    const teammate = { ...data.characters[0]!, id: crypto.randomUUID(), name: "Teammate", partSize: null };
+    await repo.upsert(data.project.id, "characters", teammate);
+    for (const id of [first.id, second.id]) {
+      const dl = data.dialogueLines.find((l) => l.id === id)!;
+      await repo.upsert(data.project.id, "dialogueLines", { ...dl, characterId: teammate.id });
+    }
+    ({ data, state } = await page());
+    const extras = state.speakers.filter((s) => s.characterId === teammate.id);
+    expect(extras.map((s) => s.name)).toEqual(["Teammate 1", "Teammate 2"]);
+    expect(extras.map((s) => s.sceneId)).toEqual([sceneOf.get(first.id), sceneOf.get(second.id)]);
+    expect(extras.every((s) => s.lineCount === 1 && s.sameAs.length === 0)).toBe(true);
+    expect(state.lines.find((l) => l.id === second.id)!.speaker).toBe("Teammate 2");
+    const [one, two] = extras as [(typeof extras)[0], (typeof extras)[0]];
+    const as = (s: typeof one) => ({ episodeId, characterId: teammate.id, sceneId: s.sceneId! });
+
+    // an extra's form must say which one it is
+    expect(
+      await designVoice(
+        form({ episodeId, characterId: teammate.id, description: "A boy.", confirmedTotalUsd: "1" }),
+      ),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("Choose which Teammate") });
+    // Teammate 1 gets a voice; Teammate 2 still has none
+    expect(
+      await designVoice(form({ ...as(one), description: "A teenage boy.", confirmedTotalUsd: "1" })),
+    ).toMatchObject({ ok: true });
+    await work();
+    ({ state } = await page());
+    const sample = state.speakers.find((s) => s.key === one.key)!.samples[0]!;
+    expect(state.speakers.find((s) => s.key === two.key)!.samples).toEqual([]);
+    // a sample of Teammate 1 cannot be kept as Teammate 2's voice
+    expect(
+      await keepVoice(form({ ...as(two), attemptId: sample.attemptId, assetId: sample.assetId })),
+    ).toMatchObject({ ok: false });
+    await keepVoice(form({ ...as(one), attemptId: sample.attemptId, assetId: sample.assetId }));
+    await work();
+    ({ data, state } = await page());
+    const voiceOne = state.speakers.find((s) => s.key === one.key)!.voice!.voiceId;
+    expect(voiceOne).toMatch(/^fake-voice-/);
+    expect(state.speakers.find((s) => s.key === two.key)!.voice).toBeNull();
+    expect(state.lines.find((l) => l.id === first.id)!.usd).not.toBeNull();
+    expect(state.lines.find((l) => l.id === second.id)!.usd).toBeNull();
+    expect(data.voiceProfiles.find((p) => p.characterId === teammate.id)).toMatchObject({
+      sceneId: one.sceneId,
+    });
+
+    // Teammate 2 sounds like Teammate 1: copied, nothing made
+    expect(state.speakers.find((s) => s.key === two.key)!.sameAs).toEqual([
+      { key: one.key, name: "Teammate 1" },
+    ]);
+    const attemptsBefore = (await repo.generation.listVoiceAttempts(data.project.id)).length;
+    expect(await sameVoiceAs(form({ ...as(two), fromSceneId: one.sceneId! }))).toMatchObject({ ok: true });
+    ({ data, state } = await page());
+    expect(state.speakers.find((s) => s.key === two.key)!.voice!.voiceId).toBe(voiceOne);
+    expect((await repo.generation.listVoiceAttempts(data.project.id)).length).toBe(attemptsBefore);
+    // each line is recorded in its own scene's voice
+    await recordLines(form({ episodeId, lineIds: `${first.id},${second.id}`, confirmedTotalUsd: "1" }));
+    await work();
+    ({ data } = await page());
+    const voiced = (await repo.generation.listVoiceAttempts(data.project.id)).filter(
+      (v) => v.attempt.dialogueLineId === first.id || v.attempt.dialogueLineId === second.id,
+    );
+    expect(voiced).toHaveLength(2);
+    expect(
+      data.takes.filter((x) => [first.id, second.id].includes(x.dialogueLineId) && x.selected),
+    ).toHaveLength(2);
+
+    // Teammate 1 is given a new voice: Teammate 2 keeps the copy until given one of its own
+    ({ state } = await page());
+    await designVoice(form({ ...as(one), description: "A deeper boy.", confirmedTotalUsd: "1" }));
+    await work();
+    ({ state } = await page());
+    const again = state.speakers.find((s) => s.key === one.key)!.samples[0]!;
+    await keepVoice(form({ ...as(one), attemptId: again.attemptId, assetId: again.assetId }));
+    await work();
+    ({ state } = await page());
+    expect(state.speakers.find((s) => s.key === one.key)!.voice!.voiceId).not.toBe(voiceOne);
+    expect(state.speakers.find((s) => s.key === two.key)!.voice!.voiceId).toBe(voiceOne);
+  });
+
+  it("a voice copied onto an extra is never put back by an older kept voice of that extra", async () => {
+    let { data, state } = await page();
+    const episodeId = data.episodes[0]!.id;
+    const sceneOf = new Map(data.dialogueLines.map((l) => [l.id, l.sceneId]));
+    const first = state.lines[0]!;
+    const second = state.lines.find((l) => sceneOf.get(l.id) !== sceneOf.get(first.id))!;
+    const student = { ...data.characters[0]!, id: crypto.randomUUID(), name: "Student", partSize: null };
+    await repo.upsert(data.project.id, "characters", student);
+    for (const id of [first.id, second.id]) {
+      const dl = data.dialogueLines.find((l) => l.id === id)!;
+      await repo.upsert(data.project.id, "dialogueLines", { ...dl, characterId: student.id });
+    }
+    ({ state } = await page());
+    const [one, two] = state.speakers.filter((s) => s.characterId === student.id) as [
+      EpisodeVoiceSpeaker,
+      EpisodeVoiceSpeaker,
+    ];
+    const as = (s: EpisodeVoiceSpeaker) => ({ episodeId, characterId: student.id, sceneId: s.sceneId! });
+    // both get a voice of their own
+    for (const s of [one, two]) {
+      await designVoice(form({ ...as(s), description: "A boy.", confirmedTotalUsd: "1" }));
+      await work();
+      ({ state } = await page());
+      const x = state.speakers.find((y) => y.key === s.key)!.samples[0]!;
+      await keepVoice(form({ ...as(s), attemptId: x.attemptId, assetId: x.assetId }));
+      await work();
+    }
+    ({ state } = await page());
+    const voiceOne = state.speakers.find((s) => s.key === one.key)!.voice!.voiceId;
+    expect(state.speakers.find((s) => s.key === two.key)!.voice!.voiceId).not.toBe(voiceOne);
+    // Student 2 is then given Student 1's voice, and stays so however often the page is read
+    await sameVoiceAs(form({ ...as(two), fromSceneId: one.sceneId! }));
+    for (let i = 0; i < 2; i++) {
+      ({ state } = await page());
+      expect(state.speakers.find((s) => s.key === two.key)!.voice!.voiceId).toBe(voiceOne);
+    }
+    // a Character with a name (not an extra) has one voice and no "same voice as"
+    expect(
+      state.speakers.filter((s) => s.characterId !== student.id).every((s) => !s.sceneId && !s.sameAs.length),
+    ).toBe(true);
   });
 
   it("says why voices cannot be made where ElevenLabs is not set up", async () => {

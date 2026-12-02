@@ -70,7 +70,7 @@ export const COLLECTIONS: Record<CollectionName, CollectionSpec> = {
   }),
   identityRefs: spec("character_identity_refs", identityRefSchema, { json: ["metadata"] }),
   looks: spec("character_looks", lookSchema),
-  voiceProfiles: spec("voice_profiles", voiceProfileSchema),
+  voiceProfiles: spec("voice_profiles", voiceProfileSchema, { optional: ["sceneId", "sourceAttemptId"] }),
   locations: spec("locations", locationSchema, {
     json: ["zones", "entrances", "visualBible"],
     virtual: ["set3d"],

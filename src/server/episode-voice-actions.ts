@@ -8,11 +8,12 @@ import { episodeLines, sampleTextFor, spokenText, VOICE_DESCRIPTION_MAX } from "
 import { prepareVoice, type VoiceWork } from "@/generation/voice-submission";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
-import { keptVoiceOf } from "./episode-voices";
+import { isExtra, keptVoiceOf, slotOfAttempt, voiceOfLine } from "./episode-voices";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { discardUpload, hasFile, ingestUpload } from "./ingest-upload";
 import { getRepo, requireProjectFresh } from "./repo";
-import type { ProjectData } from "@/domain/schemas";
+import { voiceProfileSchema, type ProjectData } from "@/domain/schemas";
+import { slotKey } from "@/domain/voices";
 
 /**
  * VOICES FOR EVERY LINE (docs/voices.md): design a speaker's voice, keep one of the samples, and record the lines, each
@@ -60,20 +61,36 @@ function confirmed(form: FormData, total: number) {
     );
 }
 
+/**
+ * The speaker a form is about: a Character, or for an extra (a part named for what someone is) the one who speaks in a
+ * scene, whose lines are the episode's lines of that part in that scene.
+ */
+function speakerOf(form: FormData, data: ProjectData) {
+  const characterId = str(form, "characterId");
+  const character = data.characters.find((c) => c.id === characterId);
+  if (!character) throw new UserFacingError("That character no longer exists.");
+  const lines = episodeLines(data, str(form, "episodeId")).filter((l) => l.line.characterId === characterId);
+  if (!isExtra(data, characterId)) return { character, characterId, sceneId: null, lines };
+  const sceneId = str(form, "sceneId");
+  const inScene = lines.filter((l) => l.line.sceneId === sceneId);
+  if (!sceneId || inScene.length === 0)
+    throw new UserFacingError(`Choose which ${character.name} this is: reload the page and try again.`);
+  return { character, characterId, sceneId, lines: inScene };
+}
+
 /** Three sample voices for a speaker, from how they sound, read in their own lines of the episode. */
 async function designVoice_impl(form: FormData): Promise<ActionResult> {
   const slug = str(form, "projectSlug");
   const data = await requireProjectFresh(slug);
-  const characterId = str(form, "characterId");
+  const { characterId, sceneId, lines: own } = speakerOf(form, data);
   const description = str(form, "description").slice(0, VOICE_DESCRIPTION_MAX);
   if (!description) throw new UserFacingError("Describe how this person sounds first.");
-  const own = episodeLines(data, str(form, "episodeId")).filter((l) => l.line.characterId === characterId);
   const sampleText = sampleTextFor(own.map((l) => l.line));
   if (!sampleText)
     throw new UserFacingError("This person has too few words in the episode to hear a sample voice.");
   const prepared = prepareVoice({
     data,
-    work: { kind: "voice_design", characterId, description, sampleText },
+    work: { kind: "voice_design", characterId, sceneId, description, sampleText },
     registry: getRegistry(),
     userId: null,
     idempotencyKey: "price-only",
@@ -84,7 +101,7 @@ async function designVoice_impl(form: FormData): Promise<ActionResult> {
   const key = str(form, "idempotencyKey");
   const out = await submit(
     data,
-    { kind: "voice_design", characterId, description, sampleText },
+    { kind: "voice_design", characterId, sceneId, description, sampleText },
     `voice-design-${key.length >= 8 ? key : randomUUID()}`,
   );
   if (!out.ok) throw new UserFacingError(out.later ? `Not started yet: ${out.why}` : out.why);
@@ -96,12 +113,13 @@ async function designVoice_impl(form: FormData): Promise<ActionResult> {
 async function keepVoice_impl(form: FormData): Promise<ActionResult> {
   const slug = str(form, "projectSlug");
   const data = await requireProjectFresh(slug);
-  const characterId = str(form, "characterId");
-  const character = data.characters.find((c) => c.id === characterId);
-  if (!character) throw new UserFacingError("That character no longer exists.");
+  const { character, characterId, sceneId } = speakerOf(form, data);
   const views = await (await getGenerationRepo()).listVoiceAttempts(data.project.id);
   const design = views.find(
-    (v) => v.attempt.id === str(form, "attemptId") && v.attempt.characterId === characterId,
+    (v) =>
+      v.attempt.id === str(form, "attemptId") &&
+      v.attempt.characterId === characterId &&
+      slotOfAttempt(v) === slotKey(characterId, sceneId),
   );
   const sample = design?.outputs.find((o) => o.asset.id === str(form, "assetId"));
   const facts = (sample?.output.provenance as { facts?: Record<string, unknown> } | undefined)?.facts;
@@ -114,6 +132,7 @@ async function keepVoice_impl(form: FormData): Promise<ActionResult> {
     {
       kind: "voice_keep",
       characterId,
+      sceneId,
       description: design.attempt.prompt,
       voiceName: `${character.name} · ${data.project.title}`.slice(0, 100),
       generatedVoiceId,
@@ -137,9 +156,7 @@ const MIN_RECORDING_MS = 10_000;
 async function cloneVoice_impl(form: FormData): Promise<ActionResult> {
   const slug = str(form, "projectSlug");
   const data = await requireProjectFresh(slug);
-  const characterId = str(form, "characterId");
-  const character = data.characters.find((c) => c.id === characterId);
-  if (!character) throw new UserFacingError("That character no longer exists.");
+  const { character, characterId, sceneId } = speakerOf(form, data);
   if (str(form, "consent") !== "1")
     throw new UserFacingError("Confirm that this is your voice, or that you have permission to use it.");
   const file = hasFile(form, "recording");
@@ -171,6 +188,7 @@ async function cloneVoice_impl(form: FormData): Promise<ActionResult> {
     {
       kind: "voice_clone",
       characterId,
+      sceneId,
       description: str(form, "description").slice(0, VOICE_DESCRIPTION_MAX) || `${character.name}'s voice`,
       voiceName: `${character.name} (own voice) · ${data.project.title}`.slice(0, 100),
       recordingAssetId: ingested.asset.id,
@@ -180,6 +198,41 @@ async function cloneVoice_impl(form: FormData): Promise<ActionResult> {
   if (!out.ok) throw new UserFacingError(out.later ? `Not started yet: ${out.why}` : out.why);
   refresh(slug);
   return { ok: true, message: `Making ${character.name}'s voice from your recording…` };
+}
+
+/**
+ * An extra speaks in the voice another speaker of the same part already has ("Student 2 sounds like Student 1"): the
+ * voice is copied, nothing is made and nothing is charged. A voice made for this speaker later replaces it.
+ */
+async function sameVoiceAs_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const { character, characterId, sceneId } = speakerOf(form, data);
+  if (!sceneId) throw new UserFacingError(`${character.name} has one voice for the whole episode.`);
+  const fromScene = str(form, "fromSceneId");
+  const from = fromScene && fromScene !== sceneId ? keptVoiceOf(data, characterId, fromScene) : null;
+  if (!from?.providerVoiceId) throw new UserFacingError("That speaker has no voice to copy yet.");
+  // the newest voice kept or copied for this speaker (even one still being made) is accounted for, so it is not put back over the copy
+  const views = await (await getGenerationRepo()).listVoiceAttempts(data.project.id);
+  const slot = slotKey(characterId, sceneId);
+  const newest = views
+    .filter(
+      (v) =>
+        v.attempt.characterId === characterId &&
+        ["voice_keep", "voice_clone"].includes(String(v.attempt.request?.purpose)) &&
+        slotOfAttempt(v) === slot,
+    )
+    .sort((a, b) => b.attempt.createdAt.localeCompare(a.attempt.createdAt))[0];
+  const existing = keptVoiceOf(data, characterId, sceneId);
+  const profile = voiceProfileSchema.parse({
+    ...from,
+    id: existing?.id ?? randomUUID(),
+    sceneId,
+    sourceAttemptId: newest?.attempt.id ?? null,
+  });
+  await (await getRepo()).upsert(data.project.id, "voiceProfiles", profile);
+  refresh(slug);
+  return { ok: true, message: "Same voice. Nothing was charged." };
 }
 
 export interface RecordLinesResult {
@@ -220,7 +273,7 @@ async function recordLines_impl(form: FormData): Promise<RecordLinesResult | Act
     const l = lines.get(id);
     if (!l || busy.has(id)) continue;
     if (!again && data.takes.some((t) => t.dialogueLineId === id && t.selected && !t.archived)) continue;
-    const voice = l.line.characterId ? keptVoiceOf(data, l.line.characterId) : null;
+    const voice = voiceOfLine(data, l.line);
     if (!voice?.providerVoiceId) {
       skipped.push({ id, why: "its speaker has no voice yet" });
       continue;
@@ -291,6 +344,10 @@ export async function keepVoice(form: FormData): Promise<ActionResult> {
 
 export async function cloneVoice(form: FormData): Promise<ActionResult> {
   return runAction(() => cloneVoice_impl(form), { name: "cloneVoice" });
+}
+
+export async function sameVoiceAs(form: FormData): Promise<ActionResult> {
+  return runAction(() => sameVoiceAs_impl(form), { name: "sameVoiceAs" });
 }
 
 export async function recordLines(form: FormData): Promise<RecordLinesResult | ActionResult> {
