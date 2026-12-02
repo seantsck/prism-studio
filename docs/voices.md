@@ -81,3 +81,16 @@ same minute. Now:
   worker logs (the creator never sees provider detail);
 - the Voices page words it plainly (`voiceRefusalText`): for a school-age part, describe the adult voice that would
   play it, as anime casting does.
+
+## School-age parts: described as the adult voice that plays them
+
+So that a first description is not turned down, a part whose sheet reads as a child or a teenager (`readsAsMinor`:
+high school, teens, youthful, child, an age under 18…) is described as anime casts it: "voiced by an adult voice actor
+in their early twenties: a young man's/woman's voice" (the gender the sheet says), with its personality and language.
+Its looks and school life are left out (they say nothing a voice needs). Adults are described as before. This
+describes the voice that is actually made; it is not a phrase added to get past ElevenLabs' rule (no "this is not a
+child"), which would leave the description asking for a minor's voice.
+
+- A description ElevenLabs turned down (`elevenlabs_refused`, or `elevenlabs_http_403` before #217) is never offered
+  again as the box's starting words.
+- The Voices page warns under the box when the words typed read as a minor's voice, and suggests the adult framing.

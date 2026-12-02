@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { episodeLines, sampleTextFor, voiceDescriptionFor } from "../voices";
+import { episodeLines, readsAsMinor, sampleTextFor, voiceDescriptionFor } from "../voices";
 
 const line = (
   id: string,
@@ -123,5 +123,101 @@ describe("voices: what is spoken and how a voice is asked for", () => {
       [...voiceDescriptionFor({ name: "X", role: "", description: "a".repeat(5000), personality: "" }, "en")]
         .length,
     ).toBeLessThanOrEqual(1000);
+  });
+
+  it("a school-age part is described as the adult voice that plays it, never as a child's or a teenager's voice", () => {
+    // the hosted Student sheet, whose descriptions ElevenLabs turned down (HTTP 403) on 2026-12-02
+    const student = voiceDescriptionFor(
+      {
+        name: "Student",
+        role: "",
+        description:
+          "A student at a coastal Japanese high school who follows the basketball teams and their regional tournament campaign.",
+        personality: "Curious about the teams and quick to join school chatter.",
+        physicalDescription:
+          "Optional visual design: a Japanese high-school-aged student of average height and slim build, with a youthful oval face, dark eyes, and short, straight black hair.",
+      },
+      "ja",
+    );
+    expect(student).toBe(
+      "Voice for Student, a character in an anime series, voiced by an adult voice actor in their early twenties: a young adult's voice, light and lively. Curious about the teams and quick to join school chatter. Speaks natural, native Japanese. Clear, close-miked dialogue.",
+    );
+    expect(readsAsMinor(student)).toBe(false);
+    // the gender the sheet says is kept
+    const mitsuki = voiceDescriptionFor(
+      {
+        name: "Mitsuki Tanaka",
+        role: "",
+        description: "Yumeko's teammate.",
+        personality: "Driven, warm.",
+        physicalDescription: "A Japanese high-school girl in her late teens, average height and athletic.",
+      },
+      "ja",
+    );
+    expect(mitsuki).toContain(
+      "voiced by an adult voice actor in their early twenties: a young woman's voice",
+    );
+    expect(mitsuki).not.toMatch(/high-school|teens/);
+    const daichi = voiceDescriptionFor(
+      {
+        name: "Daichi Mori",
+        role: "",
+        description: "",
+        personality: "Quick, cheeky.",
+        physicalDescription: "A Japanese high-school boy in his late teens, lean and quick.",
+      },
+      "ja",
+    );
+    expect(daichi).toContain("a young man's voice");
+    // personality words that read as a minor are left out too
+    expect(
+      voiceDescriptionFor(
+        {
+          name: "Kid",
+          role: "",
+          description: "A teenage boy.",
+          personality: "Childish and loud.",
+          physicalDescription: "",
+        },
+        "en",
+      ),
+    ).not.toMatch(/Childish/);
+    // every default written for a school-age part passes the page's own warning
+    for (const d of [student, mitsuki, daichi]) expect(readsAsMinor(d)).toBe(false);
+    // an adult is unchanged: who they are, as the sheet says
+    expect(
+      voiceDescriptionFor(
+        {
+          name: "Coach Sato",
+          role: "",
+          description: "",
+          personality: "",
+          physicalDescription: "A Japanese woman in her 40s with an athletic build.",
+        },
+        "ja",
+      ),
+    ).toContain("A Japanese woman in her 40s");
+  });
+
+  it("knows the words that read as a child's or a minor's voice", () => {
+    for (const t of [
+      "a high-school boy",
+      "a highschool girl",
+      "a teenage girl",
+      "in her late teens",
+      "a 16-year-old",
+      "a youthful face",
+      "a little girl",
+      "a junior high student",
+      "a child",
+    ])
+      expect([t, readsAsMinor(t)]).toEqual([t, true]);
+    for (const t of [
+      "a woman in her 40s",
+      "a young man in his early twenties",
+      "a university student",
+      "a coach",
+    ])
+      expect([t, readsAsMinor(t)]).toEqual([t, false]);
   });
 });
