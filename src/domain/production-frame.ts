@@ -657,6 +657,39 @@ export function productionFrameFreshness(
 export const selectedProductionFrameFreshness = (ctx: ShotContext): ProductionFrameFreshness =>
   productionFrameFreshness(ctx, ctx.selectedProductionFrame);
 
+/** The one picture that stands for a Shot where it is shown small. */
+export interface ShotPicture {
+  kind: "production_frame" | "storyboard";
+  assetId: string;
+  version: number;
+  /** a Production Frame's own shape; a Storyboard frame records none */
+  width: number | null;
+  height: number | null;
+}
+
+/**
+ * The picture that stands for a Shot on its own page: its chosen Production Frame, otherwise its Storyboard frame (the
+ * approved one, else the newest). The same order as the Sequence board. Only a picture with a stored file counts, so a
+ * frame whose file is missing never hides one that can be shown. Null: the Shot has nothing to show yet.
+ */
+export function shotPicture(ctx: ShotContext): ShotPicture | null {
+  const stored = (assetId: string | null): assetId is string =>
+    !!assetId && !!ctx.assets.get(assetId)?.objectPath;
+  const chosen = ctx.selectedProductionFrame;
+  if (chosen && stored(chosen.assetId))
+    return {
+      kind: "production_frame",
+      assetId: chosen.assetId,
+      version: chosen.version,
+      width: chosen.width,
+      height: chosen.height,
+    };
+  const board = ctx.approvedFrame ?? ctx.frames[0] ?? null;
+  if (board && stored(board.assetId))
+    return { kind: "storyboard", assetId: board.assetId, version: board.version, width: null, height: null };
+  return null;
+}
+
 // ───────────────────────── by-value reference for GenerationPackage v3 ─────────────────────────
 
 /** What a GenerationPackage records about the selected Production Frame (by value; never a URL or a path). */

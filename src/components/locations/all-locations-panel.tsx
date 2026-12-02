@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActionForm } from "@/components/action-form";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import { priceText } from "@/domain/pricing/user-price";
 import { fillLocations } from "@/server/location-ai-actions";
 import { makeLocationSet } from "@/server/location-set-actions";
@@ -73,7 +74,7 @@ export function AllLocationsPanel({
   useEffect(() => {
     if (itemsSeen.current === items) return;
     itemsSeen.current = items;
-     
+
     setStartedNow(null);
   }, [items]);
 
@@ -332,11 +333,13 @@ export function AllLocationsPanel({
                           tiny
                         />
                       ) : v.picture?.url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
+                        <ZoomImage
                           src={v.picture.url}
                           alt={`${i.name}: ${v.label}`}
-                          className="aspect-video w-full rounded-[3px] border border-line object-cover"
+                          loading="lazy"
+                          wrapperClassName="block w-full"
+                          className="aspect-video w-full rounded-[3px] border border-line object-cover hover:border-accent/60"
+                          caption={`${i.name} · ${v.label}`}
                         />
                       ) : (
                         <div className="flex aspect-video items-center justify-center rounded-[3px] border border-dashed border-line2 px-1 text-center text-[10.5px] text-muted">

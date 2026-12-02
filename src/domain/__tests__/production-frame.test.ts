@@ -19,6 +19,7 @@ import {
   productionFrameFreshness,
   productionFrameSchema,
   selectedProductionFrameFreshness,
+  shotPicture,
   shotProductionAspect,
   type ProductionFrame,
 } from "@/domain/production-frame";
@@ -635,5 +636,71 @@ describe("Phase 4C spatial source provenance (lineage, never identity)", () => {
     const before = pkgOf(withFrame);
     expect(before.references.productionFrame).toBeDefined();
     expect("sourceSpatial" in before.references.productionFrame!).toBe(false);
+  });
+});
+
+describe("the picture that stands for a Shot on its own page", () => {
+  const boardOf = (data: ReturnType<typeof seed>, code: string, version = 1) => {
+    const shot = shotByCode(data, code);
+    const frame = data.frames.find((f) => f.shotId === shot.id && f.version === version);
+    if (!frame?.assetId) throw new Error(`no storyboard v${version} for ${code}`);
+    return frame;
+  };
+
+  it("is the chosen Production Frame, in its own shape", () => {
+    const { data, asset, frame } = seedWithFrame("3A");
+    // its storyboard has a stored picture too: the Shot's own picture still comes first
+    storeImage(data, boardOf(data, "3A").assetId!, { label: "board-3A" });
+    expect(shotPicture(contextOf(data, "3A"))).toEqual({
+      kind: "production_frame",
+      assetId: asset.id,
+      version: frame.version,
+      width: 1912,
+      height: 800,
+    });
+  });
+
+  it("is the storyboard while no Production Frame is chosen: the approved one, not a newer draft", () => {
+    // a Production Frame exists but is not chosen: it is not the Shot's picture
+    const { data } = seedWithFrame("2B", { selected: false });
+    const approved = boardOf(data, "2B", 1);
+    const draft = boardOf(data, "2B", 2);
+    expect(approved.approved).toBe(true);
+    expect(draft.approved).toBe(false);
+    storeImage(data, approved.assetId!, { label: "board-2B-1" });
+    storeImage(data, draft.assetId!, { label: "board-2B-2" });
+    expect(shotPicture(contextOf(data, "2B"))).toEqual({
+      kind: "storyboard",
+      assetId: approved.assetId,
+      version: 1,
+      width: null,
+      height: null,
+    });
+    // with none approved, the newest
+    approved.approved = false;
+    expect(shotPicture(contextOf(data, "2B"))).toMatchObject({
+      kind: "storyboard",
+      assetId: draft.assetId,
+      version: 2,
+    });
+  });
+
+  it("counts only a picture with a stored file: a frame without one never hides one that can be shown", () => {
+    const { data, asset } = seedWithFrame("3A");
+    const board = boardOf(data, "3A");
+    // the seeded storyboard has no file, the Production Frame has one
+    expect(shotPicture(contextOf(data, "3A"))?.kind).toBe("production_frame");
+    // the Production Frame's file is gone: the storyboard is shown once it has a file, and nothing before that
+    asset.objectPath = null;
+    expect(shotPicture(contextOf(data, "3A"))).toBeNull();
+    storeImage(data, board.assetId!, { label: "board-3A" });
+    expect(shotPicture(contextOf(data, "3A"))).toMatchObject({ kind: "storyboard", assetId: board.assetId });
+  });
+
+  it("is nothing for a Shot with no frame at all", () => {
+    const data = seed();
+    const bare = data.shots.find((s) => !data.frames.some((f) => f.shotId === s.id));
+    if (!bare) throw new Error("the seed has no Shot without a storyboard frame");
+    expect(shotPicture(buildShotContext(data, bare.id))).toBeNull();
   });
 });

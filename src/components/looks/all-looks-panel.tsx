@@ -7,6 +7,7 @@ import { ActionForm } from "@/components/action-form";
 import { MakingProgress } from "@/components/images/making-progress";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import type { LooksPlan } from "@/domain/look-plan";
 import { priceText } from "@/domain/pricing/user-price";
 import { applyLooks, discardLooks, makeLookPictures, planLooks } from "@/server/look-actions";
@@ -401,11 +402,13 @@ export function AllLooksPanel({
                           tiny
                         />
                       ) : l.picture?.url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
+                        <ZoomImage
                           src={l.picture.url}
                           alt={`${c.name}: ${l.name}`}
-                          className="aspect-[2/3] w-full rounded-[3px] border border-line object-cover"
+                          loading="lazy"
+                          wrapperClassName="block w-full"
+                          className="aspect-[2/3] w-full rounded-[3px] border border-line object-cover hover:border-accent/60"
+                          caption={`${c.name} · ${l.name}`}
                         />
                       ) : (
                         <div className="flex aspect-[2/3] items-center justify-center rounded-[3px] border border-dashed border-line2 px-1 text-center text-[10.5px] text-muted">

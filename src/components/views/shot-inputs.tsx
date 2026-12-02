@@ -1,5 +1,6 @@
 import { ActionForm } from "@/components/action-form";
 import { Button, Panel } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import type { Asset, Shot } from "@/domain/schemas";
 import { assetUrl } from "@/lib/utils";
 import { removeShotInput } from "@/server/actions";
@@ -54,8 +55,13 @@ export function ShotInputs({ slug, shot, assets }: { slug: string; shot: Shot; a
               >
                 <div className="aspect-[3/4] overflow-hidden rounded-[3px] border border-line2 bg-[#232326]">
                   {a?.type === "image" && assetUrl(a) ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={assetUrl(a)!} alt={a.name} className="h-full w-full object-cover" />
+                    <ZoomImage
+                      src={assetUrl(a)!}
+                      alt={a.name}
+                      wrapperClassName="block h-full w-full"
+                      className="h-full w-full object-cover"
+                      caption={`${a.name} · ${LABEL[role]}`}
+                    />
                   ) : null}
                 </div>
                 <div className="truncate text-[11.5px]" title={a?.name ?? "Missing"}>

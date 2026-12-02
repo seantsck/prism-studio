@@ -7,6 +7,7 @@ import { ActionForm } from "@/components/action-form";
 import { MakingProgress } from "@/components/images/making-progress";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import { PART_SIZE_LABEL } from "@/domain/character-ai";
 import { priceText } from "@/domain/pricing/user-price";
 import type { PartSize } from "@/domain/schemas";
@@ -411,11 +412,13 @@ export function AllCharactersPanel({
                         tiny
                       />
                     ) : v.picture?.url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
+                      <ZoomImage
                         src={v.picture.url}
                         alt={`${i.name}: ${v.label}`}
-                        className="aspect-[2/3] w-full rounded-[3px] border border-line object-cover"
+                        loading="lazy"
+                        wrapperClassName="block w-full"
+                        className="aspect-[2/3] w-full rounded-[3px] border border-line object-cover hover:border-accent/60"
+                        caption={`${i.name} · ${v.label}`}
                       />
                     ) : (
                       <div className="flex aspect-[2/3] items-center justify-center rounded-[3px] border border-dashed border-line2 px-1 text-center text-[10.5px] text-muted">

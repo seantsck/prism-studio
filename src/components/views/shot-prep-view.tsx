@@ -38,10 +38,15 @@ import { shortFingerprint } from "@/domain/hash";
 import { timelineFromContext } from "@/domain/timeline";
 import { previsStaleReasons, STALE_REASON_LABEL } from "@/domain/previs/audio-mix";
 import { isShotBlockingStale } from "@/domain/previs/spatial";
-import { PRODUCTION_FRAME_SOURCE_LABEL, selectedProductionFrameFreshness } from "@/domain/production-frame";
+import {
+  PRODUCTION_FRAME_SOURCE_LABEL,
+  selectedProductionFrameFreshness,
+  shotPicture,
+} from "@/domain/production-frame";
 import { episodePath, shotPath } from "@/lib/paths";
 import { shotSpatialHref } from "@/domain/previs/spatial-workspace";
-import { assetUrl, cn } from "@/lib/utils";
+import { assetUrl, cn, previewUrl } from "@/lib/utils";
+import { ZoomImage } from "@/components/zoom-image";
 import {
   addStoryboardFrame,
   saveContinuityCheck,
@@ -348,7 +353,9 @@ export function ShotPrepView({
   const freshness = storyboardFreshness(ctx, ctx.approvedFrame);
   const pfFreshness = selectedProductionFrameFreshness(ctx);
   const frame = ctx.approvedFrame ?? ctx.frames[0];
-  const frameUrl = frame?.assetId ? assetUrl(ctx.assets.get(frame.assetId)) : null;
+  // the picture in the corner: the Shot's own picture (its chosen Production Frame), else its storyboard
+  const picture = shotPicture(ctx);
+  const pictureUrl = picture ? previewUrl(ctx.assets.get(picture.assetId)) : null;
   const checks = data.continuityChecks
     .filter((c) => c.shotId === shot.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -1238,19 +1245,65 @@ export function ShotPrepView({
           </SectionChrome>
         </div>
 
-        {/* Right rail */}
-        <aside className="space-y-3 xl:sticky xl:top-4 xl:self-start">
-          <div className="border border-line bg-panel">
-            {frameUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={frameUrl} alt={shot.title} className="aspect-[2.39/1] w-full object-cover" />
+        {/* Right rail. On a window too narrow for two columns its boxes join the page's one column, and the picture
+            is the first thing in it: a Shot's picture is never at the bottom of the page or folded away. */}
+        <aside className="contents xl:sticky xl:top-4 xl:block xl:space-y-3 xl:self-start">
+          <div
+            className="-order-1 max-w-xl border border-line bg-panel xl:order-none xl:max-w-none"
+            data-testid="rail-picture"
+            data-kind={picture?.kind ?? "none"}
+          >
+            {picture && pictureUrl ? (
+              <ZoomImage
+                src={pictureUrl}
+                alt={`${shot.shotCode}: ${shot.title}${picture.kind === "storyboard" ? " (storyboard)" : ""}`}
+                testId="rail-picture-image"
+                wrapperClassName="block w-full"
+                className={
+                  picture.kind === "production_frame"
+                    ? "w-full bg-panel2 object-contain"
+                    : "aspect-[2.39/1] w-full object-cover"
+                }
+                style={
+                  picture.width && picture.height
+                    ? { aspectRatio: `${picture.width} / ${picture.height}` }
+                    : undefined
+                }
+                caption={
+                  <>
+                    <span className="font-mono">{shot.shotCode}</span> {shot.title}
+                    {picture.kind === "storyboard" ? " · storyboard" : ""}
+                  </>
+                }
+              />
             ) : (
               <FramePlaceholder
                 code={shot.shotCode}
                 label={[shot.composition.shotSize, shot.composition.framing].filter(Boolean).join(" · ")}
-                hint={frame ? `v${frame.version} ${frame.approved ? "approved" : "unapproved"}` : "no frame"}
+                hint={
+                  frame ? `v${frame.version} ${frame.approved ? "approved" : "unapproved"}` : "no picture yet"
+                }
               />
             )}
+            <div
+              className="flex items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-[11px]"
+              data-testid="rail-picture-note"
+            >
+              <span className="text-muted">
+                {picture?.kind === "production_frame"
+                  ? "This shot’s picture. Click it to see it large."
+                  : picture
+                    ? "Its storyboard. This shot has no picture yet."
+                    : "This shot has no picture yet."}
+              </span>
+              <Link
+                href={`${shotPath(slug, episode.slug, shotId, "production_frame")}#production_frame`}
+                className="shrink-0 text-accent hover:underline"
+                data-testid="rail-picture-change"
+              >
+                {picture?.kind === "production_frame" ? "Change it" : "Make it"}
+              </Link>
+            </div>
             {ctx.selectedProductionFrame ? (
               <div
                 data-testid="rail-production-frame"

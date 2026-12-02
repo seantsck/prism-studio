@@ -1,6 +1,7 @@
 import { priceText } from "@/domain/pricing/user-price";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Button, Field } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import { buildShotContext } from "@/domain/context";
 import { assembleGenerationPackage, shotChangedSinceAttempt } from "@/domain/generation-package";
 import { shotEditableAssetIds } from "@/domain/generation/image-edit";
@@ -414,9 +415,14 @@ export async function ShotImageActions({
                   data-attempt={a.id}
                   data-current={isCurrent}
                 >
-                  {asset ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={assetUrl(asset) ?? undefined} alt="" className="w-full" />
+                  {asset && assetUrl(asset) ? (
+                    <ZoomImage
+                      src={assetUrl(asset)!}
+                      alt={`Picture #${a.attemptNumber} of this shot`}
+                      wrapperClassName="block w-full"
+                      className="w-full"
+                      caption={`#${a.attemptNumber} · ${a.model}${isCurrent ? " · this shot’s picture" : ""}`}
+                    />
                   ) : null}
                   <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-muted">
                     #{a.attemptNumber} · {a.model}
