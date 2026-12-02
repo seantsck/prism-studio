@@ -7,7 +7,13 @@ import { Button } from "@/components/ui";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
 import type { ActionResult } from "@/server/action-result";
-import { designVoice, keepVoice, recordLines, type RecordLinesResult } from "@/server/episode-voice-actions";
+import {
+  cloneVoice,
+  designVoice,
+  keepVoice,
+  recordLines,
+  type RecordLinesResult,
+} from "@/server/episode-voice-actions";
 import type { EpisodeVoiceLine, EpisodeVoiceSpeaker, EpisodeVoicesState } from "@/server/episode-voices";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -345,6 +351,10 @@ function SpeakerRow({
   const router = useRouter();
   const [description, setDescription] = useState(s.description);
   const [editing, setEditing] = useState(!s.voice);
+  const [own, setOwn] = useState(false);
+  const [recording, setRecording] = useState<File | null>(null);
+  const [consent, setConsent] = useState(false);
+  const tooBig = !!recording && recording.size > 4 * 1024 * 1024;
 
   const run = async (action: (f: FormData) => Promise<ActionResult>, fields: Record<string, string>) => {
     onBusy(true);
@@ -356,9 +366,15 @@ function SpeakerRow({
       form.set("characterId", s.characterId);
       form.set("idempotencyKey", key());
       for (const [k, v] of Object.entries(fields)) form.set(k, v);
+      if (fields.consent && recording) form.set("recording", recording);
       const r = await action(form);
       onMessage(r.ok ? { ok: true, text: r.message ?? "Done." } : { ok: false, text: r.error });
-      if (r.ok) setEditing(false);
+      if (r.ok) {
+        setEditing(false);
+        setOwn(false);
+        setRecording(null);
+        setConsent(false);
+      }
     } catch {
       onMessage({ ok: false, text: "The request did not go through. Try again." });
     } finally {
@@ -385,7 +401,7 @@ function SpeakerRow({
         <span className="text-[11px] text-muted">{plural(s.lineCount, "line")}</span>
         {s.voice ? (
           <span className="text-[11px] text-pass" data-testid="all-voices-kept">
-            ✓ has a voice
+            ✓ {s.voice.own ? "your own voice" : "has a voice"}
           </span>
         ) : null}
         {s.voice?.sampleUrl ? (
@@ -404,6 +420,16 @@ function SpeakerRow({
             onClick={() => setEditing(true)}
           >
             Design again
+          </button>
+        ) : null}
+        {!own ? (
+          <button
+            type="button"
+            className="text-[11.5px] text-accent hover:underline"
+            onClick={() => setOwn(true)}
+            data-testid="all-voices-own-open"
+          >
+            Use my own voice
           </button>
         ) : null}
       </div>
@@ -439,9 +465,55 @@ function SpeakerRow({
           )}
         </div>
       ) : null}
+      {own ? (
+        <div className="space-y-1.5 border border-line bg-panel2 p-2" data-testid="all-voices-own">
+          <p className="text-[11.5px] text-muted">
+            A recording of the voice speaking, one to two minutes of clear speech with no music or other
+            voices (a phone voice memo is fine; MP3 or M4A, up to 4 MB). ElevenLabs copies the voice from it,
+            and every line of {s.name} is then spoken in it, in the line&apos;s own language. Included in the
+            plan: no charge per character.
+          </p>
+          <input
+            type="file"
+            accept="audio/*"
+            onChange={(e) => setRecording(e.target.files?.[0] ?? null)}
+            data-testid="all-voices-own-file"
+          />
+          {tooBig ? <p className="text-[11.5px] text-fail">That file is larger than 4 MB.</p> : null}
+          <label className="flex items-start gap-1.5 text-[11.5px]">
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => setConsent(e.target.checked)}
+              data-testid="all-voices-own-consent"
+            />
+            <span>This is my voice, or I have the speaker&apos;s permission to copy it.</span>
+          </label>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() =>
+                void run(cloneVoice, { consent: "1", description: `${s.name}'s voice, from a recording.` })
+              }
+              disabled={disabled || !!s.working || !recording || tooBig || !consent}
+              data-testid="all-voices-own-make"
+            >
+              Make this {s.name}&apos;s voice
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setOwn(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {s.working ? (
         <p className="text-[11.5px] text-muted" data-testid="all-voices-working">
-          {s.working === "keeping" ? "Saving this voice…" : "Making three sample voices…"}
+          {s.working === "keeping"
+            ? "Saving this voice…"
+            : s.working === "cloning"
+              ? "Copying the voice from your recording…"
+              : "Making three sample voices…"}
         </p>
       ) : null}
       {s.failed && !s.working ? (

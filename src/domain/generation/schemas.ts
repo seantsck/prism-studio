@@ -68,6 +68,8 @@ export const GENERATION_PURPOSES = [
   "voice_design",
   "voice_keep",
   "line_voice",
+  /** a voice copied from the creator's own recording (ElevenLabs Instant Voice Cloning), kept as the Character's voice */
+  "voice_clone",
 ] as const;
 export type GenerationPurpose = (typeof GENERATION_PURPOSES)[number];
 
@@ -81,7 +83,7 @@ export const shotPurposeOf = (p: GenerationPurpose): ShotGenerationPurpose =>
   p === "shot_output" || p === "production_frame" || p === "animate_production_frame" ? p : "shot_output";
 
 /** The purposes that make speech (docs/voices.md): audio, whose subject is a Character or a dialogue line. */
-export const VOICE_PURPOSES = ["voice_design", "voice_keep", "line_voice"] as const;
+export const VOICE_PURPOSES = ["voice_design", "voice_keep", "line_voice", "voice_clone"] as const;
 export type VoicePurpose = (typeof VOICE_PURPOSES)[number];
 export const isVoicePurpose = (p: GenerationPurpose): p is VoicePurpose =>
   (VOICE_PURPOSES as readonly string[]).includes(p);

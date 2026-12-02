@@ -16,6 +16,7 @@ import { GenerationWorker } from "@/generation/worker";
 vi.setConfig({ testTimeout: 90_000 });
 const world = vi.hoisted(() => ({
   repo: null as unknown,
+  root: "",
   env: {
     NODE_ENV: "test",
     PRISM_STUDIO_GENERATION_PROVIDERS: "elevenlabs",
@@ -51,12 +52,17 @@ vi.mock("@/server/generation", async () => {
   };
 });
 vi.mock("@/server/storage", () => ({
-  getUploadStorage: async () => null,
+  // uploads go where the worker reads its inputs from (the same local folder)
+  getUploadStorage: async () => {
+    const { LocalDiskSink: Sink } = await import("@/generation/sink");
+    return new Sink(world.root);
+  },
   storageForAsset: async () => null,
   checksum: (b: Uint8Array) => createHash("sha256").update(b).digest("hex"),
 }));
 
-import { designVoice, keepVoice, recordLines } from "../episode-voice-actions";
+import { toneWav } from "@/generation/providers/elevenlabs/fake-transport";
+import { cloneVoice, designVoice, keepVoice, recordLines } from "../episode-voice-actions";
 import { autoUseVoices, episodeVoicesState } from "../episode-voices";
 
 const SLUG = "ojousama";
@@ -93,6 +99,7 @@ async function work(ticks = 6) {
 beforeEach(async () => {
   repo = new MemoryRepository();
   world.repo = repo;
+  world.root = sinkRoot;
   // the seed's lines start with no recording, so every one is to be recorded here
   const data = (await repo.loadProject(SLUG))!;
   await repo.upsertMany(
@@ -254,6 +261,47 @@ describe("voices for every line", () => {
     });
     ({ data } = await page());
     expect(data.takes.filter((x) => x.dialogueLineId === line.id && !x.archived)).toEqual([]);
+  });
+
+  it("copies a speaker's voice from the creator's own recording, only with their word that they may", async () => {
+    let { data, state } = await page();
+    const episodeId = data.episodes[0]!.id;
+    const speaker = state.speakers[0]!;
+    const file = (seconds: number) =>
+      new File([Buffer.from(toneWav(seconds, 220))], "memo.wav", { type: "audio/wav" });
+    const f = (fields: Record<string, string>, rec: File | null) => {
+      const x = form({ characterId: speaker.characterId, ...fields });
+      if (rec) x.set("recording", rec);
+      return x;
+    };
+    // no word, no voice; too short, no voice
+    expect(await cloneVoice(f({}, file(20)))).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("permission"),
+    });
+    expect(await cloneVoice(f({ consent: "1" }, null))).toMatchObject({ ok: false });
+    expect(await cloneVoice(f({ consent: "1" }, file(3)))).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("shorter than 10 seconds"),
+    });
+    expect(await cloneVoice(f({ consent: "1" }, file(20)))).toMatchObject({ ok: true });
+    ({ state } = await page());
+    expect(state.speakers.find((s) => s.characterId === speaker.characterId)!.working).toBe("cloning");
+    await work();
+    ({ data, state } = await page());
+    const s1 = state.speakers.find((s) => s.characterId === speaker.characterId)!;
+    expect(s1.voice).toMatchObject({ own: true });
+    expect(s1.voice!.voiceId).toMatch(/^fake-clone-/);
+    // the recording is the voice's sample, and the lines can now be recorded in it
+    const recording = data.assets.find((a) => a.tags.includes("own-recording"))!;
+    expect(data.voiceProfiles.find((p) => p.characterId === speaker.characterId)!.sampleAssetIds[0]).not.toBe(
+      undefined,
+    );
+    expect(recording.purpose).toBe("reference_audio");
+    expect(state.lines.filter((l) => l.characterId === speaker.characterId).every((l) => l.usd != null)).toBe(
+      true,
+    );
+    void episodeId;
   });
 
   it("says why voices cannot be made where ElevenLabs is not set up", async () => {

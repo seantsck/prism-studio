@@ -11,7 +11,7 @@ import {
  * voices `fake-voice-<n>`.
  */
 export class FakeElevenLabsTransport implements ElevenLabsTransport {
-  readonly calls: Array<{ op: "speak" | "design" | "keep"; [k: string]: unknown }> = [];
+  readonly calls: Array<{ op: "speak" | "design" | "keep" | "clone"; [k: string]: unknown }> = [];
   failures: ElevenLabsTransportError[] = [];
   private n = 0;
 
@@ -52,6 +52,14 @@ export class FakeElevenLabsTransport implements ElevenLabsTransport {
     this.calls.push({ op: "keep", name: call.name, generatedVoiceId: call.generatedVoiceId });
     this.fail();
     return { voiceId: `fake-voice-${call.generatedVoiceId.replace(/^fake-gen-/, "")}` };
+  }
+
+  async clone(
+    call: Parameters<ElevenLabsTransport["clone"]>[0],
+  ): Promise<{ voiceId: string; requiresVerification: boolean }> {
+    this.calls.push({ op: "clone", name: call.name, bytes: call.recording.bytes.length });
+    this.fail();
+    return { voiceId: `fake-clone-${++this.n}`, requiresVerification: false };
   }
 }
 

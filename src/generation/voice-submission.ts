@@ -33,6 +33,14 @@ export type VoiceWork =
       sampleAssetId: string;
     }
   | {
+      kind: "voice_clone";
+      characterId: string;
+      description: string;
+      voiceName: string;
+      /** the creator's own recording (an audio Asset of the project) */
+      recordingAssetId: string;
+    }
+  | {
       kind: "line_voice";
       lineId: string;
       characterId: string | null;
@@ -94,6 +102,11 @@ export function prepareVoice(args: PrepareVoiceArgs): PreparedVoice {
     !data.assets.some((a) => a.id === work.sampleAssetId && a.type === "audio")
   )
     return { ok: false, reasons: ["That sample voice is no longer in this project."] };
+  if (
+    work.kind === "voice_clone" &&
+    !data.assets.some((a) => a.id === work.recordingAssetId && a.type === "audio")
+  )
+    return { ok: false, reasons: ["That recording is no longer in this project."] };
 
   const purpose: VoicePurpose = work.kind;
   const positive = work.kind === "line_voice" ? work.text : work.description;
@@ -102,15 +115,19 @@ export function prepareVoice(args: PrepareVoiceArgs): PreparedVoice {
       ? { sampleText: work.sampleText }
       : work.kind === "voice_keep"
         ? { generatedVoiceId: work.generatedVoiceId, voiceName: work.voiceName }
-        : {
-            voiceId: work.voiceId,
-            ...(work.previousText ? { previousText: work.previousText } : {}),
-            ...(work.nextText ? { nextText: work.nextText } : {}),
-          };
+        : work.kind === "voice_clone"
+          ? { voiceName: work.voiceName }
+          : {
+              voiceId: work.voiceId,
+              ...(work.previousText ? { previousText: work.previousText } : {}),
+              ...(work.nextText ? { nextText: work.nextText } : {}),
+            };
   const references =
     work.kind === "voice_keep"
       ? [{ assetId: work.sampleAssetId, role: "other" as const, order: 0, label: "chosen sample" }]
-      : [];
+      : work.kind === "voice_clone"
+        ? [{ assetId: work.recordingAssetId, role: "other" as const, order: 0, label: "own recording" }]
+        : [];
   const request = generationRequestSchema.parse({
     schemaVersion: 1,
     modality: "voice",
@@ -148,6 +165,7 @@ export function prepareVoice(args: PrepareVoiceArgs): PreparedVoice {
     ...(work.kind === "voice_keep"
       ? { generatedVoiceId: work.generatedVoiceId, sampleAssetId: work.sampleAssetId }
       : {}),
+    ...(work.kind === "voice_clone" ? { recordingAssetId: work.recordingAssetId } : {}),
     ...(work.kind !== "line_voice" ? { description: work.description } : {}),
   };
   // what the Prompt Inspector shows (the worker needs a plan; the engine is sent only the text and the voice)

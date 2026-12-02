@@ -141,6 +141,43 @@ describe("ElevenLabs voices", () => {
     expect(fake.calls).toEqual([{ op: "keep", name: "Yumeko", generatedVoiceId: "fake-gen-7" }]);
   });
 
+  it("copies a voice from a recording: the recording is read first, sent once, and comes back with the new voice id", async () => {
+    const { fake, p } = provider();
+    const r = req({
+      purpose: "voice_clone",
+      prompt: { positive: "Sean's voice.", negative: "" },
+      references: [{ assetId: "rec", role: "other", order: 0, label: "own recording" }],
+      providerOptions: { voiceName: "Sean (own voice)" },
+    });
+    expect(p.estimateCost(r).amount).toBe(0);
+    await expect(p.submit(r, plan, ctx())).rejects.toMatchObject({
+      code: "elevenlabs_recording_unavailable",
+    });
+    expect(fake.calls).toEqual([]);
+    const bytes = new Uint8Array([7, 7, 7, 7]);
+    const sub = await p.submit(
+      r,
+      plan,
+      ctx(async () => ({ bytes, mime: "audio/mp4", filename: "memo.m4a" })),
+    );
+    const res = await p.fetchResult(
+      {
+        providerJobId: sub.providerJobId,
+        model: "eleven-v4",
+        pollCount: 0,
+        submittedAt: null,
+        idempotencyKey: "k",
+      },
+      r,
+    );
+    expect(fake.calls).toEqual([{ op: "clone", name: "Sean (own voice)", bytes: 4 }]);
+    expect(res.outputs[0]).toMatchObject({
+      mime: "audio/mp4",
+      filename: "voice-1.m4a",
+      facts: { voiceId: "fake-clone-1" },
+    });
+  });
+
   it("refuses what it cannot do, with a reason", () => {
     const { p } = provider();
     expect(p.validateRequest(req({ providerOptions: {} })).errors).toContain(
@@ -199,7 +236,7 @@ describe("ElevenLabs voices", () => {
           }),
           { status: 200 },
         );
-      if (url.endsWith("/v1/text-to-voice"))
+      if (url.endsWith("/v1/text-to-voice") || url.endsWith("/v1/voices/add"))
         return new Response(JSON.stringify({ voice_id: "v9" }), { status: 200 });
       if (url.includes("bad"))
         return new Response(JSON.stringify({ detail: { status: "quota_exceeded", message: "no credits" } }), {
@@ -239,5 +276,17 @@ describe("ElevenLabs voices", () => {
     expect(err).toBeInstanceOf(ElevenLabsTransportError);
     expect(err).toMatchObject({ status: 401, providerStatus: "quota_exceeded" });
     expect(String(err.message)).not.toContain("secret-key");
+    const cloned = await t.clone({
+      name: "Sean",
+      description: "d",
+      recording: { bytes: new Uint8Array([1, 2]), mime: "audio/mpeg", filename: "a.mp3" },
+      timeoutMs: 1000,
+    });
+    expect(cloned).toEqual({ voiceId: "v9", requiresVerification: false });
+    const last = seen.at(-1)!;
+    expect(last.url).toBe("https://api.elevenlabs.io/v1/voices/add");
+    expect(last.init.body).toBeInstanceOf(FormData);
+    expect((last.init.body as FormData).get("name")).toBe("Sean");
+    expect((last.init.headers as Record<string, string>)["content-type"]).toBeUndefined();
   });
 });
