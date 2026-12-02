@@ -60,6 +60,14 @@ export const GENERATION_PURPOSES = [
   "background_removal",
   /** A cover art image of the project itself (poster or key art); never a Shot output. */
   "cover_art",
+  /**
+   * Voices (docs/voices.md). `voice_design`: sample voices for a Character from a description; `voice_keep`: one of
+   * those samples saved as the Character's voice; `line_voice`: a dialogue line spoken in the Character's voice. All
+   * three are audio, never a Shot output.
+   */
+  "voice_design",
+  "voice_keep",
+  "line_voice",
 ] as const;
 export type GenerationPurpose = (typeof GENERATION_PURPOSES)[number];
 
@@ -70,9 +78,13 @@ export type ShotGenerationPurpose = Extract<
 >;
 /** Narrows to a Shot purpose; a subject purpose (Character / Location image) is never a Shot purpose. */
 export const shotPurposeOf = (p: GenerationPurpose): ShotGenerationPurpose =>
-  p === "character_image" || p === "location_image" || p === "background_removal" || p === "cover_art"
-    ? "shot_output"
-    : p;
+  p === "shot_output" || p === "production_frame" || p === "animate_production_frame" ? p : "shot_output";
+
+/** The purposes that make speech (docs/voices.md): audio, whose subject is a Character or a dialogue line. */
+export const VOICE_PURPOSES = ["voice_design", "voice_keep", "line_voice"] as const;
+export type VoicePurpose = (typeof VOICE_PURPOSES)[number];
+export const isVoicePurpose = (p: GenerationPurpose): p is VoicePurpose =>
+  (VOICE_PURPOSES as readonly string[]).includes(p);
 
 /** The purpose of a frozen request; requests frozen before Phase 2G.2 carry none and are `shot_output`. */
 export const purposeOfRequest = (r: { purpose?: GenerationPurpose | null }): GenerationPurpose =>
@@ -375,6 +387,11 @@ export const providerOutputSchema = z.object({
     z.object({ type: z.literal("bytes"), base64: z.string() }),
     z.object({ type: z.literal("url"), url: z.string() }),
   ]),
+  /**
+   * Short facts about THIS output that Prism needs afterwards (an ElevenLabs `generated_voice_id`, say). Never a
+   * credential or a URL. Stored in the output's provenance and the asset's `metadata.generation.facts`.
+   */
+  facts: z.record(z.string(), z.string().max(200)).optional(),
   /** Provider-reported facts, stored as sanitized provenance. */
   reported: z.object({
     width: z.number().int().positive().nullable(),
