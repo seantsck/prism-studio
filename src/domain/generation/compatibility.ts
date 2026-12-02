@@ -481,6 +481,11 @@ export function evaluateCompatibility(
      * Frame; keyframe mode only; the frame is never also a reference.
      */
     purpose?: GenerationPurpose;
+    /**
+     * `production_frame` only (docs/redo-pictures.md): the Shot's current Production Frame is not sent. A redo drawn
+     * fresh from the people's and the place's references, so a picture that was wrong does not lead what is sent.
+     */
+    withoutCurrentPicture?: boolean;
   } = {},
 ): CompatibilityReport {
   const purpose: GenerationPurpose = opts.purpose ?? "shot_output";
@@ -758,7 +763,9 @@ export function evaluateCompatibility(
 
   // ── references ──
   const candidates = pfPurpose
-    ? deriveProductionFrameReferenceCandidates(pkg)
+    ? deriveProductionFrameReferenceCandidates(pkg).filter(
+        (c) => !(opts.withoutCurrentPicture && c.role === "production_frame"),
+      )
     : animPurpose
       ? // the frame is the start frame only (one Asset, one input slot); the Storyboard it supersedes is not sent
         deriveReferenceCandidates(pkg).filter((c) => c.assetId !== start && c.role !== "storyboard")

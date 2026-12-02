@@ -317,9 +317,9 @@ export function RedoShotsPanel({
             <span>
               Draw the people fresh from their reference pictures{" "}
               <span className="text-muted">
-                (recommended when someone doesn&apos;t look like themselves: the engine makes a new picture in
-                which everyone&apos;s reference pictures are followed closely, instead of editing the first
-                one it is sent)
+                (best when someone doesn&apos;t look like themselves: a new picture is made from the
+                people&apos;s and the place&apos;s reference pictures, and the current picture is not sent.
+                Turn it off to change the current picture instead, e.g. for the light or the framing.)
               </span>
             </span>
           </label>

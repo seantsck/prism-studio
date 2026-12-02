@@ -118,6 +118,8 @@ export function evaluateShotForModel(args: {
         inputMode: args.inputMode,
         protectedNotes: ctx.shot.generation.protectedComposition,
         purpose,
+        // a picture drawn fresh from the references (a redo) is not sent the Shot's current picture
+        withoutCurrentPicture: args.providerOptions?.prismImageOperation === "reference",
       })
     : null;
   const adapter = model ? args.registry.adapter(model.provider) : null;

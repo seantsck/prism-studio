@@ -190,6 +190,9 @@ const redo = async (model: string, items: Item[], extra: Record<string, string> 
   (await redoPictures(await redoForm(model, items, extra))) as Extract<RedoResult, { ok: true }> & {
     error?: string;
   };
+/** What a try sent the engine, in order. */
+const refsOf = (a: { request: unknown }) =>
+  (a.request as { references?: Array<{ role: string; assetId: string }> } | null)?.references ?? [];
 const chosenFrameOf = (data: ProjectData, shotId: string) => {
   const sel = data.productionFrameSelections!.find((s) => s.shotId === shotId)!;
   return data.productionFrames!.find((f) => f.id === sel.productionFrameId)!;
@@ -262,6 +265,9 @@ describe("redo pictures", () => {
     expect((ofA.modelSettings.providerOptions as Record<string, unknown>).prismImageOperation).toBe(
       "reference",
     );
+    // ...without the Shot's current picture, which was wrong: it does not lead what is sent
+    expect(refsOf(ofA).map((r) => r.role)).not.toContain("production_frame");
+    expect(ofA.inputAssetIds).not.toContain(before.a.assetId);
     const ofB = queued.find((x) => x.shotId === b.id)!;
     expect((ofB.modelSettings as { creatorDirection?: { text: string } }).creatorDirection!.text).toBe(
       "The creator asks: Make it brighter.",
@@ -355,15 +361,22 @@ describe("redo pictures", () => {
     const data = await pictureEveryShot();
     const ids = data.shots.slice(0, 2).map((s) => s.id);
     const items = ids.map((shotId) => ({ shotId, note: "Sharper faces." }));
-    const q = await quote(PAID, items);
+    // drawn fresh, these test Shots have nothing to draw from (no one in them has reference pictures): said plainly
+    expect((await quote(PAID, items)).skipped[0]!.why).toMatch(
+      /no reference pictures of its people or place/,
+    );
+    const touchUp = { fresh: "" };
+    const q = await quote(PAID, items, touchUp);
     const total = q.shots.reduce((s, x) => s + x.usd, 0);
     expect(total).toBeGreaterThan(0);
     const price = q.shots.reduce((s, x) => s + userPrice(x.usd)!, 0);
-    expect(await redo(PAID, items)).toMatchObject({
+    expect(await redo(PAID, items, touchUp)).toMatchObject({
       ok: false,
       error: `The price is now $${price.toFixed(2)}. Confirm again to redo these pictures. Nothing was started.`,
     });
-    expect(await redo(PAID, items, { confirmedTotalUsd: (total - 0.01).toFixed(4) })).toMatchObject({
+    expect(
+      await redo(PAID, items, { ...touchUp, confirmedTotalUsd: (total - 0.01).toFixed(4) }),
+    ).toMatchObject({
       ok: false,
     });
     const before = (await load()).attempts.length;
@@ -380,6 +393,11 @@ describe("redo pictures", () => {
       ),
     ).toBe(true);
     // the reference wording the option asks for is the one the image engine already uses for people's pictures
+    // a touch-up: the Shot's current picture is the image the engine edits (it is sent first)
+    for (const x of queued) {
+      expect(refsOf(x)[0]).toMatchObject({ role: "production_frame" });
+      expect(refsOf(x)[0]!.assetId).toBe(chosenFrameOf(data, x.shotId!).assetId);
+    }
     expect(OPENAI_IMAGE_REFERENCE_NOTE).toMatch(/^Create a new image\./);
   });
 });

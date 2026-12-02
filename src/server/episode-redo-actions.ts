@@ -128,6 +128,10 @@ async function planRedo(data: ProjectData, episode: Episode, form: FormData): Pr
       purpose: "production_frame",
     });
     if (plan.allowed) todo.push({ shot, plan, selection });
+    else if (fresh && plan.blockers.some((b) => /needs at least one reference image/i.test(b)))
+      why(
+        "drawn fresh, it has no reference pictures of its people or place to draw from. Turn off “Draw the people fresh” to change its picture instead.",
+      );
     else why(plan.blockers[0] ?? "it cannot be drawn right now.");
   }
   return { todo, skipped };
