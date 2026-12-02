@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
 import { ZoomImage } from "@/components/zoom-image";
@@ -46,6 +47,70 @@ const STAGE_TEXT: Record<Stage, string> = {
   approve: "not approved",
   ready: "ready",
 };
+
+/** A clip: its first frame small; a click plays it large (Escape, the ✕ or a click outside closes it). */
+function ClipPlayer({ url, poster, label }: { url: string; poster: string | null; label: string }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [open]);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="relative block w-full cursor-pointer p-0"
+        title="Play the clip"
+        data-testid="clips-play"
+      >
+        {poster ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={poster} alt="" loading="lazy" className="aspect-video w-full object-cover" />
+        ) : (
+          <div className="aspect-video w-full bg-black" />
+        )}
+        <span className="absolute inset-0 flex items-center justify-center text-2xl text-white drop-shadow">
+          ▶
+        </span>
+      </button>
+      {open
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-6"
+              role="dialog"
+              aria-modal="true"
+              aria-label={label}
+              onClick={() => setOpen(false)}
+              data-testid="clips-player"
+            >
+              <div
+                className="flex max-h-full max-w-full flex-col items-center gap-2"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <video src={url} controls autoPlay className="max-h-[80vh] max-w-[90vw] bg-black" />
+                <div className="flex items-center gap-3 text-[12.5px] text-white">
+                  <span>{label}</span>
+                  <button
+                    type="button"
+                    className="border border-white/40 px-2 py-0.5"
+                    onClick={() => setOpen(false)}
+                  >
+                    ✕ Close
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  );
+}
 
 interface Asking {
   total: number;
@@ -415,14 +480,7 @@ export function ClipsPanel({
                       data-stage={stage}
                     >
                       {s.clip?.url ? (
-                        <video
-                          src={s.clip.url}
-                          poster={s.pictureUrl ?? undefined}
-                          controls
-                          preload="none"
-                          className="aspect-video w-full bg-black object-cover"
-                          data-testid="clips-video"
-                        />
+                        <ClipPlayer url={s.clip.url} poster={s.pictureUrl} label={`${s.code} · ${s.title}`} />
                       ) : s.pictureUrl ? (
                         <ZoomImage
                           src={s.pictureUrl}
