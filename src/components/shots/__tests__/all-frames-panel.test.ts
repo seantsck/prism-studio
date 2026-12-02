@@ -34,6 +34,8 @@ const shot = (code: string, extra: Partial<EpisodeFrameShot> = {}): EpisodeFrame
   outdated: false,
   making: null,
   failed: null,
+  failedTry: null,
+  refused: false,
   unused: null,
   settle: false,
   needsDetails: false,
@@ -82,6 +84,7 @@ const state = (over: Partial<EpisodeFramesState> = {}): EpisodeFramesState => ({
   castChecks: [],
   atOnce: 3,
   activeInProject: 0,
+  refusing: 0,
   ...over,
 });
 const html = (s: EpisodeFramesState) =>
@@ -427,5 +430,56 @@ describe("pictures for every shot: a shot's tile", () => {
     const none = tile("1C");
     expect(none).not.toContain('data-testid="zoom-open"');
     expect(none.match(/<a [^>]*href="\/projects\/p\/episodes\/ep-1\/shots\/shot-1C"/g)).toHaveLength(2);
+  });
+});
+
+describe("pictures for every shot: a picture the engine turned away", () => {
+  const REFUSED = "the engine kept turning it away (too many requests in a short time). Nothing was charged.";
+  const page = html(
+    state({
+      scenes: [
+        {
+          id: "s1",
+          number: "1",
+          heading: "INT. GYM - DAY",
+          outdoors: false,
+          shots: [
+            shot("1A", { failed: REFUSED, failedTry: "try-1", refused: true }),
+            shot("1B", { failed: "The engine could not draw this.", failedTry: "try-2" }),
+          ],
+        },
+        { id: "s2", number: "2", heading: "EXT. GATE - DAY", outdoors: true, shots: [shot("2A")] },
+      ],
+    }),
+  );
+  const tile = (code: string) => {
+    const part = page
+      .split('data-testid="all-frames-shot"')
+      .find((x) => x.startsWith(` data-shot="${code}"`));
+    if (!part) throw new Error(`no tile for ${code}`);
+    return part;
+  };
+
+  it("is said as not made and not charged, apart from a picture that really failed, with what to do about it", () => {
+    const list = said(page, "all-frames-failed");
+    expect(list).toContain(`1A was not made: ${REFUSED}`);
+    expect(list).toContain("1B failed: The engine could not draw this.");
+    expect(said(page, "all-frames-refused-again")).toBe("Press Make to make it again.");
+    // it is marked as such (and not in the colour of a failure)
+    expect(page).toMatch(/<li class="text-warn" data-refused="true">/);
+    expect(page.match(/data-refused="true"/g)).toHaveLength(1);
+    expect(tile("1A")).toContain(">not made<");
+    expect(tile("1B")).toContain(">failed<");
+  });
+
+  it("is simply made again: it is counted and priced in the Make button like any shot without a picture", () => {
+    // 1A and 1B at $0.70 each, 2A at $0.08
+    expect(said(page, "all-frames-make")).toBe("Make 3 pictures · $1.48");
+  });
+
+  it("nothing is said about the engine's pace when no run of pictures is in progress", () => {
+    expect(page).not.toContain('data-testid="all-frames-slow"');
+    // …even while the engine is turning a picture of the project away (one made on a shot's own page, say)
+    expect(html(state({ refusing: 1 }))).not.toContain('data-testid="all-frames-slow"');
   });
 });

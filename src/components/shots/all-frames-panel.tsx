@@ -6,6 +6,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MakingProgress } from "@/components/images/making-progress";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
+import {
+  afterSend,
+  nextToSend,
+  PAUSE_AFTER,
+  resumeRun,
+  runPace,
+  settleRun,
+  type PictureRun,
+  type RunShot,
+} from "@/domain/picture-run";
 import { PRICE_MULTIPLIER, showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
 import { cn } from "@/lib/utils";
@@ -17,14 +27,11 @@ import type { CastCheck, EpisodeFrameShot, EpisodeFramesState, OutfitFix } from 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-/** Pictures the creator confirmed that have not started yet: the project had no free slot for them. */
-interface Waiting {
-  model: string;
-  /** each waiting Shot and the cost it was confirmed at */
-  items: Array<{ id: string; costUsd: number }>;
-  /** when the creator confirmed them (ms) */
-  at: number;
-}
+/**
+ * The run of pictures the creator confirmed: the ones that have not started yet (the project had no free slot for
+ * them, or the engine asked for a pause), and the ones it started that are not settled (see domain/picture-run.ts).
+ */
+type Waiting = PictureRun;
 const storeKey = (slug: string, episodeId: string) => `prism-shot-pictures-waiting:${slug}:${episodeId}`;
 /** What was confirmed is started for this long; a tab found again later asks anew instead of spending on its own. */
 const KEEP_WAITING_MS = 6 * 60 * 60 * 1000;
@@ -94,6 +101,7 @@ export function AllFramesPanel({
   castChecks,
   atOnce,
   activeInProject,
+  refusing,
 }: { slug: string; episodeId: string } & EpisodeFramesState) {
   const router = useRouter();
   const [engine, setEngine] = useState(
@@ -126,7 +134,12 @@ export function AllFramesPanel({
     try {
       const raw = sessionStorage.getItem(storeKey(slug, episodeId));
       const w = raw ? (JSON.parse(raw) as Waiting) : null;
-      if (w && Array.isArray(w.items) && w.items.length && clock() - (w.at ?? 0) < KEEP_WAITING_MS)
+      if (
+        w &&
+        Array.isArray(w.items) &&
+        (w.items.length || Object.keys(w.started ?? {}).length) &&
+        clock() - (w.at ?? 0) < KEEP_WAITING_MS
+      )
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setWaiting(w);
     } catch {
@@ -171,7 +184,7 @@ export function AllFramesPanel({
   // pressing Stop while a request is on its way: what that request reports as still waiting is not queued again
   const stops = useRef(0);
   const send = useCallback(
-    async (w: Waiting) => {
+    async (w: Pick<Waiting, "model" | "at" | "items">) => {
       const stopsBefore = stops.current;
       const form = new FormData();
       form.set("projectSlug", slug);
@@ -179,20 +192,19 @@ export function AllFramesPanel({
       form.set("model", w.model);
       form.set("shotIds", w.items.map((i) => i.id).join(","));
       form.set("confirmedTotalUsd", w.items.reduce((s, i) => s + i.costUsd, 0).toFixed(4));
+      // each Shot's failed try as read before sending: a failure seen again later is then not taken for a new one
+      const failedBefore = new Map(scenes.flatMap((sc) => sc.shots.map((x) => [x.id, x.failedTry] as const)));
       const res = await makeEpisodeFrames(form);
       if (!res.ok) {
         setWaiting(null);
         return res;
       }
-      const sent = new Set(w.items.map((i) => i.id));
       const stopped = stops.current !== stopsBefore;
-      setWaiting((prev) => {
-        if (stopped) return prev;
-        // what waited beside this request (confirmed earlier, with the same engine) keeps its place in front
-        const others = prev && prev.model === w.model ? prev.items.filter((i) => !sent.has(i.id)) : [];
-        const items = [...others, ...w.items.filter((i) => res.waiting.includes(i.id))];
-        return items.length ? { model: w.model, at: prev?.at ?? w.at, items } : null;
-      });
+      // what waited beside this request (confirmed earlier, with the same engine) keeps its place; what started is
+      // watched until it has its picture (see domain/picture-run.ts)
+      setWaiting((prev) =>
+        stopped ? prev : afterSend(prev, w, res, (id) => failedBefore.get(id) ?? null, clock()),
+      );
       if (res.started.length) {
         seen.current = scenes;
         setStartedNow((s) => ({
@@ -210,15 +222,18 @@ export function AllFramesPanel({
   const lastTry = useRef(0);
   const inFlight = useRef(false);
   useEffect(() => {
-    if (!waiting || inFlight.current || busy || activeInProject >= atOnce) return;
+    if (!waiting || inFlight.current || busy) return;
     if (clock() - lastTry.current < 4000) return;
     // confirmed too long ago (see the timer below): nothing more is started on its account
     if (clock() - waiting.at >= KEEP_WAITING_MS) return;
+    // not while the engine is turning pictures away, nor in the pause after that; then one at a time
+    const next = nextToSend(waiting, { activeInProject, atOnce, refusing, now: clock() });
+    if (!next.send) return;
     lastTry.current = clock();
     inFlight.current = true;
     // (the state `send` sets is set when the server has answered, not within this effect)
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void send(waiting)
+    void send({ model: waiting.model, at: waiting.at, items: next.send })
       .then((r) => {
         if (!r.ok) setMessage({ ok: false, text: `Not started: ${r.error}` });
         else if (r.skipped.length)
@@ -237,6 +252,26 @@ export function AllFramesPanel({
         inFlight.current = false;
       });
   });
+
+  // each new read of the Shots is taken into the run once: a picture it started that is made is settled, one the
+  // engine turned away goes back in the queue (and the run pauses, then goes on one at a time)
+  const settledRead = useRef<unknown>(null);
+  useEffect(() => {
+    if (!loaded || !waiting || settledRead.current === scenes) return;
+    settledRead.current = scenes;
+    const shots: RunShot[] = scenes.flatMap((sc) =>
+      sc.shots.map((x) => ({
+        id: x.id,
+        making: !!x.making,
+        done: !!x.picture || x.settle,
+        failedTry: x.failedTry,
+        refused: x.refused,
+      })),
+    );
+    const settled = settleRun(waiting, { shots, refusing, now: clock() });
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (settled.run !== waiting) setWaiting(settled.run);
+  }, [loaded, waiting, scenes, refusing]);
 
   // what was confirmed is not started for ever: after a while the queue is dropped and the creator is asked anew
   useEffect(() => {
@@ -302,7 +337,11 @@ export function AllFramesPanel({
   const unsure = new Set(openChecks.flatMap((c) => c.shots.map((x) => x.id)));
   const unsureToMake = toMake.filter((x) => unsure.has(x.id)).length;
   const unsureWho = [...new Set(openChecks.map((c) => c.name))].join(", ");
-  const active = makingCount > 0 || waitingCount > 0 || !!startedNow;
+  // (a run that still watches a picture it started keeps the page reading until that picture is settled; one that
+  // stopped trying is read again when the creator says to go on)
+  const active = makingCount > 0 || !!startedNow || (!!waiting && !waiting.paused);
+  // why the run is not going at its usual pace, when the engine is the reason
+  const pace = runPace(waiting, refusing);
   const toFill = details.counts.shots;
   const toLock = details.looks.length + details.locations.length;
   const detailsLeft = details.sceneIds.length > 0;
@@ -802,7 +841,7 @@ export function AllFramesPanel({
                   ? `Make ${plural(toMake.length, "picture")} · ${priceLabel}`
                   : "Nothing to make right now"}
             </Button>
-            {waiting ? (
+            {waiting && waiting.items.length ? (
               <Button
                 type="button"
                 onClick={() => {
@@ -859,14 +898,58 @@ export function AllFramesPanel({
                   : "The shots left need settling first (see above)."}
           </p>
         ) : null}
-        {waitingCount ? (
+        {waitingCount && !waiting?.paused ? (
           <p className="text-[11.5px] text-warn" data-testid="all-frames-keep-open">
             Keep this page open: the pictures waiting their turn start here as slots free up. If you leave,
             come back and press Make again; nothing already made is made twice.
           </p>
         ) : null}
+        {pace === "paused" ? (
+          <div
+            className="max-w-[80ch] space-y-1 text-[11.5px] text-warn"
+            role="status"
+            data-testid="all-frames-slow"
+            data-pace={pace}
+          >
+            <p>
+              The engine turned away {PAUSE_AFTER} pictures in a row, each after several tries, so the page
+              has stopped trying. Nothing was charged for them. That is usually not a busy minute but a limit
+              on the engine account these pictures are made with (an allowance for the day, or a low usage
+              tier), which only time or that account&apos;s own settings change.{" "}
+              {plural(waitingCount, "picture")} still to make {waitingCount === 1 ? "is" : "are"} kept here,
+              in order.
+            </p>
+            <Button
+              type="button"
+              onClick={() => {
+                setWaiting((w) => (w ? resumeRun(w) : w));
+                lastTry.current = 0;
+                router.refresh();
+              }}
+              disabled={busy !== null}
+              data-testid="all-frames-resume"
+            >
+              Try again now
+            </Button>
+          </div>
+        ) : pace ? (
+          <p
+            className="max-w-[80ch] text-[11.5px] text-warn"
+            role="status"
+            data-testid="all-frames-slow"
+            data-pace={pace}
+          >
+            {pace === "refusing"
+              ? "The engine is turning pictures away for a moment (too many requests in a short time). Nothing is charged for a picture it turns away. The page waits and tries again by itself."
+              : pace === "hold"
+                ? "The engine turned a picture away, so the page waits a little before the next one (longer each time in a row). Nothing was charged for it, and it is made again by itself."
+                : "Going one picture at a time from here, because the engine turned one away earlier."}
+          </p>
+        ) : null}
         {asking?.kind === "make" ? confirmBox : null}
-        {message && (active || !message.live) ? (
+        {/* what the press started is said until the engine changes the pace: from then the line above says where
+            the run is, and the count at the top stays right */}
+        {message && (!message.live || (active && !pace)) ? (
           <p
             className={message.ok ? "text-pass" : "text-fail"}
             role={message.ok ? "status" : "alert"}
@@ -878,7 +961,12 @@ export function AllFramesPanel({
         {failed.length ? (
           <ul className="space-y-0.5 text-fail" data-testid="all-frames-failed">
             {failed.slice(0, 5).map((s) => (
-              <li key={s.id}>
+              // a picture the engine turned away is not a failure of the shot: it only has to be made again
+              <li
+                key={s.id}
+                className={s.refused ? "text-warn" : undefined}
+                data-refused={s.refused || undefined}
+              >
                 <Link
                   href={s.href}
                   className="font-mono underline"
@@ -886,10 +974,16 @@ export function AllFramesPanel({
                 >
                   {s.code}
                 </Link>{" "}
-                failed: {s.failed}
+                {s.refused ? "was not made" : "failed"}: {s.failed}
               </li>
             ))}
-            {failed.length > 5 ? <li>and {failed.length - 5} more. Press Make to try them again.</li> : null}
+            {failed.length > 5 ? (
+              <li>and {failed.length - 5} more. Press Make to try them again.</li>
+            ) : failed.some((s) => s.refused) ? (
+              <li className="text-warn" data-testid="all-frames-refused-again">
+                Press Make to make {failed.filter((s) => s.refused).length === 1 ? "it" : "them"} again.
+              </li>
+            ) : null}
           </ul>
         ) : null}
 
@@ -984,7 +1078,9 @@ export function AllFramesPanel({
                             : "",
                           s.unused ?? "",
                           s.failed && s.kind !== "done" && s.kind !== "making"
-                            ? `The last try failed: ${s.failed}`
+                            ? s.refused
+                              ? `Not made: ${s.failed}`
+                              : `The last try failed: ${s.failed}`
                             : "",
                         ]
                           .filter(Boolean)
@@ -1052,8 +1148,13 @@ export function AllFramesPanel({
                           {s.kind === "done"
                             ? "picture"
                             : s.failed && s.kind === "ready"
-                              ? "failed"
-                              : LABEL[s.kind as Exclude<Kind, "making" | "done">]}
+                              ? s.refused
+                                ? "not made"
+                                : "failed"
+                              : s.kind === "waiting" && pace === "paused"
+                                ? // the run has stopped trying: nothing here is waiting for a slot
+                                  "kept for later"
+                                : LABEL[s.kind as Exclude<Kind, "making" | "done">]}
                         </Link>
                       )}
                       <Link
