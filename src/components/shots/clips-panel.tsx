@@ -92,7 +92,7 @@ function ClipPlayer({ url, poster, label }: { url: string; poster: string | null
                 className="flex max-h-full max-w-full flex-col items-center gap-2"
                 onClick={(e) => e.stopPropagation()}
               >
-                <video src={url} controls autoPlay className="max-h-[80vh] max-w-[90vw] bg-black" />
+                <video src={url} controls autoPlay className="max-h-[80vh] w-[min(90vw,960px)] bg-black" />
                 <div className="flex items-center gap-3 text-[12.5px] text-white">
                   <span>{label}</span>
                   <button
