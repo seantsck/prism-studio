@@ -8,7 +8,14 @@ import { isProductionFrameAttempt, type GenerationJob } from "@/domain/generatio
 import { hasStoredImage } from "@/domain/generation/subject-image";
 import { selectedProductionFrameFreshness } from "@/domain/production-frame";
 import type { Asset, Episode, GenerationAttempt, ProjectData, Shot } from "@/domain/schemas";
-import { planStandInSwap, standInAdvice, undressedPeople } from "@/domain/shot-stand-in";
+import {
+  misplacedPeople,
+  planStandInSwap,
+  standInAdvice,
+  undressedPeople,
+  type StandInAdvice,
+  type StandInSwap,
+} from "@/domain/shot-stand-in";
 import {
   blockerText,
   DEFAULT_OUTDOOR_WEATHER,
@@ -107,6 +114,18 @@ export interface PlaceLeftOut {
   shotIds: string[];
 }
 
+/** Someone who could be put in a person's Shots instead, with what that would do. */
+export interface CastChoice {
+  id: string;
+  name: string;
+  /** the one Look they would wear in every one of the Shots (null: it differs from Scene to Scene) */
+  wears: string | null;
+  /** putting them there also locks that Look (it is what the pictures are drawn from) */
+  locks: boolean;
+  /** of the Shots, the ones they are in already: there the person simply leaves */
+  already: number;
+}
+
 /**
  * Someone in the Shots who has no outfit (Look), and what one press can do about it (src/domain/shot-stand-in.ts): put
  * someone who has their Looks in those Shots instead, or take the person out. Only the Shots that can be changed are
@@ -121,16 +140,24 @@ export interface OutfitFix {
   /** this person's lines in those Shots: who is drawn changes, who speaks does not */
   lines: number;
   /** who could be there instead, the likeliest first, each with the outfit they would wear */
-  choices: Array<{
-    id: string;
-    name: string;
-    /** the one Look they would wear in every one of the Shots (null: it differs from Scene to Scene) */
-    wears: string | null;
-    /** putting them there also locks that Look (it is what the pictures are drawn from) */
-    locks: boolean;
-  }>;
+  choices: CastChoice[];
   /** the one the name and the story both point at, and why in a sentence (null: the creator chooses) */
   suggested: { id: string; why: string } | null;
+}
+
+/**
+ * A part in a Scene's Shots that looks to be on the wrong side (`misplacedPeople`): "Teammate", described as one
+ * lead's, in a Scene of the other lead. The Shots can be drawn as they are, so this is something to check, with the
+ * same one press as an `OutfitFix` (for this Scene's Shots only).
+ */
+export interface CastCheck extends OutfitFix {
+  /** this part in this Scene: what "it is right" is remembered by */
+  key: string;
+  scene: { id: string; number: string; heading: string };
+  /** why it is shown, in a sentence */
+  reason: string;
+  /** what the part wears in those Shots now */
+  wearsNow: string[];
 }
 
 export interface EpisodeFramesState {
@@ -154,6 +181,8 @@ export interface EpisodeFramesState {
   placeLeftOut: Record<string, PlaceLeftOut>;
   /** the people with no outfit among the Shots that cannot be drawn, each with what one press can do about it */
   outfitFixes: OutfitFix[];
+  /** the parts that look to be on the wrong side, Scene by Scene: to check before their pictures are made */
+  castChecks: CastCheck[];
   atOnce: number;
   activeInProject: number;
 }
@@ -401,6 +430,34 @@ function pictureOf(
   };
 }
 
+/** A person's Shots, who could be there instead and what each choice would do: what a row of the page shows. */
+function fixOf(
+  person: { characterId: string; name: string; shots: Shot[] },
+  advice: StandInAdvice,
+  plan: (replacementId: string | null) => StandInSwap,
+): OutfitFix {
+  const out = plan(null);
+  const choices = advice.choices.flatMap((c) => {
+    const p = plan(c.characterId);
+    return p.ok
+      ? [{ id: c.characterId, name: c.name, wears: p.wears, locks: p.looks.length > 0, already: p.already }]
+      : [];
+  });
+  const suggested = advice.suggested;
+  return {
+    characterId: person.characterId,
+    name: person.name,
+    shots: person.shots.map((s) => ({ id: s.id, code: s.shotCode })),
+    alone: person.shots.filter((s) => s.characters.length === 1).length,
+    lines: out.ok ? out.lines : 0,
+    choices,
+    suggested:
+      suggested && choices.some((c) => c.id === suggested.characterId)
+        ? { id: suggested.characterId, why: suggested.why }
+        : null,
+  };
+}
+
 /**
  * The people with no outfit in the Episode's Shots still to be drawn, each with who could be there instead and what
  * that would change. Every choice is planned with the SAME plan the action writes (`planStandInSwap`), so what the
@@ -415,27 +472,36 @@ export function outfitFixesOf(
   const opts = { after, skip: making };
   return undressedPeople(data, episodeId, opts)
     .filter((p) => p.shots.length > 0)
-    .map((p) => {
-      const advice = standInAdvice(data, episodeId, p);
-      const out = planStandInSwap(data, episodeId, p.characterId, null, opts);
-      const choices = advice.choices.flatMap((c) => {
-        const plan = planStandInSwap(data, episodeId, p.characterId, c.characterId, opts);
-        return plan.ok
-          ? [{ id: c.characterId, name: c.name, wears: plan.wears, locks: plan.looks.length > 0 }]
-          : [];
-      });
-      const suggested = advice.suggested;
+    .map((p) =>
+      fixOf(p, standInAdvice(data, episodeId, p), (to) =>
+        planStandInSwap(data, episodeId, p.characterId, to, opts),
+      ),
+    );
+}
+
+/**
+ * The parts that look to be on the wrong side, Scene by Scene, each with who could be there instead (nobody of the
+ * side that is not in the Scene is suggested) and what that would change, planned for that Scene's Shots only.
+ */
+export function castChecksOf(
+  data: ProjectData,
+  after: ProjectData,
+  episodeId: string,
+  making: ReadonlySet<string>,
+): CastCheck[] {
+  const opts = { after, skip: making };
+  return misplacedPeople(data, episodeId, opts)
+    .filter((m) => m.shots.length > 0)
+    .map((m) => {
+      const shotIds = new Set(m.shots.map((s) => s.id));
       return {
-        characterId: p.characterId,
-        name: p.name,
-        shots: p.shots.map((s) => ({ id: s.id, code: s.shotCode })),
-        alone: p.shots.filter((s) => s.characters.length === 1).length,
-        lines: out.ok ? out.lines : 0,
-        choices,
-        suggested:
-          suggested && choices.some((c) => c.id === suggested.characterId)
-            ? { id: suggested.characterId, why: suggested.why }
-            : null,
+        ...fixOf(m, standInAdvice(data, episodeId, m, { notWith: m.lead.id }), (to) =>
+          planStandInSwap(data, episodeId, m.characterId, to, { ...opts, shotIds }),
+        ),
+        key: `${m.characterId}:${m.scene.id}`,
+        scene: { id: m.scene.id, number: m.scene.sceneNumber, heading: m.scene.slugline },
+        reason: m.reason,
+        wearsNow: m.wears,
       };
     });
 }
@@ -516,6 +582,7 @@ export async function episodeFramesState(data: ProjectData, episode: Episode): P
     }),
   );
 
+  const makingNow = new Set(shots.filter((s) => rows.get(s.id)!.making).map((s) => s.id));
   const engines = shotPictureEngines();
   const outcomes = drawable.length
     ? await (await getCandidateRepo({ startInlineWorker: false })).listOutcomeRecords(data.project.id)
@@ -547,12 +614,8 @@ export async function episodeFramesState(data: ProjectData, episode: Episode): P
     prices,
     problems,
     placeLeftOut,
-    outfitFixes: outfitFixesOf(
-      data,
-      after,
-      episode.id,
-      new Set(shots.filter((s) => rows.get(s.id)!.making).map((s) => s.id)),
-    ),
+    outfitFixes: outfitFixesOf(data, after, episode.id, makingNow),
+    castChecks: castChecksOf(data, after, episode.id, makingNow),
     atOnce: getGenerationConfig().limits.maxActivePerProject,
     activeInProject: active.length,
   };

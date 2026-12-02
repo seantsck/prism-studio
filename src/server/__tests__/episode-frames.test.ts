@@ -863,7 +863,7 @@ describe("someone in the Shots has no outfit: one press puts the right person th
         lines: 0,
         // Waiter Abe has no Look either and is not offered; everyone offered comes with what they would wear
         choices: [
-          { id: kenji.id, name: "Waiter Kenji", wears: "Service uniform", locks: true },
+          { id: kenji.id, name: "Waiter Kenji", wears: "Service uniform", locks: true, already: 0 },
           expect.objectContaining({ name: "Yumeko", wears: "Episode 1 — Formal Black", locks: false }),
           expect.objectContaining({ name: "Takumi", wears: "Episode 1 — Navy Dinner Suit" }),
           expect.objectContaining({ name: "Sean", wears: "Episode 1 — Charcoal Suit", locks: false }),
@@ -1017,5 +1017,153 @@ describe("someone in the Shots has no outfit: one press puts the right person th
     expect(castOf(after, "4B").at(-1)).toBe("Waiter Kenji:Service uniform");
     expect(byCode(after, "4C")).toEqual(byCode(before, "4C"));
     expect(byCode(after, "6A")).toEqual(byCode(before, "6A"));
+  });
+});
+
+describe("a part that looks to be on the wrong side: found before its pictures are made, settled Scene by Scene", () => {
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  /**
+   * A "Driver" described as Sean's, dressed, in two Shots of scene 2 (Yumeko's arrival: Sean is not in it) and in 6A
+   * (where Sean is). Hana Mori, described as Yumeko's driver, speaks in scene 2.
+   */
+  async function arrival() {
+    const data = await load();
+    const person = (n: number, name: string, extra: Partial<Character>): Character => ({
+      ...data.characters[0]!,
+      id: id(n),
+      name,
+      continuityRules: [],
+      ...extra,
+    });
+    const driver = person(951, "Driver", { role: "Supporting — Sean’s driver" });
+    const hana = person(952, "Hana Mori", { role: "Yumeko’s driver and confidante", partSize: "supporting" });
+    for (const c of [driver, hana]) await repo.upsert(data.project.id, "characters", c);
+    const look = (n: number, c: Character, name: string, locked: boolean) => ({
+      ...data.looks[0]!,
+      id: id(n),
+      characterId: c.id,
+      name,
+      referenceAssetIds: [],
+      locked,
+    });
+    const livery = look(961, driver, "Chauffeur uniform", true);
+    await repo.upsert(data.project.id, "looks", livery);
+    await repo.upsert(data.project.id, "looks", look(962, hana, "Grey suit", false));
+    await repo.upsert(data.project.id, "dialogueLines", {
+      ...data.dialogueLines[0]!,
+      id: id(971),
+      sceneId: data.scenes.find((s) => s.sceneNumber === "2")!.id,
+      characterId: hana.id,
+      speakerLabel: "HANA MORI",
+    });
+    for (const code of ["2A", "2C", "6A"]) {
+      const s = byCode(data, code);
+      const characters = [
+        ...s.characters,
+        {
+          characterId: driver.id,
+          lookId: livery.id,
+          performanceNotes: "",
+          expression: "",
+          posture: "",
+          gestures: "",
+          physicalInteractions: "",
+        },
+      ];
+      await repo.upsert(data.project.id, "shots", {
+        ...s,
+        characters,
+        continuity: { ...s.continuity, characterCount: characters.length },
+      });
+    }
+    return { driver, hana };
+  }
+  const swap = async (fields: Record<string, string>) =>
+    swapShotPerson(form({ episodeId: episodeOf(await load()).id, ...fields }));
+  const castOf = (data: ProjectData, code: string) =>
+    byCode(data, code).characters.map((c) => data.characters.find((x) => x.id === c.characterId)!.name);
+
+  it("says which part, in which Scene and why, with who it probably is; the Shots can still be drawn", async () => {
+    const { driver, hana } = await arrival();
+    await getReady();
+    const before = await load();
+    const { state } = await page();
+    expect(state.outfitFixes).toEqual([]);
+    expect(shotsOf(state).flatMap((s) => s.blockers)).toEqual([]);
+    const scene = before.scenes.find((s) => s.sceneNumber === "2")!;
+    expect(state.castChecks).toEqual([
+      {
+        key: `${driver.id}:${scene.id}`,
+        characterId: driver.id,
+        name: "Driver",
+        scene: { id: scene.id, number: "2", heading: scene.slugline },
+        reason:
+          "Driver is described as “Supporting — Sean’s driver”, but Sean is not in scene 2: it is Yumeko’s scene.",
+        wearsNow: ["Chauffeur uniform"],
+        shots: [
+          { id: byCode(before, "2A").id, code: "2A" },
+          { id: byCode(before, "2C").id, code: "2C" },
+        ],
+        alone: 2,
+        lines: 0,
+        choices: expect.arrayContaining([
+          { id: hana.id, name: "Hana Mori", wears: "Grey suit", locks: true, already: 0 },
+        ]),
+        suggested: { id: hana.id, why: "Hana Mori speaks in scene 2" },
+      },
+    ]);
+    expect(state.castChecks[0]!.choices[0]!.name).toBe("Hana Mori");
+    // each choice is planned for this Scene's Shots only: Sean is beside the Driver in 6A, which is not counted here
+    expect(state.castChecks[0]!.choices.find((c) => c.name === "Sean")).toMatchObject({ already: 0 });
+    // both Shots are priced like any other: nothing holds them back
+    for (const s of state.castChecks[0]!.shots) expect(state.prices[FREE]![s.id]).toBe(0);
+    expect(await load()).toEqual(before);
+  });
+
+  it("one press changes that Scene's Shots only, and the part stays where it belongs", async () => {
+    const { driver, hana } = await arrival();
+    await getReady();
+    const before = await load();
+    const shotIds = ["2A", "2C"].map((c) => byCode(before, c).id).join(",");
+    expect(await swap({ characterId: driver.id, replacementId: hana.id, shotIds })).toEqual({
+      ok: true,
+      message: "Hana Mori is now in 2A and 2C instead of Driver.",
+    });
+    const after = await load();
+    expect(castOf(after, "2A")).toEqual(["Hana Mori"]);
+    expect(castOf(after, "2C")).toEqual(["Hana Mori"]);
+    expect(castOf(after, "6A")).toContain("Driver");
+    expect(after.looks.find((l) => l.name === "Grey suit")!.locked).toBe(true);
+    for (const s of after.shots)
+      if (!["2A", "2C"].includes(s.shotCode)) expect(s).toEqual(before.shots.find((x) => x.id === s.id));
+    const { state } = await page();
+    expect(state.castChecks).toEqual([]);
+    expect(shotsOf(state).flatMap((s) => s.blockers)).toEqual([]);
+    expect(state.details.sceneIds).toEqual([]);
+
+    // asked again for the same Shots: the Driver is no longer in them, and nothing is written
+    expect(await swap({ characterId: driver.id, takeOut: "1", shotIds })).toEqual({
+      ok: false,
+      error: "Driver is no longer in those shots. Reload the page.",
+    });
+    expect(await load()).toEqual(after);
+  });
+
+  it("takes the part out of those Shots; Shots of another Episode or without the part are not touched", async () => {
+    const { driver } = await arrival();
+    await getReady();
+    const before = await load();
+    // a Shot the Driver is not in, and an id that is no Shot at all, are named beside the right one
+    const shotIds = [byCode(before, "2A").id, byCode(before, "4B").id, id(999)].join(",");
+    expect(await swap({ characterId: driver.id, takeOut: "1", shotIds })).toEqual({
+      ok: true,
+      message: "Driver is no longer in 2A.",
+    });
+    const after = await load();
+    expect(castOf(after, "2A")).toEqual([]);
+    expect(byCode(after, "2A").continuity.characterCount).toBe(0);
+    for (const code of ["2C", "4B", "6A"]) expect(byCode(after, code)).toEqual(byCode(before, code));
+    // the Scene still has the Driver in 2C: it is still shown
+    expect((await page()).state.castChecks.map((c) => c.shots.map((s) => s.code))).toEqual([["2C"]]);
   });
 });
