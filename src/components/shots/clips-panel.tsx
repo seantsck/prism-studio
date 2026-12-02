@@ -213,8 +213,9 @@ export function ClipsPanel({
       <RefreshWhileActive active={active} intervalMs={4000} />
       <p className="max-w-[80ch] text-muted">
         Each shot&apos;s picture is brought to life as its clip: the picture is the clip&apos;s first frame,
-        and the clip is as long as the shot&apos;s recorded lines (4 seconds for a shot with none), rounded up
-        to a length the engine makes. Video engines don&apos;t move mouths to the recorded words.
+        and the clip is as long as the shot&apos;s recorded lines (at least 2 seconds; 4 for a shot with
+        none), rounded up to a length the engine makes. Video engines don&apos;t move mouths to the recorded
+        words.
       </p>
 
       <div className="flex flex-wrap items-center gap-2">

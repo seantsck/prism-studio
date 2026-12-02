@@ -21,7 +21,8 @@ Shot's Animate page (Phase 5B-V1, `docs/phase-5b-v1-shot-video.md`); the box use
 1. A length the creator set on the Shot is kept when the engine can make it.
 2. Otherwise the Shot is as long as its recorded lines (the Shot's own timing rule: lead-in, each line's take, the
    gaps between lines, the tail), rounded UP to a length the engine makes; whole seconds are preferred.
-3. A Shot with no lines is 4 seconds (`SILENT_MS`).
+3. A Shot with no lines is 4 seconds (`SILENT_MS`); a Shot with lines is never shorter than 2 seconds
+   (`MIN_SPOKEN_MS`: one short line still needs a moment around it).
 4. When more is said than the engine's longest clip, the clip is that longest length and the confirmation says so.
 
 Filming sets each Shot's own length (`targetDurationMs`, manual) to its clip's length. A Shot's length is NOT part of

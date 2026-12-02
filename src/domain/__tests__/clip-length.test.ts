@@ -81,6 +81,12 @@ describe("clip length", () => {
     });
   });
 
+  it("a shot with lines is never shorter than 2 s", () => {
+    expect(
+      clipLengthFor({ targetDurationMs: null, audio: audio(["a"]) }, { ms: 700, source: "voices" }, turbo),
+    ).toMatchObject({ ms: 2000 });
+  });
+
   it("whole seconds are preferred where an engine also makes half seconds", () => {
     const half = caps({ min: 1000, max: 12_000, step: 500 });
     expect(lengthsOf(half).slice(0, 3)).toEqual([1000, 1500, 2000]);

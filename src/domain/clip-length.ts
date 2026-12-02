@@ -11,12 +11,14 @@ import { spokenText } from "./voices";
  *   2. otherwise the Shot is as long as what is said in it (the Shot's own timing rule: lead-in, each line's recorded
  *      take, the gaps between lines, the tail), rounded UP to a length the engine can make;
  *   3. a line not recorded yet is estimated from its words (said plainly: record the voices first for exact lengths);
- *   4. a Shot with no lines is SILENT_MS long.
+ *   4. a Shot with no lines is SILENT_MS long; a Shot with lines is never shorter than MIN_SPOKEN_MS (a single short
+ *      line, "Morning.", still needs a moment around it to read as a shot).
  *
  * A Shot's length never makes its picture out of date (timing is not a picture freshness part); it only makes clips
  * made at another length out of date.
  */
 export const SILENT_MS = 4000;
+export const MIN_SPOKEN_MS = 2000;
 /** a line not recorded yet: about 6 Japanese characters a second, about 14 other characters a second */
 const CJK_MS = 170;
 const OTHER_MS = 70;
@@ -87,7 +89,7 @@ export function clipLengthFor(
   if (lengths.length === 0) return null;
   if (shot.targetDurationMs != null && lengths.includes(shot.targetDurationMs))
     return { ms: shot.targetDurationMs, source: "set", tooLong: false };
-  const need = spoken?.ms ?? SILENT_MS;
+  const need = spoken ? Math.max(spoken.ms, MIN_SPOKEN_MS) : SILENT_MS;
   // whole seconds read best; a half second only where the engine makes no whole second that fits
   const fits = lengths.filter((ms) => ms >= need);
   const whole = fits.find((ms) => ms % 1000 === 0);
