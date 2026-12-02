@@ -82,6 +82,9 @@ export async function readyEpisodeScene(form: FormData): Promise<ActionResult> {
  * of that person's Shots; free; planned again here from the project as it is now (src/domain/shot-stand-in.ts), so the
  * browser only names the two Characters. A locked Shot, a Shot that has its picture and a Shot whose picture is being
  * made are left as they are.
+ *
+ * With `shotIds` the same change is made in those Shots only, whether or not the person has an outfit there: a part
+ * that looks to be on the wrong side is settled Scene by Scene. Only Shots of this Episode the person is in count.
  */
 async function swapShotPerson_impl(form: FormData): Promise<ActionResult> {
   const slug = str(form, "projectSlug");
@@ -97,8 +100,11 @@ async function swapShotPerson_impl(form: FormData): Promise<ActionResult> {
       .filter((s) => pictureTries(data, s.id).some((a) => a.status === "queued" || a.status === "running"))
       .map((s) => s.id),
   );
+  // which Shots: every one where the person has no outfit, or (a part on the wrong side) the ones the page names
+  const only = str(form, "shotIds").split(",").filter(Boolean);
   const plan = planStandInSwap(data, episode.id, str(form, "characterId"), takeOut ? null : instead, {
     skip: making,
+    ...(only.length ? { shotIds: new Set(only) } : {}),
   });
   if (!plan.ok) throw new UserFacingError(plan.reason);
   const repo = await getRepo();

@@ -1,7 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { EpisodeFrameShot, EpisodeFramesState, OutfitFix } from "@/server/episode-frames";
+import type { CastCheck, EpisodeFrameShot, EpisodeFramesState, OutfitFix } from "@/server/episode-frames";
 
 /**
  * Pictures for every shot, as the page first shows it (markup only: nothing runs, the server actions are stubbed).
@@ -76,6 +76,7 @@ const state = (over: Partial<EpisodeFramesState> = {}): EpisodeFramesState => ({
     [TEST]: { limit: 0, takesPlaces: false, shotIds: ["shot-1A", "shot-1B", "shot-2A", "shot-2B"] },
   },
   outfitFixes: [],
+  castChecks: [],
   atOnce: 3,
   activeInProject: 0,
   ...over,
@@ -214,8 +215,9 @@ describe("pictures for every shot: someone in the shots has no outfit", () => {
                   name: "Coach Nakamura",
                   wears: "Rival-school coaching tracksuit",
                   locks: true,
+                  already: 0,
                 },
-                { id: "c-sato", name: "Coach Sato", wears: null, locks: false },
+                { id: "c-sato", name: "Coach Sato", wears: null, locks: false, already: 0 },
               ],
               suggested: { id: "c-nakamura", why: "Coach Nakamura speaks in other scenes at Rival Gym" },
               ...fix,
@@ -279,5 +281,86 @@ describe("pictures for every shot: someone in the shots has no outfit", () => {
       `2 shots can't be drawn yet. Open a shot to fix it, then come back.${WHY}: 1ANo location chosen: 1B`,
     );
     expect(said(mixed, "all-frames-fix-go")).toBe("Put Coach Nakamura in this shot instead · free");
+  });
+});
+
+describe("pictures for every shot: a part that looks to be on the wrong side", () => {
+  /** Teammate (Yumeko's) is in 1A and 1B of a scene that is Sean's; the shots can be drawn as they are. */
+  const check = (over: Partial<CastCheck> = {}): CastCheck => ({
+    key: "c-teammate:s1",
+    characterId: "c-teammate",
+    name: "Teammate",
+    scene: { id: "s1", number: "1", heading: "INT. GYM - DAY" },
+    reason:
+      "Teammate is described as “Supporting — Yumeko’s teammate”, but Yumeko is not in scene 1: it is Sean’s scene.",
+    wearsNow: ["Coastal team game/practice uniform"],
+    shots: [
+      { id: "shot-1A", code: "1A" },
+      { id: "shot-1B", code: "1B" },
+    ],
+    alone: 0,
+    lines: 0,
+    choices: [
+      { id: "c-daichi", name: "Daichi Mori", wears: "Rival team uniform", locks: false, already: 1 },
+      { id: "c-sato", name: "Coach Sato", wears: null, locks: false, already: 0 },
+    ],
+    suggested: null,
+    ...over,
+  });
+  const choices = (markup: string) =>
+    [...markup.matchAll(/<option value="([^"]*)"( selected="")?>(.*?)<\/option>/g)]
+      .filter((m) => /^(|c-.*|nobody)$/.test(m[1]!))
+      .map((m) => `${m[2] ? "> " : ""}${m[3]!.replace(/<!-- -->/g, "")}`);
+
+  it("says which part, where and why, and offers to take it out when nobody fits; the creator can say it is right", () => {
+    const page = html(state({ castChecks: [check()] }));
+    expect(said(page, "all-frames-checks")).toMatch(
+      /^Check who is in this scene before making its pictures\. The shots can be drawn as they are\./,
+    );
+    expect(said(page, "all-frames-check-reason")).toBe(
+      "Teammate is described as “Supporting — Yumeko’s teammate”, but Yumeko is not in scene 1: it is Sean’s scene. In 1A and 1B, wearing “Coastal team game/practice uniform”.",
+    );
+    // nobody is suggested: taking the part out is what one press does, and nothing has to be chosen first
+    expect(choices(page)).toEqual(["Daichi Mori", "Coach Sato", "> Nobody: take Teammate out"]);
+    expect(said(page, "all-frames-fix-go")).toBe("Take Teammate out of these 2 shots · free");
+    expect(page).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="all-frames-fix-go"/);
+    expect(said(page, "all-frames-check-ok")).toBe("It's right, leave it");
+    // (nothing more to say about a part that is simply taken out: the question asked on the press says the rest)
+    expect(page).not.toContain('data-testid="all-frames-fix-why"');
+    // it holds nothing back: the shots are still among the pictures to make, and that is said beside the price
+    expect(page).not.toContain('data-testid="all-frames-blocked"');
+    expect(said(page, "all-frames-make")).toBe("Make 3 pictures · $1.48");
+    expect(said(page, "all-frames-unsure")).toBe(
+      "2 of these 3 pictures have Teammate in them, still to be checked in step 1. Settle that first, or they are drawn as they are.",
+    );
+  });
+
+  it("puts the suggested person first, and says where they already are", () => {
+    const page = html(
+      state({
+        castChecks: [
+          check({ suggested: { id: "c-daichi", why: "Daichi Mori speaks in scene 1" } }),
+          check({
+            key: "c-teammate:s2",
+            scene: { id: "s2", number: "2", heading: "EXT. GATE - DAY" },
+            shots: [{ id: "shot-2B", code: "2B" }],
+            choices: [],
+          }),
+        ],
+      }),
+    );
+    expect(said(page, "all-frames-checks")).toMatch(
+      /^Check who is in these scenes before making their pictures\./,
+    );
+    expect(said(page, "all-frames-fix-go")).toBe("Put Daichi Mori in these 2 shots instead · free");
+    // (the page says what the step's state says: here the one chosen is in one of the two shots already)
+    expect(said(page, "all-frames-fix-why")).toBe(
+      "Suggested because Daichi Mori speaks in scene 1. Daichi Mori is already in 1 of the shots: there Teammate simply leaves. Daichi Mori wears “Rival team uniform” there.",
+    );
+    // each scene has its own row; the second has nobody to offer but taking the part out
+    expect(page.match(/data-testid="all-frames-check"/g)).toHaveLength(2);
+    expect(page).toContain("Take Teammate out of this shot · free");
+    // 2B has lines and is left for later, so only scene 1's two pictures are counted
+    expect(said(page, "all-frames-unsure")).toMatch(/^2 of these 3 pictures have Teammate in them/);
   });
 });

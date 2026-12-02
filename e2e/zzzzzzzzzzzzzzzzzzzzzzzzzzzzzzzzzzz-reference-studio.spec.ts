@@ -4394,3 +4394,159 @@ test("ZZM: someone in the shots has no outfit: one press puts the person the sto
   await expect(cast).toContainText("Coach Ida");
   await expect(cast.locator('select[name^="look:"] option:checked')).toHaveText(/^Test .+ 🔒$/);
 });
+
+test("ZZN: a part on the wrong side is pointed out before its pictures are made, and settled scene by scene", async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  // a series of its own: two leads, a scene each. Both scenes' action says "a teammate", and the only Character of
+  // that name is described as Kaede's (and wears her team's outfits)
+  await page.goto("/");
+  await page.getByTestId("new-series-title").fill("Wrong Side");
+  await page.locator("#premise").fill("Two captains, two teams, one court.");
+  await page.getByTestId("new-series-create").click();
+  await expect(page).toHaveURL(/\/projects\/wrong-side\/start/, { timeout: 30_000 });
+  const base = "/projects/wrong-side";
+  // made by hand: a Character made here is a lead unless its name says what it is ("Teammate")
+  for (const [name, role] of [
+    ["Kaede Mori", "Lead, captain of the home team"],
+    ["Ren Okada", "Lead, captain of the visitors"],
+    ["Teammate", "Kaede's teammate"],
+  ] as const) {
+    await page.goto(`${base}/characters`);
+    const fresh = page.locator("form", { has: page.getByRole("button", { name: "Create" }) });
+    await fresh.locator('input[name="name"]').fill(name);
+    await fresh.locator('input[name="role"]').fill(role);
+    await fresh.getByRole("button", { name: "Create" }).click();
+    await expect(page).toHaveURL(/\/projects\/wrong-side\/characters\/[0-9a-f-]{36}/, { timeout: 30_000 });
+  }
+  await page.goto(`${base}/episodes/ep-1/script`);
+  await page
+    .locator('textarea[name="scriptText"]')
+    .fill(
+      [
+        "INT. TEST GAMES HALL - DAY",
+        "",
+        "Kaede ties her shoes at the baseline.",
+        "",
+        "KAEDE MORI",
+        "Ready when you are.",
+        "",
+        "TEAMMATE",
+        "Always.",
+        "",
+        "INT. TEST RIVAL COURT - DAY",
+        "",
+        "Ren drives the lane. A teammate claps from the bench.",
+        "",
+        "REN OKADA",
+        "Again.",
+        "",
+      ].join("\n"),
+    );
+  await page.getByRole("button", { name: "Save & sync structure" }).click();
+  await expect(page.getByText("Saved").first()).toBeVisible({ timeout: 30_000 });
+  // the cues are the names of the Characters made above, so their lines are theirs already: only the places are made
+  await page.goto(`${base}/prepare?ep=ep-1`);
+  await page.getByTestId("prep-apply").click();
+  await expect(page.getByTestId("prep-done")).toHaveText(/Made 2 locations\. 2 scenes placed/, {
+    timeout: 30_000,
+  });
+  await page.goto(`${base}/looks`);
+  page.once("dialog", (d) => void d.accept());
+  await page.getByTestId("all-looks-plan-go").click();
+  const looks = page.getByTestId("all-looks-review");
+  await expect(looks).toBeVisible({ timeout: 90_000 });
+  await looks.getByTestId("all-looks-apply").click();
+  await expect(page.getByTestId("all-looks-applied")).toContainText("Created 6 looks for 3 characters", {
+    timeout: 30_000,
+  });
+  await page.goto(`${base}/episodes/ep-1/shots`);
+  const shots = page.getByTestId("all-shots");
+  page.once("dialog", (d) => void d.accept());
+  await shots.getByTestId("all-shots-plan").click();
+  const planned = (n: number) => shots.locator(`[data-testid="all-shots-scene"][data-scene="${n}"]`);
+  await expect(planned(1)).toHaveAttribute("data-status", "planned", { timeout: 120_000 });
+  await expect(planned(2)).toHaveAttribute("data-status", "planned", { timeout: 120_000 });
+  await shots.getByTestId("all-shots-create").click();
+  await shots.getByTestId("all-shots-confirm").getByTestId("all-shots-yes").click();
+  await expect(shots.getByTestId("all-shots-done")).toHaveText(/^Created \d+ shots in 2 scenes\.$/, {
+    timeout: 60_000,
+  });
+
+  // the pictures step: every shot can be drawn, and the Teammate in Ren's scene is pointed out
+  await page.goto(`${base}/episodes/ep-1/shots`);
+  const panel = page.getByTestId("all-frames");
+  const ask = panel.getByTestId("all-frames-confirm");
+  await panel.getByTestId("all-frames-fill").click();
+  await ask.getByTestId("all-frames-yes").click();
+  await expect(panel.getByTestId("all-frames-details-done")).toBeVisible({ timeout: 60_000 });
+  await expect(panel.getByTestId("all-frames-blocked")).toHaveCount(0);
+  const checks = panel.getByTestId("all-frames-checks");
+  await expect(checks).toContainText("Check who is in this scene before making its pictures.");
+  const row = panel.locator('[data-testid="all-frames-check"][data-person="Teammate"][data-scene="2"]');
+  await expect(panel.getByTestId("all-frames-check")).toHaveCount(1); // not in Kaede's own scene
+  await expect(row.getByTestId("all-frames-check-reason")).toHaveText(
+    /^Teammate is described as “Kaede's teammate”, but Kaede Mori is not in scene 2: it is Ren Okada’s scene\. In 2A and 2C, wearing “.+”\.$/,
+  );
+  // nobody fits the part there: taking it out is what one press does
+  const who = row.getByTestId("all-frames-fix-who");
+  await expect(who.locator("option")).toHaveText(["Ren Okada", "Kaede Mori", "Nobody: take Teammate out"]);
+  await expect(who.locator("option:checked")).toHaveText("Nobody: take Teammate out");
+  const go = row.getByTestId("all-frames-fix-go");
+  await expect(go).toHaveText("Take Teammate out of these 2 shots · free");
+  // someone already in one of the shots: said before it is pressed
+  await who.selectOption({ label: "Ren Okada" });
+  await expect(go).toHaveText("Put Ren Okada in these 2 shots instead · free");
+  await expect(row.getByTestId("all-frames-fix-why")).toContainText(
+    "Ren Okada is already in 1 of the shots: there Teammate simply leaves.",
+  );
+  await who.selectOption({ label: "Nobody: take Teammate out" });
+
+  // the pictures about to be made that show the part are counted beside the price
+  await panel.getByTestId("all-frames-engine").selectOption("mock/mock-image-1");
+  await panel.getByTestId("all-frames-with-lines").check();
+  const total = await panel.getByTestId("all-frames-shot").count();
+  await expect(panel.getByTestId("all-frames-make")).toHaveText(`Make ${total} pictures · free`);
+  await expect(panel.getByTestId("all-frames-unsure")).toHaveText(
+    `2 of these ${total} pictures have Teammate in them, still to be checked in step 1. Settle that first, or they are drawn as they are.`,
+  );
+
+  // "it's right" is remembered in this browser, and can be taken back
+  await row.getByTestId("all-frames-check-ok").click();
+  await expect(checks).toHaveCount(0);
+  await expect(panel.getByTestId("all-frames-unsure")).toHaveCount(0);
+  await page.reload();
+  await expect(panel.getByTestId("all-frames-checks-hidden")).toContainText(
+    "1 check you said is right is hidden.",
+  );
+  await expect(checks).toHaveCount(0);
+  await panel.getByTestId("all-frames-checks-hidden").getByRole("button", { name: "Show again" }).click();
+  await expect(row).toBeVisible();
+
+  // one press, one question: the Teammate leaves Ren's scene and stays in Kaede's
+  await go.click();
+  await expect(ask).toContainText(
+    "Take Teammate out of 2A and 2C? 1 of them will then have nobody in frame. Free. Nothing else in these shots changes.",
+  );
+  await ask.getByTestId("all-frames-yes").click();
+  await expect(panel.getByTestId("all-frames-fixed")).toHaveText("Teammate is no longer in 2A and 2C.", {
+    timeout: 30_000,
+  });
+  await expect(checks).toHaveCount(0);
+  await expect(panel.getByTestId("all-frames-checks-hidden")).toHaveCount(0);
+  await expect(panel.getByTestId("all-frames-blocked")).toHaveCount(0);
+  await expect(panel.getByTestId("all-frames-details-done")).toBeVisible();
+  const castOf = async (code: string) => {
+    await page.goto(`${base}/episodes/ep-1/shots`);
+    await panel.locator(`[data-testid="all-frames-shot"][data-shot="${code}"]`).click();
+    await expect(page).toHaveURL(/\/projects\/wrong-side\/episodes\/ep-1\/shots\/[^/]+/, { timeout: 30_000 });
+    // (the section is folded: read the text, which a folded section still has)
+    return page
+      .locator('div[class*="p-2.5"]', { has: page.locator('input[name="characterId"]:checked') })
+      .evaluateAll((boxes) => boxes.map((b) => (b.querySelector("label")?.textContent ?? "").trim()));
+  };
+  expect((await castOf("2A")).join(" ")).toMatch(/^Ren Okada/);
+  expect(await castOf("2C")).toEqual([]);
+  expect((await castOf("1A")).join(" ")).toContain("Teammate");
+});

@@ -11,7 +11,7 @@ import { confirmNow } from "@/lib/confirm-now";
 import { cn } from "@/lib/utils";
 import type { ActionResult } from "@/server/action-result";
 import { makeEpisodeFrames, readyEpisodeScene, swapShotPerson } from "@/server/episode-frame-actions";
-import type { EpisodeFrameShot, EpisodeFramesState, OutfitFix } from "@/server/episode-frames";
+import type { CastCheck, EpisodeFrameShot, EpisodeFramesState, OutfitFix } from "@/server/episode-frames";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -56,8 +56,12 @@ const NOBODY = "nobody";
 
 type Step =
   | { kind: "details" | "make"; question: string }
-  // someone with no outfit: `instead` is put in their Shots (NOBODY: they are taken out)
-  | { kind: "swap"; question: string; fix: OutfitFix; instead: string };
+  // someone with no outfit, or a part to check: `instead` is put in their Shots (NOBODY: they are taken out).
+  // `only`: in the Shots the row names and no others (a part is checked Scene by Scene)
+  | { kind: "swap"; question: string; fix: OutfitFix; instead: string; only: boolean };
+
+/** The parts the creator said are right where they are (`CastCheck.key`), kept in this browser. */
+const okKey = (slug: string, episodeId: string) => `prism-shot-cast-ok:${slug}:${episodeId}`;
 
 /** "13A", "13A and 13B", "13A, 13B and 13C"; a long list is counted instead. */
 const codeList = (shots: ReadonlyArray<{ code: string }>) =>
@@ -88,6 +92,7 @@ export function AllFramesPanel({
   problems,
   placeLeftOut,
   outfitFixes,
+  castChecks,
   atOnce,
   activeInProject,
 }: { slug: string; episodeId: string } & EpisodeFramesState) {
@@ -108,6 +113,8 @@ export function AllFramesPanel({
   const [picks, setPicks] = useState<Record<string, string>>({});
   // what the last such change did, or why it was not done
   const [fixed, setFixed] = useState<{ ok: boolean; text: string } | null>(null);
+  // the parts to check that the creator said are right where they are
+  const [okParts, setOkParts] = useState<string[]>([]);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   // `live`: it says what is being made, so it goes once nothing is being made or waiting any more
   const [message, setMessage] = useState<{ ok: boolean; text: string; live?: boolean } | null>(null);
@@ -128,8 +135,23 @@ export function AllFramesPanel({
     } catch {
       /* nothing kept */
     }
+    try {
+      const kept = JSON.parse(localStorage.getItem(okKey(slug, episodeId)) ?? "[]") as unknown;
+      if (Array.isArray(kept)) setOkParts(kept.filter((k): k is string => typeof k === "string"));
+    } catch {
+      /* nothing kept */
+    }
     setLoaded(true);
   }, [slug, episodeId]);
+  const keepOk = (keys: string[]) => {
+    setOkParts(keys);
+    try {
+      if (keys.length) localStorage.setItem(okKey(slug, episodeId), JSON.stringify(keys));
+      else localStorage.removeItem(okKey(slug, episodeId));
+    } catch {
+      /* storage unavailable: it is remembered for this page only */
+    }
+  };
   useEffect(() => {
     if (!loaded) return;
     try {
@@ -280,6 +302,13 @@ export function AllFramesPanel({
   const placelessWhy = !leftOut?.takesPlaces
     ? `${chosen?.label} takes no pictures of places`
     : `${chosen?.label} takes ${leftOut.limit ? `at most ${leftOut.limit}` : "only so many"} reference pictures, and each person's main picture and outfit come first`;
+  // the parts still to check: not the ones the creator said are right (what was said earlier in this browser is read
+  // once the page is up, so such a row shows for a moment first)
+  const openChecks = castChecks.filter((c) => !okParts.includes(c.key));
+  // the pictures about to be made that show such a part: said before they are paid for
+  const unsure = new Set(openChecks.flatMap((c) => c.shots.map((x) => x.id)));
+  const unsureToMake = toMake.filter((x) => unsure.has(x.id)).length;
+  const unsureWho = [...new Set(openChecks.map((c) => c.name))].join(", ");
   const active = makingCount > 0 || waitingCount > 0 || !!startedNow;
   const toFill = details.counts.shots;
   const toLock = details.looks.length + details.locations.length;
@@ -362,7 +391,7 @@ export function AllFramesPanel({
     router.refresh();
   };
 
-  const swap = async (fix: OutfitFix, instead: string) => {
+  const swap = async (fix: OutfitFix, instead: string, only: boolean) => {
     setAsking(null);
     setBusy("swap");
     setFixed(null);
@@ -371,6 +400,7 @@ export function AllFramesPanel({
       form.set("projectSlug", slug);
       form.set("episodeId", episodeId);
       form.set("characterId", fix.characterId);
+      if (only) form.set("shotIds", fix.shots.map((x) => x.id).join(","));
       if (instead === NOBODY) form.set("takeOut", "1");
       else form.set("replacementId", instead);
       const res = await swapShotPerson(form);
@@ -386,26 +416,35 @@ export function AllFramesPanel({
   };
 
   const go = (step: Step) =>
-    void (step.kind === "swap" ? swap(step.fix, step.instead) : step.kind === "details" ? fill() : make());
+    void (step.kind === "swap"
+      ? swap(step.fix, step.instead, step.only)
+      : step.kind === "details"
+        ? fill()
+        : make());
   const run = (step: Step) => {
     if (busy) return;
     const answer = confirmNow(step.question);
     if (answer) go(step);
     else if (answer === null) setAsking(step);
   };
-  const askSwap = (fix: OutfitFix, instead: string) => {
+  const askSwap = (fix: OutfitFix, instead: string, only: boolean) => {
     const where = codeList(fix.shots);
     const these = fix.shots.length === 1 ? "this shot" : "these shots";
     const who = fix.choices.find((c) => c.id === instead);
     const stays = fix.lines
       ? ` ${fix.name}'s ${fix.lines === 1 ? "line" : `${fix.lines} lines`} in ${these} ${fix.lines === 1 ? "stays" : "stay"} ${fix.name}'s.`
       : "";
+    // where the one chosen already is, nobody comes in: the person simply leaves
+    const there = who?.already
+      ? ` ${who.name} is already in ${who.already} of them: there ${fix.name} simply leaves.`
+      : "";
     run({
       kind: "swap",
       fix,
       instead,
+      only,
       question: who
-        ? `Put ${who.name} in ${where} instead of ${fix.name}? ${who.name} wears ${who.wears ? `"${who.wears}"` : "the outfit each scene calls for"} there${who.locks ? ", and that outfit is locked for the pictures like the others" : ""}.${stays} Free. Nothing else in ${these} changes.`
+        ? `Put ${who.name} in ${where} instead of ${fix.name}?${there} ${who.name} wears ${who.wears ? `"${who.wears}"` : "the outfit each scene calls for"} there${who.locks ? ", and that outfit is locked for the pictures like the others" : ""}.${stays} Free. Nothing else in ${these} changes.`
         : `Take ${fix.name} out of ${where}?${fix.alone ? ` ${fix.alone === fix.shots.length ? (fix.alone === 1 ? "It" : "They") : `${fix.alone} of them`} will then have nobody in frame.` : ""}${stays} Free. Nothing else in ${these} changes.`,
     });
   };
@@ -423,7 +462,7 @@ export function AllFramesPanel({
   const askMake = () =>
     run({
       kind: "make",
-      question: `Make a picture of ${plural(toMake.length, "shot")} with ${chosen?.label} for ${priceLabel}? ${chosen?.paid ? "Each picture is charged as it starts. " : ""}${placeless ? `${placelessWho} drawn without a picture of their place. ` : ""}They are made ${atOnce} at a time: keep this page open until they are done.`,
+      question: `Make a picture of ${plural(toMake.length, "shot")} with ${chosen?.label} for ${priceLabel}? ${chosen?.paid ? "Each picture is charged as it starts. " : ""}${placeless ? `${placelessWho} drawn without a picture of their place. ` : ""}${unsureToMake ? `${unsureToMake} of them ${unsureToMake === 1 ? "has" : "have"} ${unsureWho} in ${unsureToMake === 1 ? "it" : "them"}, still to be checked (step 1), and ${unsureToMake === 1 ? "is" : "are"} drawn as ${unsureToMake === 1 ? "it is" : "they are"}. ` : ""}They are made ${atOnce} at a time: keep this page open until they are done.`,
     });
 
   if (all.length === 0)
@@ -457,6 +496,107 @@ export function AllFramesPanel({
   const NO_OUTFIT = /no outfit \(look\) yet$/;
   // a reason with nothing to press for it here is settled on the Shot
   const settleOnShot = outfitFixes.length === 0 || [...reasons.keys()].some((why) => !NO_OUTFIT.test(why));
+
+  /**
+   * One person's row: who could be in their Shots instead, and the one press that does it. `check`: the part can be
+   * drawn where it is and only looks to be in the wrong Scene; then taking it out is what is offered first when nobody
+   * is suggested, and the creator can say it is right.
+   */
+  const fixRow = (f: OutfitFix, check: CastCheck | null) => {
+    const id = check?.key ?? f.characterId;
+    // (a choice that is no longer offered after a re-read falls back to the one suggested)
+    const picked = picks[id];
+    const instead =
+      picked === NOBODY || f.choices.some((c) => c.id === picked)
+        ? picked!
+        : (f.suggested?.id ?? (check ? NOBODY : ""));
+    const who = f.choices.find((c) => c.id === instead);
+    const these = f.shots.length === 1 ? "this shot" : `these ${f.shots.length} shots`;
+    const theShots = f.shots.length === 1 ? "the shot" : "the shots";
+    return (
+      <li
+        key={id}
+        className="space-y-1"
+        data-testid={check ? "all-frames-check" : "all-frames-fix"}
+        data-person={f.name}
+        data-scene={check?.scene.number}
+      >
+        {check ? (
+          <p className="max-w-[80ch]" data-testid="all-frames-check-reason">
+            {check.reason} In {codeList(f.shots)}
+            {check.wearsNow.length ? `, wearing ${check.wearsNow.map((w) => `“${w}”`).join(" and ")}` : ""}.
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex flex-wrap items-center gap-2">
+            <span>{check ? "Who should it be?" : `Who is ${f.name} in ${codeList(f.shots)}?`}</span>
+            <select
+              value={instead}
+              onChange={(e) => setPicks((p) => ({ ...p, [id]: e.target.value }))}
+              className="!w-auto"
+              disabled={busy !== null}
+              data-testid="all-frames-fix-who"
+            >
+              {f.suggested || check ? null : <option value="">Choose…</option>}
+              {f.choices.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {c.id === f.suggested?.id ? " (suggested)" : ""}
+                </option>
+              ))}
+              <option value={NOBODY}>Nobody: take {f.name} out</option>
+            </select>
+          </label>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => askSwap(f, instead, !!check)}
+            disabled={busy !== null || !instead}
+            data-testid="all-frames-fix-go"
+          >
+            {busy === "swap"
+              ? "Changing…"
+              : who
+                ? `Put ${who.name} in ${these} instead · free`
+                : instead === NOBODY
+                  ? `Take ${f.name} out of ${these} · free`
+                  : "Choose who it is first"}
+          </Button>
+          {check ? (
+            <Button
+              type="button"
+              onClick={() => keepOk([...okParts.filter((k) => k !== check.key), check.key])}
+              disabled={busy !== null}
+              data-testid="all-frames-check-ok"
+            >
+              It&apos;s right, leave it
+            </Button>
+          ) : null}
+        </div>
+        {who || !check ? (
+          <p className="max-w-[80ch] text-muted" data-testid="all-frames-fix-why">
+            {who && who.id === f.suggested?.id ? `Suggested because ${f.suggested.why}. ` : ""}
+            {who?.already
+              ? `${who.name} is already in ${who.already} of ${theShots}: there ${f.name} simply leaves. `
+              : ""}
+            {who
+              ? `${who.name} wears ${who.wears ? `“${who.wears}”` : "the outfit each scene calls for"} there.`
+              : ""}
+            {check ? null : (
+              <>
+                {who ? " " : ""}Nothing else in {theShots} changes. If {f.name} is not one of these people,
+                give {f.name} an outfit on{" "}
+                <Link href={`/projects/${slug}/looks`} className="underline">
+                  Looks
+                </Link>{" "}
+                instead.
+              </>
+            )}
+          </p>
+        ) : null}
+      </li>
+    );
+  };
 
   return (
     <div className="space-y-3 text-[12.5px]" data-testid="all-frames">
@@ -606,76 +746,27 @@ export function AllFramesPanel({
         ) : null}
         {reasons.size && outfitFixes.length ? (
           <ul className="space-y-2" data-testid="all-frames-fixes">
-            {outfitFixes.map((f) => {
-              // (a choice that is no longer offered after a re-read falls back to the one suggested)
-              const picked = picks[f.characterId];
-              const instead =
-                picked === NOBODY || f.choices.some((c) => c.id === picked)
-                  ? picked!
-                  : (f.suggested?.id ?? "");
-              const who = f.choices.find((c) => c.id === instead);
-              const these = f.shots.length === 1 ? "this shot" : `these ${f.shots.length} shots`;
-              return (
-                <li
-                  key={f.characterId}
-                  className="space-y-1"
-                  data-testid="all-frames-fix"
-                  data-person={f.name}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="flex flex-wrap items-center gap-2">
-                      <span>
-                        Who is {f.name} in {codeList(f.shots)}?
-                      </span>
-                      <select
-                        value={instead}
-                        onChange={(e) => setPicks((p) => ({ ...p, [f.characterId]: e.target.value }))}
-                        className="!w-auto"
-                        disabled={busy !== null}
-                        data-testid="all-frames-fix-who"
-                      >
-                        {f.suggested ? null : <option value="">Choose…</option>}
-                        {f.choices.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                            {c.id === f.suggested?.id ? " (suggested)" : ""}
-                          </option>
-                        ))}
-                        <option value={NOBODY}>Nobody: take {f.name} out</option>
-                      </select>
-                    </label>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      onClick={() => askSwap(f, instead)}
-                      disabled={busy !== null || !instead}
-                      data-testid="all-frames-fix-go"
-                    >
-                      {busy === "swap"
-                        ? "Changing…"
-                        : who
-                          ? `Put ${who.name} in ${these} instead · free`
-                          : instead === NOBODY
-                            ? `Take ${f.name} out of ${these} · free`
-                            : "Choose who it is first"}
-                    </Button>
-                  </div>
-                  <p className="max-w-[80ch] text-muted" data-testid="all-frames-fix-why">
-                    {who && who.id === f.suggested?.id ? `Suggested because ${f.suggested.why}. ` : ""}
-                    {who
-                      ? `${who.name} wears ${who.wears ? `“${who.wears}”` : "the outfit each scene calls for"} there. `
-                      : ""}
-                    Nothing else in {f.shots.length === 1 ? "the shot" : "the shots"} changes. If {f.name} is
-                    not one of these people, give {f.name} an outfit on{" "}
-                    <Link href={`/projects/${slug}/looks`} className="underline">
-                      Looks
-                    </Link>{" "}
-                    instead.
-                  </p>
-                </li>
-              );
-            })}
+            {outfitFixes.map((f) => fixRow(f, null))}
           </ul>
+        ) : null}
+        {openChecks.length ? (
+          <div className="space-y-2" data-testid="all-frames-checks">
+            <p className="text-warn">
+              Check who is in {openChecks.length === 1 ? "this scene" : "these scenes"} before making{" "}
+              {openChecks.length === 1 ? "its" : "their"} pictures. The shots can be drawn as they are.
+            </p>
+            <ul className="space-y-2">{openChecks.map((c) => fixRow(c, c))}</ul>
+          </div>
+        ) : null}
+        {castChecks.length > openChecks.length ? (
+          <p className="text-[11.5px] text-muted" data-testid="all-frames-checks-hidden">
+            {plural(castChecks.length - openChecks.length, "check")} you said{" "}
+            {castChecks.length - openChecks.length === 1 ? "is" : "are"} right{" "}
+            {castChecks.length - openChecks.length === 1 ? "is" : "are"} hidden.{" "}
+            <button type="button" className="text-accent hover:underline" onClick={() => keepOk([])}>
+              Show again
+            </button>
+          </p>
         ) : null}
         {asking && asking.kind !== "make" ? confirmBox : null}
       </section>
@@ -748,6 +839,18 @@ export function AllFramesPanel({
             {placelessWho} drawn without a picture of their place: {placelessWhy}. The place is then drawn
             from its description alone, so it can look different from shot to shot. Open a shot to see what
             its picture is drawn from.
+          </p>
+        ) : null}
+        {unsureToMake ? (
+          <p className="max-w-[80ch] text-warn" data-testid="all-frames-unsure">
+            {unsureToMake === toMake.length
+              ? unsureToMake === 1
+                ? "This picture has"
+                : `All ${unsureToMake} of these pictures have`
+              : `${unsureToMake} of these ${toMake.length} pictures ${unsureToMake === 1 ? "has" : "have"}`}{" "}
+            {unsureWho} in {unsureToMake === 1 ? "it" : "them"}, still to be checked in step 1. Settle that
+            first, or {unsureToMake === 1 ? "it is" : "they are"} drawn as{" "}
+            {unsureToMake === 1 ? "it is" : "they are"}.
           </p>
         ) : null}
         {toMake.length === 0 && !waiting && madeCount + makingCount < all.length ? (
