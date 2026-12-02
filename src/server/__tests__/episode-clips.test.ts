@@ -4,12 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRepository } from "@/data/memory-repository";
-import { GenerationSubmitError } from "@/data/generation-repository";
-import { isProductionFrameAttempt } from "@/domain/generation/schemas";
 import { userPrice } from "@/domain/pricing/user-price";
-import type { Asset, Character, ProjectData, Shot } from "@/domain/schemas";
-import { INDOOR_WEATHER, STILL_CAMERA } from "@/domain/shot-ready";
-import { planCandidateSet, submitCandidateSet } from "@/generation/candidate-set";
+import type { ProjectData, Shot } from "@/domain/schemas";
+import { submitCandidateSet } from "@/generation/candidate-set";
 import { readGenerationConfig } from "@/generation/config";
 import { createRegistry } from "@/generation/registry";
 import { LocalDiskSink } from "@/generation/sink";
@@ -122,10 +119,6 @@ const page = async () => {
   const data = await autoUseShotClips(await autoUseShotPictures(await load(), ep), ep);
   return { data, state: await episodeFramesState(data, episodeOf(data)) };
 };
-const shotsOf = (s: Awaited<ReturnType<typeof page>>["state"]) => s.scenes.flatMap((x) => x.shots);
-const byCode = (data: ProjectData, code: string) => data.shots.find((s) => s.shotCode === code)!;
-/** The tries at a picture (the seed also holds three hand-logged attempts of an older kind, which are not). */
-const pictures = (data: ProjectData) => data.attempts.filter(isProductionFrameAttempt);
 
 /** The free test model only: the paid one has no key and is never executed here. */
 async function work(ticks = 8) {
@@ -448,11 +441,10 @@ describe("clips for every shot", () => {
     expect(out.submitted).toBe(1);
     await work();
     const after = (await page()).data;
-    expect(
-      clipsOf(after)
-        .filter((a) => a.shotId === shot.id)
-        .map((a) => [a.status, a.approved]),
-    ).toEqual([["succeeded", false]]);
+    const hand = clipsOf(after).filter((a) => a.shotId === shot.id);
+    expect(hand.map((a) => [a.status, a.approved])).toEqual([["succeeded", false]]);
+    // it is made from the shot as it stands: only where it was made from keeps it from being used
+    expect(animationFreshness(buildShotContext(after, shot.id), hand[0]!).status).toBe("fresh");
   });
 
   it("a paid engine films only at the total the creator confirmed", async () => {
