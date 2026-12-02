@@ -281,6 +281,9 @@ describe("redo pictures", () => {
     expect((await redo(FREE, [items[0]!])).skipped[0]!.why).toMatch(/being made already/);
 
     await work();
+    // finished but not put in place yet (that happens when the page is read): the box keeps the page refreshing
+    const unread = (await episodeRedoState(await load(), episodeOf(data))).scenes.flatMap((s) => s.shots);
+    expect(unread.find((s) => s.id === a.id)).toMatchObject({ redoing: false, finishing: true });
     const after = (await page()).data;
     for (const [id, old] of [
       [a.id, before.a],
@@ -295,7 +298,7 @@ describe("redo pictures", () => {
     const row = (await episodeRedoState(after, episodeOf(after))).scenes
       .flatMap((s) => s.shots)
       .find((s) => s.id === a.id)!;
-    expect([row.redoing, row.lastNote]).toEqual([false, direction.text]);
+    expect([row.redoing, row.finishing, row.lastNote]).toEqual([false, false, direction.text]);
     // other Shots were not touched
     const others = after.shots.filter((s) => s.id !== a.id && s.id !== b.id);
     for (const s of others) expect(chosenFrameOf(after, s.id).id).toBe(chosenFrameOf(data, s.id).id);

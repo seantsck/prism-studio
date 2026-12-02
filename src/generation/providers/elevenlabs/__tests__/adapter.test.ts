@@ -6,6 +6,7 @@ import { ELEVENLABS_SECRET_ENV, elevenLabsUsdFor } from "../config";
 import { FakeElevenLabsTransport } from "../fake-transport";
 import { HttpElevenLabsTransport } from "../http-transport";
 import { ElevenLabsTransportError } from "../transport";
+import { ELEVENLABS_REFUSED } from "@/domain/voices";
 
 const plan: PromptPlan = { version: 1, sections: [] };
 const req = (over: Partial<GenerationRequest>): GenerationRequest => ({
@@ -208,6 +209,24 @@ describe("ElevenLabs voices", () => {
       mapElevenLabsError(new ElevenLabsTransportError(s, code, "m", s == null || s >= 500, ps, 2000));
     expect(e(401, "quota_exceeded").category).toBe("quota");
     expect(e(401).category).toBe("auth");
+    // a 403 about the key is a key problem; any other 403 is ElevenLabs turning down what was asked (not the key)
+    expect(e(403, "missing_permissions")).toMatchObject({ category: "auth", code: "elevenlabs_http_403" });
+    const refused = mapElevenLabsError(
+      new ElevenLabsTransportError(
+        403,
+        "http_403",
+        "This voice description is not allowed.",
+        false,
+        "voice_not_allowed",
+      ),
+    );
+    expect(refused).toMatchObject({ category: "content_rejected", code: ELEVENLABS_REFUSED });
+    expect(refused.options.retryable).toBe(false);
+    // ElevenLabs' own reason is kept for the worker's log
+    expect(refused.message).toBe(
+      "ElevenLabs turned this request down: voice_not_allowed: This voice description is not allowed.",
+    );
+    expect(e(403).code).toBe(ELEVENLABS_REFUSED);
     expect(e(429)).toMatchObject({ category: "rate_limit" });
     expect(e(429).options.retryAfterMs).toBe(2000);
     expect(e(400, "voice_limit_reached").code).toBe("elevenlabs_voice_limit");

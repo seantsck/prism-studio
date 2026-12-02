@@ -68,3 +68,16 @@ Voices have their own page (sidebar: Voices) and are step 6 of "Get ready to fil
   `PRISM_STUDIO_GENERATION_PROVIDERS`.
 - Web project: `elevenlabs` added to `PRISM_STUDIO_GENERATION_PROVIDERS` and `PRISM_STUDIO_WORKER_BACKED_PROVIDERS`.
 - Migration 0072 applied; then the workers project redeployed.
+
+## When ElevenLabs turns a voice down
+
+ElevenLabs makes no voice that sounds like a child or a minor. A description that reads that way ("high-school-aged",
+"youthful") is answered with HTTP 403. Before this was known, every 403 was reported as a key problem ("could not
+authenticate"); on 2026-12-02 three Student designs failed so while Yumeko's design, with the same key, succeeded the
+same minute. Now:
+
+- a 403 about the key (its reason names a permission or the key) is still `auth`;
+- any other 403 is `content_rejected` with code `elevenlabs_refused`, keeping ElevenLabs' own reason in the error the
+  worker logs (the creator never sees provider detail);
+- the Voices page words it plainly (`voiceRefusalText`): for a school-age part, describe the adult voice that would
+  play it, as anime casting does.

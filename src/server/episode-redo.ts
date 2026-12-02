@@ -21,6 +21,11 @@ export interface RedoShot {
   cast: Array<{ id: string; name: string }>;
   /** a picture of it is being made now */
   redoing: boolean;
+  /**
+   * its newest try finished a moment ago but is not the Shot's picture yet (the picture is still being stored, or it is
+   * put in place on the next read): the page keeps refreshing until it is
+   */
+  finishing: boolean;
   /** the newest try failed (why, in a few words) */
   failed: string | null;
   /** what the newest picture of it was asked to change, if anything */
@@ -35,6 +40,9 @@ export interface EpisodeRedoState {
   activeInProject: number;
 }
 
+/** how long a finished try that is not yet the Shot's picture keeps the page refreshing */
+const FINISHING_MS = 10 * 60_000;
+
 const noteOf = (settings: unknown): string | null => {
   const d = (settings as { creatorDirection?: CreatorDirection } | null)?.creatorDirection;
   return d?.kind === "additional" && d.text ? d.text : null;
@@ -48,6 +56,8 @@ export async function episodeRedoState(data: ProjectData, episode: Episode): Pro
   const assets = new Map(data.assets.map((a) => [a.id, a]));
   const frames = new Map((data.productionFrames ?? []).map((f) => [f.id, f]));
   const chosen = new Map((data.productionFrameSelections ?? []).map((x) => [x.shotId, x.productionFrameId]));
+  const chosenAt = new Map((data.productionFrameSelections ?? []).map((x) => [x.shotId, x.selectedAt]));
+  const recent = new Date(Date.now() - FINISHING_MS).toISOString();
   const names = new Map(data.characters.map((c) => [c.id, c.name]));
   const scenes = data.scenes.filter((s) => s.episodeId === episode.id).sort((a, b) => a.order - b.order);
   const shots = episodeShots(data, episode.id).filter((s) => framed.has(s.id));
@@ -83,6 +93,12 @@ export async function episodeRedoState(data: ProjectData, episode: Episode): Pro
                 names.has(id) ? [{ id, name: names.get(id)! }] : [],
               ),
               redoing: tries.some((a) => jobs.has(a.id) || a.status === "queued" || a.status === "running"),
+              finishing:
+                !!newest &&
+                newest.status === "succeeded" &&
+                newest.createdAt >= recent &&
+                frame?.sourceGenerationAttemptId !== newest.id &&
+                (chosenAt.get(shot.id) ?? "") < newest.createdAt,
               failed:
                 newest && (newest.status === "failed" || newest.status === "cancelled")
                   ? "The last try did not finish."

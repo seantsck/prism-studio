@@ -1,3 +1,4 @@
+import { ELEVENLABS_REFUSED } from "@/domain/voices";
 import { randomUUID } from "node:crypto";
 import { GenerationProviderError } from "@/domain/generation/errors";
 import type {
@@ -511,10 +512,23 @@ export function mapElevenLabsError(err: unknown): GenerationProviderError {
         "The ElevenLabs account has no characters left this month. Add credits or upgrade the plan in ElevenLabs.",
         { retryable: false },
       );
+    // a 403 that is not about the key is ElevenLabs turning THIS request down (e.g. a voice description it will not
+    // make: it makes no voice that sounds like a child). Its own reason is kept in the message, which only the worker's
+    // log shows; the creator sees the category's words and the code.
+    if (s === 403 && !/permission|api_key|unauthori[sz]ed|invalid_key/i.test(`${ps} ${err.message}`))
+      return new GenerationProviderError(
+        "content_rejected",
+        ELEVENLABS_REFUSED,
+        `ElevenLabs turned this request down: ${ps ? `${ps}: ` : ""}${err.message}`.slice(0, 300),
+        { retryable: false },
+      );
     return new GenerationProviderError(
       "auth",
       `elevenlabs_http_${s}`,
-      "ElevenLabs refused the key, or the key lacks a permission (Text to Speech, Voices).",
+      `ElevenLabs refused the key, or the key lacks a permission (Text to Speech, Voices, Voice Generation). ${ps ? `${ps}: ` : ""}${err.message}`.slice(
+        0,
+        300,
+      ),
       { retryable: false },
     );
   }

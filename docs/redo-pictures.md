@@ -51,4 +51,8 @@ The picture it replaces is not deleted or changed: it stays one of the Shot's Pr
 version), to choose back on the Shot's page. A note does not mark a picture out of date (freshness compares the
 Shot, not the direction).
 
+While a redo finishes, the box keeps the page refreshing (`finishing`: its newest try, made in the last 10 minutes,
+succeeded but is not the Shot's picture yet), so the pictures above change without a reload. Every picture in the box
+opens large; the code under it picks it.
+
 No migration.

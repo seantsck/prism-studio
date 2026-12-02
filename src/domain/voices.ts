@@ -184,3 +184,17 @@ export function voiceSlots(
   }
   return [...slots.values()];
 }
+
+/** ElevenLabs turned a request down for what it asked for, not for the key (the job's error code). */
+export const ELEVENLABS_REFUSED = "elevenlabs_refused";
+
+/**
+ * What the creator is told when ElevenLabs turned a voice down (code `elevenlabs_refused`). For a voice description
+ * this is most often a voice that would sound like a child or a minor, which ElevenLabs does not make; the worker's
+ * log keeps ElevenLabs' own reason.
+ */
+export function voiceRefusalText(purpose: "design" | "line"): string {
+  return purpose === "design"
+    ? "ElevenLabs turned this voice description down. It does not make voices that sound like children or minors, and words like “high-school-aged” or “youthful” can read that way. For a school-age part, describe the adult voice that would play it, as anime casting does (for example “a young man in his early twenties, bright and casual”), then design again."
+    : "ElevenLabs turned this line down. Check its words, then record it again.";
+}

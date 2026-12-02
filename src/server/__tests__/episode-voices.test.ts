@@ -70,6 +70,8 @@ vi.mock("@/server/storage", () => ({
 import { toneWav } from "@/generation/providers/elevenlabs/fake-transport";
 import { cloneVoice, designVoice, keepVoice, recordLines, sameVoiceAs } from "../episode-voice-actions";
 import { getRegistry } from "@/server/generation";
+import { FakeElevenLabsTransport } from "@/generation/providers/elevenlabs/fake-transport";
+import { ElevenLabsTransportError } from "@/generation/providers/elevenlabs/transport";
 import { autoUseVoices, episodeVoicesState, type EpisodeVoiceSpeaker } from "../episode-voices";
 
 const SLUG = "ojousama";
@@ -440,6 +442,46 @@ describe("voices for every line", () => {
     expect(
       state.speakers.filter((s) => s.characterId !== student.id).every((s) => !s.sceneId && !s.sameAs.length),
     ).toBe(true);
+  });
+
+  it("a voice description ElevenLabs turns down is explained in plain words, not as a key problem", async () => {
+    const { data, state } = await page();
+    const episodeId = data.episodes[0]!.id;
+    const speaker = state.speakers.find((s) => !s.sceneId)!;
+    // the fake engine answers the next request as ElevenLabs answered Student's descriptions: HTTP 403
+    const adapter = getRegistry().adapter("elevenlabs") as unknown as {
+      transportFactory: (key: string) => Promise<FakeElevenLabsTransport> | FakeElevenLabsTransport;
+    };
+    const fake = await adapter.transportFactory("");
+    fake.failures.push(
+      new ElevenLabsTransportError(403, "http_403", "Not allowed.", false, "voice_not_allowed"),
+    );
+    await designVoice(
+      form({
+        episodeId,
+        characterId: speaker.characterId,
+        description: "A Japanese high-school-aged student with a youthful face.",
+        confirmedTotalUsd: "1",
+      }),
+    );
+    await work();
+    const after = (await page()).state.speakers.find((s) => s.key === speaker.key)!;
+    expect(after.failed).toMatch(
+      /^ElevenLabs turned this voice description down\. It does not make voices that sound like children or minors/,
+    );
+    expect(after.failed).not.toMatch(/authenticate/);
+    // designing again (described as the adult voice that plays the part) works
+    await designVoice(
+      form({
+        episodeId,
+        characterId: speaker.characterId,
+        description: "A young man in his early twenties, bright and casual.",
+        confirmedTotalUsd: "1",
+      }),
+    );
+    await work();
+    const again = (await page()).state.speakers.find((s) => s.key === speaker.key)!;
+    expect([again.failed, again.samples.length]).toEqual([null, 3]);
   });
 
   it("says why voices cannot be made where ElevenLabs is not set up", async () => {

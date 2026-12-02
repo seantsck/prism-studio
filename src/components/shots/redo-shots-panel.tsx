@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import { MAX_REDO_NOTE, shotsByCode } from "@/domain/picture-redo";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
@@ -52,7 +53,7 @@ export function RedoShotsPanel({
     null,
   );
   const [waiting, setWaiting] = useState<Waiting | null>(null);
-  const redoing = shots.filter((s) => s.redoing).length;
+  const redoing = shots.filter((s) => s.redoing || s.finishing).length;
   const active = redoing > 0 || !!waiting?.items.length;
 
   const toggle = (id: string) =>
@@ -197,9 +198,9 @@ export function RedoShotsPanel({
     <div className="space-y-3 text-[12.5px]" data-testid="redo-shots">
       <RefreshWhileActive active={active} intervalMs={3000} />
       <p className="max-w-[80ch] text-muted">
-        Name the shots whose picture is wrong: tap their pictures below or type their codes. For each, tick
-        who does not look like themselves and say what else to change. Each is drawn again; the new picture
-        replaces the old one, which stays on the shot&apos;s page if you want it back.
+        Name the shots whose picture is wrong: pick them below or type their codes. For each, tick who does
+        not look like themselves and say what else to change. Each is drawn again; the new picture replaces
+        the old one, which stays on the shot&apos;s page if you want it back.
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -243,11 +244,12 @@ export function RedoShotsPanel({
                 data-shot={s.code}
               >
                 {s.pictureUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
+                  <ZoomImage
                     src={s.pictureUrl}
-                    alt={s.code}
+                    alt={`${s.code}: ${s.title}`}
                     className="aspect-video w-40 border border-line object-cover"
+                    wrapperClassName="block shrink-0"
+                    caption={`${s.code} · ${s.title}`}
                   />
                 ) : null}
                 <div className="min-w-64 flex-1 space-y-1.5">
@@ -383,7 +385,7 @@ export function RedoShotsPanel({
 
       <details open className="border border-line" data-testid="redo-pictures">
         <summary className="cursor-pointer px-2 py-1.5 text-muted">
-          Tap the pictures to redo ({shots.length})
+          Pick the pictures to redo ({shots.length}): tap a code to pick it, a picture to see it large
         </summary>
         <div className="space-y-2 p-2">
           {scenes.map((scene) => (
@@ -395,47 +397,71 @@ export function RedoShotsPanel({
               <div className="flex flex-wrap gap-1.5">
                 {scene.shots.map((s) => {
                   const on = chosen.has(s.id);
+                  const busy = s.redoing || s.finishing;
                   return (
-                    <button
+                    <div
                       key={s.id}
-                      type="button"
-                      onClick={() => toggle(s.id)}
-                      disabled={s.redoing}
-                      aria-pressed={on}
-                      title={s.lastNote ? `Last asked: ${s.lastNote}` : s.title}
                       className={cn(
-                        "relative w-28 border text-left",
-                        on ? "border-accent ring-1 ring-accent" : "border-line hover:border-muted",
-                        s.redoing && "opacity-60",
+                        "w-28 border",
+                        on ? "border-accent ring-1 ring-accent" : "border-line",
+                        busy && "opacity-60",
                       )}
-                      data-testid="redo-thumb"
+                      data-testid="redo-tile"
                       data-shot={s.code}
                     >
                       {s.pictureUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
+                        <ZoomImage
                           src={s.pictureUrl}
-                          alt=""
-                          loading="lazy"
+                          alt={`${s.code}: ${s.title}`}
                           className="aspect-video w-full object-cover"
-                        />
+                          loading="lazy"
+                          caption={
+                            <>
+                              {s.code} · {s.title}
+                              {s.lastNote ? (
+                                <span className="block text-[11px] opacity-80">Last asked: {s.lastNote}</span>
+                              ) : null}
+                            </>
+                          }
+                        >
+                          {!busy ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => toggle(s.id)}
+                              data-testid="redo-zoom-toggle"
+                            >
+                              {on ? "Don't redo this one" : "Redo this one"}
+                            </Button>
+                          ) : null}
+                        </ZoomImage>
                       ) : (
                         <div className="aspect-video w-full bg-panel2" />
                       )}
-                      <span className="block px-1 py-0.5 font-mono text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => toggle(s.id)}
+                        disabled={busy}
+                        aria-pressed={on}
+                        title={s.lastNote ? `Last asked: ${s.lastNote}` : `Redo ${s.code}`}
+                        className="block w-full px-1 py-0.5 text-left font-mono text-[11px] hover:bg-panel2"
+                        data-testid="redo-thumb"
+                        data-shot={s.code}
+                      >
                         {on ? "✓ " : ""}
                         {s.code}
                         {s.redoing ? <span className="ml-1 font-sans text-muted">redoing…</span> : null}
-                        {!s.redoing && s.failed ? (
-                          <span className="ml-1 font-sans text-fail">failed</span>
+                        {!s.redoing && s.finishing ? (
+                          <span className="ml-1 font-sans text-muted">finishing…</span>
                         ) : null}
-                        {!s.redoing && !s.failed && s.lastNote ? (
+                        {!busy && s.failed ? <span className="ml-1 font-sans text-fail">failed</span> : null}
+                        {!busy && !s.failed && s.lastNote ? (
                           <span className="ml-1 font-sans text-muted" data-testid="redo-done">
                             redone
                           </span>
                         ) : null}
-                      </span>
-                    </button>
+                      </button>
+                    </div>
                   );
                 })}
               </div>
