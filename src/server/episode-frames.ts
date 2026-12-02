@@ -25,7 +25,6 @@ import {
   pictureGate,
   planEpisodeReady,
   readyPlanScenes,
-  unvoicedLines,
   withReadyPlan,
   type EpisodeReadyPlan,
 } from "@/domain/shot-ready";
@@ -72,8 +71,6 @@ export interface EpisodeFrameShot {
   code: string;
   title: string;
   href: string;
-  /** its lines with no chosen voice take yet (choosing one later marks a picture made before it out of date) */
-  unvoiced: number;
   /** its picture: the chosen Production Frame */
   picture: { url: string | null } | null;
   /** the chosen picture no longer matches the Shot (the Shot changed since it was made) */
@@ -81,6 +78,13 @@ export interface EpisodeFrameShot {
   making: FrameMaking | null;
   /** the newest try failed (and it has no picture): why, in the engine's or the site's words */
   failed: string | null;
+  /** that try (null: none failed), so a failure seen again is told from a new one */
+  failedTry: string | null;
+  /**
+   * …it gave up because the engine kept turning the request away (too many in a short time). Nothing was charged and
+   * nothing is wrong with the Shot: it only has to be made again, a little later.
+   */
+  refused: boolean;
   /** finished pictures that did not become the Shot's picture on their own, and why */
   unused: string | null;
   /** those are for the creator to settle on the Shot (choose one, fit it): no new picture is drawn here meanwhile */
@@ -185,7 +189,20 @@ export interface EpisodeFramesState {
   castChecks: CastCheck[];
   atOnce: number;
   activeInProject: number;
+  /** pictures of the project the engine is turning away right now, each waiting to try again (see picture-run.ts) */
+  refusing: number;
 }
+
+/** What is said of a picture the engine kept turning away. */
+export const REFUSED_PICTURE =
+  "the engine kept turning it away (too many requests in a short time). Nothing was charged.";
+
+/** What a picture's tile says while the engine is turning it away and it waits to try again. */
+export const RETRYING_REFUSED = "The engine is turning requests away for a moment. It tries again by itself.";
+
+/** A job the engine is turning away for now: it failed for that reason and waits to try again. */
+const isRefusal = (job: Pick<GenerationJob, "lastErrorCategory"> | null | undefined) =>
+  job?.lastErrorCategory === "rate_limit";
 
 const newestFirst = (a: GenerationAttempt, b: GenerationAttempt) => b.attemptNumber - a.attemptNumber;
 
@@ -390,7 +407,12 @@ function pictureOf(
         startedAt: job?.startedAt ?? job?.submittedAt ?? null,
         createdAt: active.createdAt,
         engine: `${active.provider}/${active.model}`,
-        retrying: job?.status === "queued" && job.lastErrorMessage ? job.lastErrorMessage : null,
+        retrying:
+          job?.status === "queued" && job.lastErrorMessage
+            ? isRefusal(job)
+              ? RETRYING_REFUSED
+              : job.lastErrorMessage
+            : null,
       }
     : null;
   if (framed.has(shot.id)) {
@@ -541,7 +563,7 @@ export async function episodeFramesState(data: ProjectData, episode: Episode): P
   const lockLocations = new Set(plan.locations.map((l) => l.id));
   const shots = episodeShots(data, episode.id);
 
-  const failures: Array<{ shotId: string; attemptId: string }> = [];
+  const failures: Array<{ shotId: string; attemptId: string; at: string }> = [];
   const rows = new Map<string, EpisodeFrameShot>();
   const drawable: string[] = [];
   for (const shot of shots) {
@@ -553,7 +575,8 @@ export async function episodeFramesState(data: ProjectData, episode: Episode): P
         shot.characters.some((c) => c.lookId && lockLooks.has(c.lookId)) ||
         (!!shot.spatial.locationId && lockLocations.has(shot.spatial.locationId)));
     const blockers = open ? pictureGate(after, shot.id).map(blockerText) : [];
-    if (p.newestFailed) failures.push({ shotId: shot.id, attemptId: p.newestFailed.id });
+    if (p.newestFailed)
+      failures.push({ shotId: shot.id, attemptId: p.newestFailed.id, at: p.newestFailed.createdAt });
     // priced once it can be drawn now: its details are filled in, and no picture of it waits on the Shot to be chosen
     // (or fitted), which is settled there and not by drawing it again here
     if (open && blockers.length === 0 && !needsDetails && !p.settle) drawable.push(shot.id);
@@ -562,23 +585,32 @@ export async function episodeFramesState(data: ProjectData, episode: Episode): P
       code: shot.shotCode,
       title: shot.title,
       href: shotPath(data.project.slug, episode.slug, shot.id),
-      unvoiced: unvoicedLines(data, shot),
       picture: p.picture,
       outdated: p.outdated,
       making: p.making,
       failed: p.newestFailed ? "The last try did not finish." : null,
+      failedTry: p.newestFailed?.id ?? null,
+      refused: false,
       unused: p.unused,
       settle: p.settle,
       needsDetails,
       blockers,
     });
   }
-  // why the newest try failed, in the engine's own words (a few at a time)
+  // why the newest try failed, in the engine's own words (a few at a time, the newest failures first: those are the
+  // ones a run of pictures in progress has to know about)
+  failures.sort((a, b) => b.at.localeCompare(a.at));
   await Promise.all(
     failures.slice(0, FAILURE_REASONS).map(async (f) => {
       const view = await generation.getAttemptView(f.attemptId).catch(() => null);
+      const row = rows.get(f.shotId)!;
+      if (isRefusal(view?.job)) {
+        row.refused = true;
+        row.failed = REFUSED_PICTURE;
+        return;
+      }
       const why = view?.job?.lastErrorMessage?.trim();
-      if (why) rows.get(f.shotId)!.failed = why;
+      if (why) row.failed = why;
     }),
   );
 
@@ -618,5 +650,6 @@ export async function episodeFramesState(data: ProjectData, episode: Episode): P
     castChecks: castChecksOf(data, after, episode.id, makingNow),
     atOnce: getGenerationConfig().limits.maxActivePerProject,
     activeInProject: active.length,
+    refusing: active.filter((j) => j.status === "queued" && isRefusal(j)).length,
   };
 }

@@ -12,6 +12,7 @@ import { fingerprint } from "@/domain/hash";
 import {
   assetPromotionStatus,
   buildProductionFrameIntent,
+  PRODUCTION_FRAME_LINES,
   selectedProductionFrameFreshness,
   storyboardPromotionStatus,
   type ProductionFrame,
@@ -175,11 +176,12 @@ describe("the two fingerprints are not interchangeable", () => {
       }),
     );
     expect(overallFingerprint(parts)).not.toBe(overallFingerprint(stableParts(parts)));
-    // a second frame drafted WHILE another is selected still records only the 13 named parts
+    // a second frame drafted WHILE another is selected still records only the 13 named parts (and its own lines
+    // without their takes: see PRODUCTION_FRAME_LINES)
     const other = newUploadAsset(data.project.id, { label: "other" });
     data.assets.push(other);
     const second = draftFor(data, "3A", { asset: other });
-    expect(Object.keys(second.parts).sort()).toEqual([...FRESHNESS_PARTS].sort());
+    expect(Object.keys(second.parts).sort()).toEqual([...FRESHNESS_PARTS, PRODUCTION_FRAME_LINES].sort());
     expect(second.parts).not.toHaveProperty("productionFrame");
   });
 

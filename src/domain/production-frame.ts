@@ -3,6 +3,7 @@ import type { ShotContext } from "./context";
 import {
   computeShotParts,
   PART_LABELS,
+  performanceFingerprint,
   stableParts,
   VISUAL_PARTS,
   type FreshnessPart,
@@ -603,8 +604,12 @@ export function draftProductionFrame(ctx: ShotContext, input: ProductionFrameDra
       sourceBaseEnvironmentFingerprint: spatial ? spatial.baseEnvironmentFingerprint : null,
       intentSnapshot: intent as unknown as Record<string, unknown>,
       intentFingerprint,
-      // the Shot's 13 named parts, never another frame's selection part
-      parts: { ...stableParts(computeShotParts(ctx)) },
+      // the Shot's 13 named parts, never another frame's selection part; and its lines without their takes, which is
+      // what the picture is checked against afterwards (see `productionFrameFreshness`)
+      parts: {
+        ...stableParts(computeShotParts(ctx)),
+        [PRODUCTION_FRAME_LINES]: performanceFingerprint(ctx, "none"),
+      },
       frameFingerprint,
       createdBy: input.userId,
       createdAt: input.now,
@@ -616,11 +621,38 @@ export function draftProductionFrame(ctx: ShotContext, input: ProductionFrameDra
 
 /**
  * The parts whose change makes a Production Frame stale: everything the picture shows (camera, blocking, characters,
- * Looks, location, props, lighting, action, continuity) plus the selected performance (expression and delivery).
- * Story text, derived timing and constraints are frozen in the snapshot for later interpretation but do NOT stale the
- * image by themselves; the optional 3D scene is deliberately not a freshness input (3D never gates the image path).
+ * Looks, location, props, lighting, action, continuity) plus the Shot's LINES: what is said and how each line is
+ * directed (the expression the picture shows). Story text, derived timing and constraints are frozen in the snapshot
+ * for later interpretation but do NOT stale the image by themselves; the optional 3D scene is deliberately not a
+ * freshness input (3D never gates the image path).
+ *
+ * WHICH VOICE TAKE IS CHOSEN for a line is not one of them (owner decision, 2026-12-01). A still picture is the same
+ * picture whichever recording is used, so a picture made before the voices exist stays the Shot's picture when they are
+ * chosen, and is not paid for twice. The part is still reported as `performance` (its name in every record).
  */
 export const PRODUCTION_FRAME_PARTS: readonly FreshnessPart[] = [...VISUAL_PARTS, "performance"];
+
+/**
+ * The key under which a Production Frame freezes its lines WITHOUT their takes (beside the 13 named parts). Frames
+ * made before this rule have no such entry: see `linesChanged`.
+ */
+export const PRODUCTION_FRAME_LINES = "lines";
+
+/**
+ * Whether the Shot's lines differ from the ones the frame was made from, whichever takes are chosen now.
+ *   - a frame that froze its lines without their takes is compared on exactly that;
+ *   - an earlier frame froze only the whole performance (lines AND chosen takes). It holds while that is unchanged,
+ *     and also when it was made before any voice was chosen and the lines are still what they were (the whole
+ *     performance with no take chosen IS the lines without their takes). Otherwise the lines cannot be told from the
+ *     takes, and it is out of date as it always was.
+ */
+function linesChanged(ctx: ShotContext, frame: Pick<ProductionFrame, "parts">, current: ShotParts): boolean {
+  const frozenLines = frame.parts[PRODUCTION_FRAME_LINES];
+  if (frozenLines !== undefined) return frozenLines !== performanceFingerprint(ctx, "none");
+  const frozen = frame.parts.performance;
+  if (frozen === undefined || frozen === current.performance) return false;
+  return frozen !== performanceFingerprint(ctx, "none");
+}
 
 export type ProductionFrameFreshnessStatus = "missing" | "fresh" | "stale";
 
@@ -639,8 +671,10 @@ export function productionFrameFreshness(
   currentParts: ShotParts = computeShotParts(ctx),
 ): ProductionFrameFreshness {
   if (!frame) return MISSING;
-  const changed = PRODUCTION_FRAME_PARTS.filter(
-    (p) => frame.parts[p] !== undefined && frame.parts[p] !== currentParts[p],
+  const changed = PRODUCTION_FRAME_PARTS.filter((p) =>
+    p === "performance"
+      ? linesChanged(ctx, frame, currentParts)
+      : frame.parts[p] !== undefined && frame.parts[p] !== currentParts[p],
   );
   return {
     status: changed.length > 0 ? "stale" : "fresh",
@@ -648,7 +682,9 @@ export function productionFrameFreshness(
     messages: changed.map((p) =>
       p === "looks"
         ? "Character Look changed after this Production Frame was made."
-        : `${PART_LABELS[p]} changed after this Production Frame was made.`,
+        : p === "performance"
+          ? "A line, or how it is directed, changed after this Production Frame was made."
+          : `${PART_LABELS[p]} changed after this Production Frame was made.`,
     ),
   };
 }

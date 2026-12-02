@@ -129,7 +129,11 @@ export function createRegistry(
   const environment = (env.NEXT_PUBLIC_PRISM_STUDIO_ENVIRONMENT ?? "").trim();
   const customerFacing = environment === "production" || environment === "rehearsal";
   const adapters: GenerationProviderAdapter[] = [
-    new MockProvider({ stageDelayMs: config.mock.stageDelayMs, failureSimulations: !customerFacing }),
+    new MockProvider({
+      stageDelayMs: config.mock.stageDelayMs,
+      failureSimulations: !customerFacing,
+      refuseFirst: customerFacing ? 0 : (config.mock.refuseFirst ?? 0),
+    }),
   ];
   // Real adapters: registered always (so their availability and blockers are visible), enabled per deployment
   // through PRISM_STUDIO_GENERATION_PROVIDERS and configured through their own credentials.

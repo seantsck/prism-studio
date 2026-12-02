@@ -414,6 +414,11 @@ export interface MockProviderOptions {
    * staging). Production and rehearsal turn them off (Phase 5A.2): they are then neither listed nor addressable.
    */
   failureSimulations?: boolean;
+  /**
+   * Engineering only: the first N submissions are turned away as a rate limit ("too many requests"), then the provider
+   * accepts as usual. It is how a page is watched riding out an engine that refuses for a while. Default 0.
+   */
+  refuseFirst?: number;
 }
 
 /** Engineering fixtures that simulate provider failures; never offered to customers. */
@@ -426,9 +431,12 @@ export const MOCK_FAILURE_SIMULATION_MODELS: readonly string[] = [
 export class MockProvider implements GenerationProviderAdapter {
   private readonly delay: number;
   private readonly defs: MockModelDef[];
+  /** submissions still to be turned away (see `MockProviderOptions.refuseFirst`) */
+  private toRefuse: number;
 
   constructor(options: MockProviderOptions = {}) {
     this.delay = options.stageDelayMs ?? 1_500;
+    this.toRefuse = Math.max(0, Math.floor(options.refuseFirst ?? 0));
     this.defs =
       options.failureSimulations === false
         ? defs.filter((d) => !MOCK_FAILURE_SIMULATION_MODELS.includes(d.model.modelId))
@@ -512,6 +520,15 @@ export class MockProvider implements GenerationProviderAdapter {
     const check = this.validateRequest(request, model);
     if (!check.ok) {
       throw new GenerationProviderError("invalid_request", "invalid_request", check.errors.join("; "));
+    }
+    if (this.toRefuse > 0) {
+      this.toRefuse -= 1;
+      throw new GenerationProviderError(
+        "rate_limit",
+        "mock_rate_limited",
+        "The mock provider is turning requests away (a simulated rate limit).",
+        { retryAfterMs: 1_000 },
+      );
     }
     const accepted = ctx.now();
     const token: MockJobToken = {

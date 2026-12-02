@@ -30,18 +30,23 @@ const shot = (code: string, extra: Partial<EpisodeFrameShot> = {}): EpisodeFrame
   code,
   title: `Shot ${code}`,
   href: `/projects/p/episodes/ep-1/shots/shot-${code}`,
-  unvoiced: 0,
   picture: null,
   outdated: false,
   making: null,
   failed: null,
+  failedTry: null,
+  refused: false,
   unused: null,
   settle: false,
   needsDetails: false,
   blockers: [],
   ...extra,
 });
-/** Two scenes, three shots ready to draw (1A, 1B, 2A) and one with lines (2B): details filled in, nothing made. */
+/**
+ * Two scenes, three shots ready to draw (1A, 1B, 2A) and one whose finished picture waits on the shot to be chosen
+ * (2B: it is not drawn again here): details filled in, nothing made.
+ */
+const CHOOSE = { settle: true, unused: "A picture is ready: open the shot to use it." } as const;
 const state = (over: Partial<EpisodeFramesState> = {}): EpisodeFramesState => ({
   scenes: [
     { id: "s1", number: "1", heading: "INT. GYM - DAY", outdoors: false, shots: [shot("1A"), shot("1B")] },
@@ -50,7 +55,7 @@ const state = (over: Partial<EpisodeFramesState> = {}): EpisodeFramesState => ({
       number: "2",
       heading: "EXT. GATE - DAY",
       outdoors: true,
-      shots: [shot("2A"), shot("2B", { unvoiced: 2 })],
+      shots: [shot("2A"), shot("2B", CHOOSE)],
     },
   ],
   details: {
@@ -79,6 +84,7 @@ const state = (over: Partial<EpisodeFramesState> = {}): EpisodeFramesState => ({
   castChecks: [],
   atOnce: 3,
   activeInProject: 0,
+  refusing: 0,
   ...over,
 });
 const html = (s: EpisodeFramesState) =>
@@ -96,11 +102,14 @@ const said = (markup: string, testId: string) => {
 };
 
 describe("pictures for every shot: what is said before anything is made", () => {
-  it("prices exactly the pictures to be made (each at three times its cost, in whole cents), and leaves shots with lines out", () => {
+  it("prices exactly the pictures to be made (each at three times its cost, in whole cents)", () => {
     const page = html(state());
-    // 1A and 1B at $0.70 each, 2A at $0.08; 2B has lines and is left for later
+    // 1A and 1B at $0.70 each, 2A at $0.08; 2B's picture is made already and waits to be chosen on the shot
     expect(said(page, "all-frames-make")).toBe("Make 3 pictures · $1.48");
-    expect(said(page, "all-frames-lines")).toContain("Also draw the 1 shot with lines");
+    // a shot with lines is drawn like any other (a voice chosen later does not mark its picture): nothing is left out
+    // on that account, and nothing is asked about it
+    expect(page).not.toContain("all-frames-lines");
+    expect(page).not.toContain("with lines");
     expect(page).not.toContain('data-testid="all-frames-no-place"');
     // several scenes can be made: all of them can be ticked or unticked at once
     expect(said(page, "all-frames-tick-all")).toBe("tick all");
@@ -116,7 +125,7 @@ describe("pictures for every shot: what is said before anything is made", () => 
         },
       }),
     );
-    // 2B is among them but is not being made (it has lines): it is not counted
+    // 2B is among them but is not being made (its picture waits to be chosen): it is not counted
     expect(said(some, "all-frames-no-place")).toBe(
       "2 of these 3 pictures are drawn without a picture of their place: GPT Image 2.5 Flare takes at most 16 reference pictures, and each person's main picture and outfit come first. The place is then drawn from its description alone, so it can look different from shot to shot. Open a shot to see what its picture is drawn from.",
     );
@@ -360,7 +369,7 @@ describe("pictures for every shot: a part that looks to be on the wrong side", (
     // each scene has its own row; the second has nobody to offer but taking the part out
     expect(page.match(/data-testid="all-frames-check"/g)).toHaveLength(2);
     expect(page).toContain("Take Teammate out of this shot · free");
-    // 2B has lines and is left for later, so only scene 1's two pictures are counted
+    // 2B is not being made (its picture waits to be chosen), so only scene 1's two pictures are counted
     expect(said(page, "all-frames-unsure")).toMatch(/^2 of these 3 pictures have Teammate in them/);
   });
 });
@@ -421,5 +430,56 @@ describe("pictures for every shot: a shot's tile", () => {
     const none = tile("1C");
     expect(none).not.toContain('data-testid="zoom-open"');
     expect(none.match(/<a [^>]*href="\/projects\/p\/episodes\/ep-1\/shots\/shot-1C"/g)).toHaveLength(2);
+  });
+});
+
+describe("pictures for every shot: a picture the engine turned away", () => {
+  const REFUSED = "the engine kept turning it away (too many requests in a short time). Nothing was charged.";
+  const page = html(
+    state({
+      scenes: [
+        {
+          id: "s1",
+          number: "1",
+          heading: "INT. GYM - DAY",
+          outdoors: false,
+          shots: [
+            shot("1A", { failed: REFUSED, failedTry: "try-1", refused: true }),
+            shot("1B", { failed: "The engine could not draw this.", failedTry: "try-2" }),
+          ],
+        },
+        { id: "s2", number: "2", heading: "EXT. GATE - DAY", outdoors: true, shots: [shot("2A")] },
+      ],
+    }),
+  );
+  const tile = (code: string) => {
+    const part = page
+      .split('data-testid="all-frames-shot"')
+      .find((x) => x.startsWith(` data-shot="${code}"`));
+    if (!part) throw new Error(`no tile for ${code}`);
+    return part;
+  };
+
+  it("is said as not made and not charged, apart from a picture that really failed, with what to do about it", () => {
+    const list = said(page, "all-frames-failed");
+    expect(list).toContain(`1A was not made: ${REFUSED}`);
+    expect(list).toContain("1B failed: The engine could not draw this.");
+    expect(said(page, "all-frames-refused-again")).toBe("Press Make to make it again.");
+    // it is marked as such (and not in the colour of a failure)
+    expect(page).toMatch(/<li class="text-warn" data-refused="true">/);
+    expect(page.match(/data-refused="true"/g)).toHaveLength(1);
+    expect(tile("1A")).toContain(">not made<");
+    expect(tile("1B")).toContain(">failed<");
+  });
+
+  it("is simply made again: it is counted and priced in the Make button like any shot without a picture", () => {
+    // 1A and 1B at $0.70 each, 2A at $0.08
+    expect(said(page, "all-frames-make")).toBe("Make 3 pictures · $1.48");
+  });
+
+  it("nothing is said about the engine's pace when no run of pictures is in progress", () => {
+    expect(page).not.toContain('data-testid="all-frames-slow"');
+    // …even while the engine is turning a picture of the project away (one made on a shot's own page, say)
+    expect(html(state({ refusing: 1 }))).not.toContain('data-testid="all-frames-slow"');
   });
 });

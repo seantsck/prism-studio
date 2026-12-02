@@ -83,7 +83,13 @@ import {
   swapShotPerson,
   type EpisodeFramesResult,
 } from "../episode-frame-actions";
-import { autoUseShotPictures, episodeFramesState, episodeFramesStateOrNull } from "../episode-frames";
+import {
+  autoUseShotPictures,
+  episodeFramesState,
+  episodeFramesStateOrNull,
+  REFUSED_PICTURE,
+  RETRYING_REFUSED,
+} from "../episode-frames";
 
 const SLUG = "ojousama";
 const FREE = "mock/mock-image-1";
@@ -136,6 +142,36 @@ async function work(ticks = 8) {
   for (let i = 0; i < ticks; i++) {
     await worker.tick(5);
     t += 2000;
+  }
+}
+
+/**
+ * The same worker with an engine that turns every request away (too many in a short time), as OpenAI does once its
+ * per-minute cap is reached: the mock provider's simulated rate limit. Each tick is one try, and the clock moves past
+ * the wait before the next. `environment`: where the deployment says it runs.
+ */
+async function workTurnedAway(ticks: number, environment = "") {
+  const env = {
+    ...world.env,
+    PRISM_STUDIO_GENERATION_PROVIDERS: "mock",
+    PRISM_STUDIO_WORKER_BACKED_PROVIDERS: "",
+    PRISM_STUDIO_MOCK_REFUSE_FIRST: "1000",
+    ...(environment ? { NEXT_PUBLIC_PRISM_STUDIO_ENVIRONMENT: environment } : {}),
+  };
+  const config = readGenerationConfig(env);
+  const worker = new GenerationWorker({
+    store: repo.generation,
+    registry: createRegistry(env, config),
+    sink: new LocalDiskSink(sinkRoot),
+    config,
+    logger: { info() {}, warn() {}, error() {} },
+    clock: () => new Date(t),
+  });
+  // (the worker's clock is this file's own: it is never behind the moment the job was queued)
+  t = Math.max(t, Date.now() + 1000);
+  for (let i = 0; i < ticks; i++) {
+    await worker.tick(5);
+    t += 6 * 60_000;
   }
 }
 
@@ -574,6 +610,8 @@ describe("a finished picture becomes its Shot's picture", () => {
     const row = shotsOf(state).find((s) => s.id === shot.id)!;
     expect(row.making).toBeNull();
     expect(row.failed).toBe("The last try did not finish.");
+    // which try that was is said too; it was not the engine turning it away
+    expect(row).toMatchObject({ failedTry: attempt.id, refused: false });
     expect(state.prices[FREE]![shot.id]).toBe(0);
     expect((await make(FREE, [shot.id])).started).toEqual([shot.id]);
     await work();
@@ -581,6 +619,87 @@ describe("a finished picture becomes its Shot's picture", () => {
       picture: { url: expect.any(String) },
       failed: null,
     });
+  });
+});
+
+describe("a picture the engine turns away (too many requests in a short time)", () => {
+  it("is counted while it waits to try again, and its tile says so", async () => {
+    await getReady();
+    const shot = byCode(await load(), "1A");
+    expect((await page()).state.refusing).toBe(0);
+    expect((await make(FREE, [shot.id])).started).toEqual([shot.id]);
+    // a picture that only waits to be picked up is not one the engine is turning away
+    const queued = (await page()).state;
+    expect(shotsOf(queued).find((s) => s.id === shot.id)?.making).toMatchObject({
+      status: "queued",
+      retrying: null,
+    });
+    expect(queued.refusing).toBe(0);
+    await workTurnedAway(1);
+    const { state } = await page();
+    const row = shotsOf(state).find((s) => s.id === shot.id)!;
+    expect(state.refusing).toBe(1);
+    expect(row.making).toMatchObject({ status: "queued", retrying: RETRYING_REFUSED });
+    // it has not failed: it is still being made
+    expect(row).toMatchObject({ failed: null, failedTry: null, refused: false });
+  });
+
+  it("once it gives up it is said as not made and not charged, and is made like any other when asked again", async () => {
+    await getReady();
+    const shot = byCode(await load(), "1A");
+    expect((await make(FREE, [shot.id])).started).toEqual([shot.id]);
+    const attempt = pictures(await load())[0]!;
+    const tries = readGenerationConfig(world.env).limits.maxJobAttempts;
+    await workTurnedAway(tries + 1);
+    expect((await repo.generation.getAttemptView(attempt.id))?.job).toMatchObject({
+      status: "failed",
+      lastErrorCategory: "rate_limit",
+      attemptCount: tries,
+    });
+    const { state } = await page();
+    const row = shotsOf(state).find((s) => s.id === shot.id)!;
+    expect(row).toMatchObject({
+      making: null,
+      picture: null,
+      failed: REFUSED_PICTURE,
+      failedTry: attempt.id,
+      refused: true,
+    });
+    // nothing is being turned away any more, and the Shot is priced to be made again
+    expect(state.refusing).toBe(0);
+    expect(state.prices[FREE]![shot.id]).toBe(0);
+    expect((await make(FREE, [shot.id])).started).toEqual([shot.id]);
+    await work();
+    expect(shotsOf((await page()).state).find((s) => s.id === shot.id)).toMatchObject({
+      picture: { url: expect.any(String) },
+      failed: null,
+      failedTry: null,
+      refused: false,
+    });
+  });
+});
+
+describe("the mock provider's simulated rate limit is an engineering fixture", () => {
+  it("is off unless asked for, and is never applied where customers are (production, rehearsal)", async () => {
+    expect(readGenerationConfig(world.env).mock.refuseFirst).toBe(0);
+    expect(readGenerationConfig({ ...world.env, PRISM_STUDIO_MOCK_REFUSE_FIRST: "6" }).mock.refuseFirst).toBe(
+      6,
+    );
+    await getReady();
+    for (const [environment, code] of [
+      ["production", "1A"],
+      ["rehearsal", "1B"],
+    ] as const) {
+      const shot = byCode(await load(), code);
+      expect((await make(FREE, [shot.id])).started, environment).toEqual([shot.id]);
+      const attempt = pictures(await load()).at(-1)!;
+      await workTurnedAway(3, environment);
+      const job = (await repo.generation.getAttemptView(attempt.id))!.job!;
+      // whatever became of it there, the engine never turned it away
+      expect(job.lastErrorCategory, environment).not.toBe("rate_limit");
+      expect(["succeeded", "failed", "cancelled"], environment).toContain(job.status);
+      expect((await page()).state.refusing, environment).toBe(0);
+    }
   });
 });
 

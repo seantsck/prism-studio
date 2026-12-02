@@ -41,6 +41,11 @@ export interface GenerationConfig {
      * make a test pattern by mistake, so the Studio leaves it out, with what it made.
      */
     showBesideRealModels?: boolean;
+    /**
+     * Engineering only (PRISM_STUDIO_MOCK_REFUSE_FIRST): the mock provider turns its first N submissions away as a
+     * rate limit. Default 0. Never applied in a customer-facing environment (see createRegistry).
+     */
+    refuseFirst?: number;
   };
   /**
    * The live-spend gate. Providers that bill (Provider.billing === "paid") are refused unless `enabled` AND the
@@ -117,6 +122,7 @@ export function readGenerationConfig(env: Env = process.env): GenerationConfig {
     mock: {
       stageDelayMs: intFrom(env.PRISM_STUDIO_MOCK_STAGE_DELAY_MS, 1_500, 0, 60_000),
       showBesideRealModels: env.PRISM_STUDIO_SHOW_TEST_MODELS === "1",
+      refuseFirst: intFrom(env.PRISM_STUDIO_MOCK_REFUSE_FIRST, 0, 0, 1_000),
     },
     paid: {
       enabled: ["1", "true"].includes((env.PRISM_STUDIO_ALLOW_PAID_GENERATION ?? "").trim().toLowerCase()),
