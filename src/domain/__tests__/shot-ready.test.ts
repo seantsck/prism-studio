@@ -14,7 +14,6 @@ import {
   readyPlanOfScene,
   readyPlanScenes,
   STILL_CAMERA,
-  unvoicedLines,
   withReadyPlan,
 } from "../shot-ready";
 import { seed, shotByCode } from "./helpers";
@@ -332,15 +331,15 @@ describe("what stops a picture, in the creator's words", () => {
   });
 });
 
-describe("why a Shot with lines is better drawn after its voices", () => {
-  it("choosing a take later marks a picture made before it out of date; a Shot without lines has nothing to choose", () => {
+describe("a Shot with lines is drawn like any other: its picture does not wait for its voices", () => {
+  it("choosing a take later leaves a picture made before it as the Shot's picture", () => {
     const base = seed();
     const lineId = shotByCode(base, "6A").audio.dialogueLineIds[0]!;
     // no voice has been recorded for its line yet
     base.takes = base.takes.filter((t) => t.dialogueLineId !== lineId);
     const ready = withReadyPlan(base, planEpisodeReady(base, episodeOf(base)));
     const shot = shotByCode(ready, "6A");
-    expect(unvoicedLines(ready, shot)).toBe(1);
+    expect(contextOf(ready, "6A").lines.find((l) => l.line.id === lineId)?.selectedTake ?? null).toBeNull();
     const asset = newUploadAsset(ready.project.id, { label: "frame-6A" });
     ready.assets.push(asset);
     const frame = { ...draftFor(ready, "6A", { asset }), version: 1 };
@@ -361,36 +360,23 @@ describe("why a Shot with lines is better drawn after its voices", () => {
         },
       ],
     };
-    expect(unvoicedLines(voiced, shot)).toBe(0);
+    expect(contextOf(voiced, "6A").lines.find((l) => l.line.id === lineId)?.selectedTake?.id).toBe(
+      "00000000-0000-4000-8000-0000000000aa",
+    );
     expect(selectedProductionFrameFreshness(contextOf(voiced, "6A"))).toMatchObject({
+      status: "fresh",
+      changedParts: [],
+    });
+    // what the line says is another matter: that changes what the picture shows
+    const rewritten: ProjectData = {
+      ...voiced,
+      dialogueLines: voiced.dialogueLines.map((l) =>
+        l.id === lineId ? { ...l, originalText: "A different line altogether." } : l,
+      ),
+    };
+    expect(selectedProductionFrameFreshness(contextOf(rewritten, "6A"))).toMatchObject({
       status: "stale",
       changedParts: ["performance"],
     });
-  });
-});
-
-describe("lines with no chosen voice yet", () => {
-  it("counts the Shot's lines without a selected take (an archived take does not count)", () => {
-    const data = seed();
-    const withLines = data.shots.find((s) => s.audio.dialogueLineIds.length > 0)!;
-    const ids = withLines.audio.dialogueLineIds;
-    const voiced = (selected: boolean, archived = false) => ({
-      ...data,
-      takes: data.takes
-        .filter((t) => !ids.includes(t.dialogueLineId))
-        .concat(
-          ids.map((id, i) => ({
-            ...data.takes[0]!,
-            id: `00000000-0000-4000-8000-0000000000${String(i).padStart(2, "0")}`,
-            dialogueLineId: id,
-            selected,
-            archived,
-          })),
-        ),
-    });
-    expect(unvoicedLines(voiced(false), withLines)).toBe(ids.length);
-    expect(unvoicedLines(voiced(true, true), withLines)).toBe(ids.length);
-    expect(unvoicedLines(voiced(true), withLines)).toBe(0);
-    expect(unvoicedLines(data, { audio: { ...withLines.audio, dialogueLineIds: [] } })).toBe(0);
   });
 });

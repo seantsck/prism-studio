@@ -25,7 +25,6 @@ import {
   pictureGate,
   planEpisodeReady,
   readyPlanScenes,
-  unvoicedLines,
   withReadyPlan,
   type EpisodeReadyPlan,
 } from "@/domain/shot-ready";
@@ -72,8 +71,6 @@ export interface EpisodeFrameShot {
   code: string;
   title: string;
   href: string;
-  /** its lines with no chosen voice take yet (choosing one later marks a picture made before it out of date) */
-  unvoiced: number;
   /** its picture: the chosen Production Frame */
   picture: { url: string | null } | null;
   /** the chosen picture no longer matches the Shot (the Shot changed since it was made) */
@@ -562,7 +559,6 @@ export async function episodeFramesState(data: ProjectData, episode: Episode): P
       code: shot.shotCode,
       title: shot.title,
       href: shotPath(data.project.slug, episode.slug, shot.id),
-      unvoiced: unvoicedLines(data, shot),
       picture: p.picture,
       outdated: p.outdated,
       making: p.making,

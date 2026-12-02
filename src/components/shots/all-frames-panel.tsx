@@ -39,7 +39,6 @@ type Kind =
   | "blocked" // something only the creator can settle (someone has no outfit)
   | "details" // the details step has not been run for it yet
   | "engine" // it cannot be made with the engine chosen
-  | "lines" // it has lines with no voice yet, and those are left for later
   | "ready";
 
 const LABEL: Record<Exclude<Kind, "making" | "done">, string> = {
@@ -48,7 +47,6 @@ const LABEL: Record<Exclude<Kind, "making" | "done">, string> = {
   blocked: "can't be drawn yet",
   details: "needs details",
   engine: "not with this engine",
-  lines: "has lines",
   ready: "no picture yet",
 };
 
@@ -106,8 +104,6 @@ export function AllFramesPanel({
   );
   const chosen = engines.find((e) => e.value === engine);
   const [weather, setWeather] = useState(details.weather);
-  // Shots with lines whose voices are not chosen yet are left out unless the creator asks for them
-  const [withLines, setWithLines] = useState(false);
   const [unpicked, setUnpicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"details" | "make" | "swap" | null>(null);
   // who the creator chose to put in a person's Shots instead (by that person; unset: the one suggested, if any)
@@ -267,9 +263,7 @@ export function AllFramesPanel({
                 ? "details"
                 : costOf(s.id) == null
                   ? "engine"
-                  : s.unvoiced > 0 && !withLines
-                    ? "lines"
-                    : "ready";
+                  : "ready";
 
   const all = scenes.flatMap((sc) => sc.shots.map((s) => ({ ...s, scene: sc, kind: kindOf(s) })));
   const count = (k: Kind) => all.filter((s) => s.kind === k).length;
@@ -277,9 +271,7 @@ export function AllFramesPanel({
   const makingCount = count("making");
   const waitingCount = count("waiting");
   const blocked = all.filter((s) => s.kind === "blocked");
-  const failed = all.filter((s) => s.failed && (s.kind === "ready" || s.kind === "lines"));
-  // every Shot with unvoiced lines that could be drawn otherwise, whether or not they are being left out
-  const lined = all.filter((s) => s.unvoiced > 0 && (s.kind === "lines" || s.kind === "ready"));
+  const failed = all.filter((s) => s.failed && s.kind === "ready");
   const toMake = all.filter((s) => s.kind === "ready" && !unpicked.has(s.scene.id));
   const pickableScenes = scenes.filter((sc) =>
     all.some((s) => s.scene.id === sc.id && s.kind === "ready"),
@@ -860,34 +852,12 @@ export function AllFramesPanel({
               ? "Fill in the details above first."
               : count("ready")
                 ? "Tick a scene below to make its pictures."
-                : count("lines") && !count("engine")
-                  ? "The shots left have lines: tick the box below to draw them too."
-                  : count("engine")
-                    ? `${plural(count("engine"), "shot")} can't be made with this engine: ${
-                        problems[engine]?.[all.find((s) => s.kind === "engine")!.id] ?? "choose another one"
-                      }`
-                    : "The shots left need settling first (see above)."}
+                : count("engine")
+                  ? `${plural(count("engine"), "shot")} can't be made with this engine: ${
+                      problems[engine]?.[all.find((s) => s.kind === "engine")!.id] ?? "choose another one"
+                    }`
+                  : "The shots left need settling first (see above)."}
           </p>
-        ) : null}
-        {lined.length ? (
-          <div className="max-w-[80ch] space-y-0.5" data-testid="all-frames-lines">
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={withLines}
-                onChange={(e) => setWithLines(e.target.checked)}
-                className="!w-auto"
-                disabled={busy !== null}
-                data-testid="all-frames-with-lines"
-              />
-              <span>Also draw the {plural(lined.length, "shot")} with lines</span>
-            </label>
-            <p className="text-muted">
-              Left out for now. A shot&apos;s picture is checked against the voice chosen for its lines: add a
-              voice later and that picture is marked out of date and has to be made again before filming.
-              Shots without lines are not affected.
-            </p>
-          </div>
         ) : null}
         {waitingCount ? (
           <p className="text-[11.5px] text-warn" data-testid="all-frames-keep-open">
@@ -956,7 +926,6 @@ export function AllFramesPanel({
               n("waiting") ? `${n("waiting")} waiting` : "",
               n("details") ? `${n("details")} need details` : "",
               n("blocked") ? `${n("blocked")} can't be drawn yet` : "",
-              n("lines") ? `${n("lines")} with lines, left for later` : "",
               n("choose") ? `${n("choose")} to choose on the shot` : "",
               n("engine") ? `${n("engine")} not with this engine` : "",
             ]
@@ -1082,7 +1051,7 @@ export function AllFramesPanel({
                         >
                           {s.kind === "done"
                             ? "picture"
-                            : s.failed && (s.kind === "ready" || s.kind === "lines")
+                            : s.failed && s.kind === "ready"
                               ? "failed"
                               : LABEL[s.kind as Exclude<Kind, "making" | "done">]}
                         </Link>
@@ -1105,8 +1074,8 @@ export function AllFramesPanel({
         <p className="max-w-[80ch] text-[11.5px] text-muted">
           Click a picture to see it large; the name under it opens the shot. A finished picture becomes its
           shot&apos;s picture. To change one, open the shot, make another there and choose it. If you change a
-          shot afterwards (camera, who is in it, its lines), its picture is marked out of date: open the shot
-          to make a new one.
+          shot afterwards (camera, who is in it, what a line says), its picture is marked out of date: open
+          the shot to make a new one. Choosing a voice for a line later does not mark it.
         </p>
       </section>
     </div>

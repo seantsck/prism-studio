@@ -156,6 +156,30 @@ function lookEntry(c: ShotCharacterContext): Record<string, unknown> | null {
     : live;
 }
 
+/**
+ * The Shot's PERFORMANCE part: its lines (what is said, how each is directed) and the voice take chosen for each.
+ * `takes: "none"` leaves every take out: the lines as they stood before any voice was chosen, which is what a still
+ * picture depends on (see `productionFrameFreshness`). With no take chosen the two are the same fingerprint.
+ */
+export function performanceFingerprint(ctx: ShotContext, takes: "chosen" | "none" = "chosen"): string {
+  return fingerprint(
+    ctx.lines.map((l) => ({
+      lineId: l.line.id,
+      text: l.line.originalText,
+      direction: l.direction,
+      take:
+        takes === "chosen" && l.selectedTake
+          ? {
+              id: l.selectedTake.id,
+              durationMs: l.selectedTake.durationMs,
+              audioAssetId: l.selectedTake.audioAssetId,
+              checksum: l.selectedAudioAsset?.checksum ?? null,
+            }
+          : null,
+    })),
+  );
+}
+
 export function computeShotParts(ctx: ShotContext): ShotParts {
   const { shot } = ctx;
   const timeline = timelineFromContext(ctx);
@@ -184,21 +208,7 @@ export function computeShotParts(ctx: ShotContext): ShotParts {
     }),
     continuity: fingerprint(shot.continuity),
     constraints: fingerprint({ constraints: shot.constraints, guardrails: ctx.bible.guardrails }),
-    performance: fingerprint(
-      ctx.lines.map((l) => ({
-        lineId: l.line.id,
-        text: l.line.originalText,
-        direction: l.direction,
-        take: l.selectedTake
-          ? {
-              id: l.selectedTake.id,
-              durationMs: l.selectedTake.durationMs,
-              audioAssetId: l.selectedTake.audioAssetId,
-              checksum: l.selectedAudioAsset?.checksum ?? null,
-            }
-          : null,
-      })),
-    ),
+    performance: performanceFingerprint(ctx),
     timing: fingerprint({
       total: timeline.totalMs,
       source: timeline.source,

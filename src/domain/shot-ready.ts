@@ -289,12 +289,3 @@ export function blockerText(b: Pick<PreflightItem, "ruleId" | "label" | "detail"
  */
 export const pictureBlockers = (data: ProjectData, shotId: string): string[] =>
   pictureGate(data, shotId).map(blockerText);
-
-/**
- * The Shot's lines that have no chosen voice take yet. A Shot's picture is checked against the chosen performance, so
- * choosing a take later marks a picture made before it out of date: such a Shot is better drawn after its voices.
- */
-export function unvoicedLines(data: Pick<ProjectData, "takes">, shot: Pick<Shot, "audio">): number {
-  const voiced = new Set(data.takes.filter((t) => t.selected && !t.archived).map((t) => t.dialogueLineId));
-  return shot.audio.dialogueLineIds.filter((id) => !voiced.has(id)).length;
-}

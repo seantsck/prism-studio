@@ -4194,24 +4194,17 @@ test("ZZL: every shot of an episode gets its picture: the details a picture need
   await expect(inState("details")).toHaveCount(0);
   await expect(panel.getByTestId("all-frames-blocked")).toHaveCount(0);
 
-  // a shot with lines is left for after its voices unless the creator says otherwise; scenes can be left out
-  const lines = await inState("lines").count();
-  const silent = await inState("ready").count();
-  expect(lines).toBeGreaterThan(0);
-  expect(lines + silent).toBe(total);
-  await expect(panel.getByTestId("all-frames-lines")).toContainText(
-    `Also draw the ${lines} shot${lines === 1 ? "" : "s"} with lines`,
-  );
+  // a shot with lines is drawn like any other: a voice chosen for a line later does not mark its picture out of date,
+  // so nothing is left for after the voices and nothing asks about them. Scenes can be left out
+  await expect(inState("ready")).toHaveCount(total);
+  await expect(panel.getByTestId("all-frames-lines")).toHaveCount(0);
+  await expect(panel).not.toContainText("with lines");
   // the engine Prism suggests is a paid one: its price for exactly these pictures is on the button before anything
   // runs. The pictures here are made with the free test engine.
   const engine = panel.getByTestId("all-frames-engine");
   await expect(engine.locator("option:checked")).toContainText("(suggested)");
-  await expect(make).toHaveText(silent ? /^Make \d+ pictures? · \$\d+\.\d{2}$/ : "Nothing to make right now");
+  await expect(make).toHaveText(new RegExp(`^Make ${total} pictures · \\$\\d+\\.\\d{2}$`));
   await engine.selectOption("mock/mock-image-1");
-  await expect(make).toHaveText(
-    silent ? `Make ${silent} picture${silent === 1 ? "" : "s"} · free` : "Nothing to make right now",
-  );
-  await panel.getByTestId("all-frames-with-lines").check();
   await expect(make).toHaveText(`Make ${total} pictures · free`);
   const street = panel.locator('[data-testid="all-frames-scene"][data-scene="2"]');
   const inStreet = await street.getByTestId("all-frames-shot").count();
@@ -4477,7 +4470,6 @@ test("ZZM: someone in the shots has no outfit: one press puts the person the sto
   // every shot can now be made (with the free test engine here), the two that were held back included
   const total = await panel.getByTestId("all-frames-shot").count();
   await panel.getByTestId("all-frames-engine").selectOption("mock/mock-image-1");
-  await panel.getByTestId("all-frames-with-lines").check();
   await expect(panel.getByTestId("all-frames-make")).toHaveText(`Make ${total} pictures · free`);
 
   // on the shot itself: Coach Ida is in frame, dressed; the Coach is not
@@ -4601,7 +4593,6 @@ test("ZZN: a part on the wrong side is pointed out before its pictures are made,
 
   // the pictures about to be made that show the part are counted beside the price
   await panel.getByTestId("all-frames-engine").selectOption("mock/mock-image-1");
-  await panel.getByTestId("all-frames-with-lines").check();
   const total = await panel.getByTestId("all-frames-shot").count();
   await expect(panel.getByTestId("all-frames-make")).toHaveText(`Make ${total} pictures · free`);
   await expect(panel.getByTestId("all-frames-unsure")).toHaveText(

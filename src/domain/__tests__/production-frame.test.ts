@@ -8,6 +8,7 @@ import {
   renderGenerationBrief,
   briefToText,
 } from "@/domain/generation-package";
+import { performanceFingerprint } from "@/domain/fingerprint";
 import { evaluateCompatibility } from "@/domain/generation/compatibility";
 import { runPreflight } from "@/domain/preflight";
 import {
@@ -15,6 +16,7 @@ import {
   checkProductionImage,
   draftProductionFrame,
   PRODUCTION_FRAME_INTENT_SCHEMA,
+  PRODUCTION_FRAME_LINES,
   PRODUCTION_FRAME_SCHEMA,
   productionFrameFreshness,
   productionFrameSchema,
@@ -319,7 +321,7 @@ describe("freshness", () => {
         const line = shotByCode(d, "3A").audio.dialogueLineIds[0]!;
         d.directions.find((x) => x.dialogueLineId === line)!.emotion = "furious";
       },
-      /Selected performance changed/,
+      /A line, or how it is directed, changed after this Production Frame/,
     ],
     [
       "continuity",
@@ -702,5 +704,97 @@ describe("the picture that stands for a Shot on its own page", () => {
     const bare = data.shots.find((s) => !data.frames.some((f) => f.shotId === s.id));
     if (!bare) throw new Error("the seed has no Shot without a storyboard frame");
     expect(shotPicture(buildShotContext(data, bare.id))).toBeNull();
+  });
+});
+
+describe("freshness and the voice chosen for a line (owner decision, 2026-12-01)", () => {
+  const lineOf = (d: ReturnType<typeof seed>, code = "3A") => shotByCode(d, code).audio.dialogueLineIds[0]!;
+  const chosenTake = (d: ReturnType<typeof seed>, code = "3A") => {
+    const take = d.takes.find((t) => t.dialogueLineId === lineOf(d, code) && t.selected && !t.archived);
+    if (!take) throw new Error(`the seed has no chosen take for the first line of ${code}`);
+    return take;
+  };
+  const freshness = (d: ReturnType<typeof seed>, code = "3A") =>
+    selectedProductionFrameFreshness(contextOf(d, code));
+  /** A frame as one made before this rule recorded it: the 13 named parts, and no lines of their own. */
+  const asEarlierFrame = (d: ReturnType<typeof seed>) => {
+    for (const f of d.productionFrames ?? [])
+      delete (f.parts as Record<string, string>)[PRODUCTION_FRAME_LINES];
+  };
+
+  it("a frame freezes its lines without their takes, beside the 13 named parts", () => {
+    const { data, frame } = seedWithFrame("3A");
+    const ctx = contextOf(data, "3A");
+    expect(frame.parts[PRODUCTION_FRAME_LINES]).toBe(performanceFingerprint(ctx, "none"));
+    // 3A's line has a chosen take, so the whole performance is another fingerprint
+    expect(chosenTake(data).id).toBeTruthy();
+    expect(frame.parts.performance).toBe(performanceFingerprint(ctx));
+    expect(frame.parts.performance).not.toBe(frame.parts[PRODUCTION_FRAME_LINES]);
+  });
+
+  it("another take, a re-recorded take or no take at all leaves the picture as it is", () => {
+    const { data } = seedWithFrame("3A");
+    const take = chosenTake(data);
+    // the recording itself changes (another file, another length)
+    take.durationMs = (take.durationMs ?? 1000) + 2345;
+    expect(freshness(data)).toMatchObject({ status: "fresh", changedParts: [] });
+    // another take is chosen for the line
+    take.selected = false;
+    data.takes.push({ ...take, id: "00000000-0000-4000-8000-0000000000a1", selected: true });
+    expect(contextOf(data, "3A").lines[0]!.selectedTake?.id).toBe("00000000-0000-4000-8000-0000000000a1");
+    expect(freshness(data)).toMatchObject({ status: "fresh", changedParts: [] });
+    // no take is chosen any more
+    data.takes = data.takes.filter((t) => t.dialogueLineId !== lineOf(data));
+    expect(contextOf(data, "3A").lines[0]!.selectedTake).toBeNull();
+    expect(freshness(data)).toMatchObject({ status: "fresh", changedParts: [] });
+  });
+
+  it("a picture made before any voice stays the Shot's picture when the voice is chosen; a changed line still marks it", () => {
+    const base = seed();
+    const lineId = lineOf(base);
+    const kept = base.takes.filter((t) => t.dialogueLineId === lineId);
+    base.takes = base.takes.filter((t) => t.dialogueLineId !== lineId);
+    const asset = newUploadAsset(base.project.id, { label: "before-voices" });
+    base.assets.push(asset);
+    const frame: ProductionFrame = { ...draftFor(base, "3A", { asset }), version: 1 };
+    attach(base, [frame], frame);
+    expect(freshness(base).status).toBe("fresh");
+    // the voice is recorded and chosen afterwards
+    base.takes.push(...kept);
+    expect(contextOf(base, "3A").lines[0]!.selectedTake).not.toBeNull();
+    expect(freshness(base)).toMatchObject({ status: "fresh", changedParts: [] });
+    // what is said changes: that is a change to what the picture shows
+    base.dialogueLines.find((l) => l.id === lineId)!.originalText = "Something else entirely.";
+    const after = freshness(base);
+    expect(after).toMatchObject({ status: "stale", changedParts: ["performance"] });
+    expect(after.messages).toEqual([
+      "A line, or how it is directed, changed after this Production Frame was made.",
+    ]);
+  });
+
+  it("a frame made before this rule: one made before any voice holds when the voice is chosen, and is marked by a changed line", () => {
+    const base = seed();
+    const lineId = lineOf(base);
+    const kept = base.takes.filter((t) => t.dialogueLineId === lineId);
+    base.takes = base.takes.filter((t) => t.dialogueLineId !== lineId);
+    const asset = newUploadAsset(base.project.id, { label: "earlier-before-voices" });
+    base.assets.push(asset);
+    const frame: ProductionFrame = { ...draftFor(base, "3A", { asset }), version: 1 };
+    attach(base, [frame], frame);
+    asEarlierFrame(base);
+    expect(base.productionFrames![0]!.parts).not.toHaveProperty(PRODUCTION_FRAME_LINES);
+    expect(freshness(base).status).toBe("fresh");
+    base.takes.push(...kept);
+    expect(freshness(base)).toMatchObject({ status: "fresh", changedParts: [] });
+    base.directions.find((x) => x.dialogueLineId === lineId)!.emotion = "furious";
+    expect(freshness(base)).toMatchObject({ status: "stale", changedParts: ["performance"] });
+  });
+
+  it("a frame made before this rule with a voice already chosen cannot tell its lines from its takes: it is marked as it always was", () => {
+    const { data } = seedWithFrame("3A");
+    asEarlierFrame(data);
+    expect(freshness(data)).toMatchObject({ status: "fresh", changedParts: [] });
+    chosenTake(data).durationMs = 98_765;
+    expect(freshness(data)).toMatchObject({ status: "stale", changedParts: ["performance"] });
   });
 });
