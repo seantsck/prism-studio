@@ -56,6 +56,8 @@ import { getRepo } from "./repo";
  * carries). Only such a picture is ever put to use on its own; one the creator made on the Shot stays theirs to choose.
  */
 export const EPISODE_PICTURES_PURPOSE = "Made with the pictures of every shot of the episode.";
+/** The mark of a picture asked for again from the Shots page (docs/redo-pictures.md): it replaces the Shot's picture. */
+export const EPISODE_REDO_PURPOSE = "Redone from the pictures of every shot of the episode.";
 
 /** A picture being made now. */
 export interface FrameMaking {
@@ -280,11 +282,34 @@ async function putFinishedPicturesToUse(data: ProjectData, episodeId: string): P
     const { usable } = finishedPictures(data, shot.id, assets);
     if (usable.length === 1) todo.push({ shotId: shot.id, attemptId: usable[0]!.id });
   }
-  if (todo.length === 0) return data;
+  // a redo (docs/redo-pictures.md): its newest picture, finished, replaces the Shot's picture unless the creator chose
+  // a picture after asking for it; the picture it replaces stays one of the Shot's pictures (a version)
+  const selections = new Map((data.productionFrameSelections ?? []).map((x) => [x.shotId, x]));
+  const frameById = new Map((data.productionFrames ?? []).map((f) => [f.id, f]));
+  const redo: Array<{ shotId: string; attemptId: string; askedAt: string }> = [];
+  for (const shot of data.shots) {
+    if (shot.episodeId !== episodeId || !framed.has(shot.id)) continue;
+    const tries = pictureTries(data, shot.id);
+    const newest = tries[0];
+    if (
+      !newest ||
+      newest.status !== "succeeded" ||
+      tries.some((a) => a.status === "queued" || a.status === "running")
+    )
+      continue;
+    const chosen = selections.get(shot.id);
+    if (!chosen || frameById.get(chosen.productionFrameId)?.sourceGenerationAttemptId === newest.id) continue;
+    if (chosen.selectedAt >= newest.createdAt) continue;
+    if (finishedPictures(data, shot.id, assets).usable[0]?.id !== newest.id) continue;
+    redo.push({ shotId: shot.id, attemptId: newest.id, askedAt: newest.createdAt });
+  }
+  if (todo.length === 0 && redo.length === 0) return data;
   const frames = await getProductionFrameRepo();
   const sets = await getCandidateRepo({ startInlineWorker: false });
   // read again just before writing: a picture chosen meanwhile (another tab) is never replaced
-  const taken = new Set((await frames.listForProject(data.project.id)).selections.map((s) => s.shotId));
+  const current = (await frames.listForProject(data.project.id)).selections;
+  const taken = new Set(current.map((s) => s.shotId));
+  const chosenAt = new Map(current.map((x) => [x.shotId, x.selectedAt]));
   const deps = {
     frames,
     generation: await getGenerationRepo({ startInlineWorker: false }),
@@ -304,6 +329,19 @@ async function putFinishedPicturesToUse(data: ProjectData, episodeId: string): P
       // take the page down with it: the picture is simply not used yet.
       if (!(err instanceof GeneratedFrameRefused) && !(err instanceof ProductionFrameError))
         console.error("[episode-frames] a finished picture could not be used", { shotId: t.shotId, err });
+    }
+  }
+  for (const t of redo) {
+    // read again just before writing: a picture chosen meanwhile (after the redo was asked for) is never replaced
+    if ((chosenAt.get(t.shotId) ?? "") >= t.askedAt) continue;
+    try {
+      const made = await sets.findSetForAttempt(t.attemptId);
+      if (made?.set.purpose !== EPISODE_REDO_PURPOSE) continue;
+      await promoteGeneratedFrame(deps, buildShotContext(data, t.shotId), { attemptId: t.attemptId, userId });
+      used++;
+    } catch (err) {
+      if (!(err instanceof GeneratedFrameRefused) && !(err instanceof ProductionFrameError))
+        console.error("[episode-frames] a redone picture could not be used", { shotId: t.shotId, err });
     }
   }
   if (used === 0) return data;

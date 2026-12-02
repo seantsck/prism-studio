@@ -3,6 +3,7 @@ import { FoldPanel } from "@/components/fold-panel";
 import { ReadinessBadge, ScoreBar } from "@/components/shared";
 import { AllFramesPanel } from "@/components/shots/all-frames-panel";
 import { AllShotsPanel } from "@/components/shots/all-shots-panel";
+import { RedoShotsPanel } from "@/components/shots/redo-shots-panel";
 import { Badge, Button, PageHeader, Panel, STATUS_TONE } from "@/components/ui";
 import { formatSeconds } from "@/domain/duration";
 import type { Episode, ProjectData } from "@/domain/schemas";
@@ -10,6 +11,7 @@ import { dialogueSummary, summarizeEpisode } from "@/domain/summary";
 import { QA_STATUS_LABELS } from "@/domain/continuity/status";
 import { shotPath } from "@/lib/paths";
 import { autoUseShotPictures, episodeFramesStateOrNull } from "@/server/episode-frames";
+import { episodeRedoStateOrNull } from "@/server/episode-redo";
 import { autoUseVoices, episodeVoicesStateOrNull } from "@/server/episode-voices";
 import { episodeShotsState } from "@/server/episode-shots";
 import { loadPipeline } from "@/server/pipeline";
@@ -28,6 +30,7 @@ export async function ShotsView({ data: loaded, episode }: { data: ProjectData; 
   // (worked out apart from the rest: if it cannot be, the page says so and the Shots below are still listed)
   const frames = summaries.length ? await episodeFramesStateOrNull(data, episode) : null;
   const voices = summaries.length ? await episodeVoicesStateOrNull(data, episode) : null;
+  const redo = summaries.length ? await episodeRedoStateOrNull(data, episode) : null;
   // every scene has its shots and no plan is waiting: the step is done, and the next one is the one in front
   const planned = !!step && step.scenes.length > 0 && step.scenes.every((s) => s.status === "made");
   const shotCount = step ? step.scenes.reduce((n, s) => n + s.shots, 0) : 0;
@@ -66,6 +69,13 @@ export async function ShotsView({ data: loaded, episode }: { data: ProjectData; 
               This step could not be shown right now. The shots below are not affected: open a shot to make
               its picture there. Reload the page to try again.
             </p>
+          </Panel>
+        ) : null}
+        {redo && redo.scenes.length ? (
+          <Panel title="Redo pictures">
+            <div id="redo-pictures" className="scroll-mt-4">
+              <RedoShotsPanel slug={slug} episodeId={episode.id} {...redo} />
+            </div>
           </Panel>
         ) : null}
         {voices && voices.lines.length ? (

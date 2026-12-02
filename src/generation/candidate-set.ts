@@ -57,6 +57,11 @@ export interface CandidateSelection {
   edit?: ImageEditSpec | null;
   /** Phase 5B-I6: the creator's direction for a Production Frame candidate (Additional / Alternate Composition). */
   direction?: CreatorDirection | null;
+  /**
+   * A redo (docs/redo-pictures.md): the engine is asked for a NEW picture in which the references are reproduced
+   * faithfully, rather than to edit reference image 1 (OpenAI Image's two wordings; other engines ignore it).
+   */
+  freshFromReferences?: boolean;
 }
 
 export interface CandidatePlanItem {
@@ -113,6 +118,7 @@ function providerOptionsOf(fit: ModelFit, s: CandidateSelection): Record<string,
   // image quality is always EXPLICIT when the model has one: never the provider's hidden default
   if (fit.quality) o.quality = fit.quality;
   if (s.background) o.background = s.background;
+  if (s.freshFromReferences) o.prismImageOperation = "reference";
   return o;
 }
 
