@@ -10,7 +10,15 @@ import {
   type VoiceProfile,
 } from "@/domain/schemas";
 import { nextTakeNumber } from "@/domain/takes";
-import { episodeLines, sampleTextFor, spokenText, voiceDescriptionFor } from "@/domain/voices";
+import { isRoleName } from "@/domain/supporting-cast";
+import {
+  episodeLines,
+  sampleTextFor,
+  slotKey,
+  spokenText,
+  voiceDescriptionFor,
+  voiceSlots,
+} from "@/domain/voices";
 import {
   ELEVENLABS_DESIGN_PREVIEWS,
   ELEVENLABS_PROVIDER_ID,
@@ -35,8 +43,16 @@ export interface VoiceSample {
 }
 
 export interface EpisodeVoiceSpeaker {
+  /** the voice slot (docs/voices.md): a Character, or an extra in one scene */
+  key: string;
   characterId: string;
+  /** an extra's scene, or null */
+  sceneId: string | null;
+  sceneNumber: string | null;
+  /** "Yumeko", or "Student 2" */
   name: string;
+  /** an extra: the other speakers of the same part that have a voice, to give this one the same voice */
+  sameAs: Array<{ key: string; name: string }>;
   lineCount: number;
   /** how they sound: the kept voice's description, else one written from the Character */
   description: string;
@@ -91,14 +107,40 @@ const factOf = (v: SubjectAttemptView, position: number, key: string): string | 
   return typeof f === "string" && f ? f : null;
 };
 
-/** The Character's voice made here (provider ElevenLabs with a voice id), if any. */
+/** A Character's voice made here (ElevenLabs, with a voice id), if any; an extra's for one scene when `sceneId` is set. */
 export const keptVoiceOf = (
   data: Pick<ProjectData, "voiceProfiles">,
   characterId: string,
+  sceneId: string | null = null,
 ): VoiceProfile | null =>
   data.voiceProfiles.find(
-    (p) => p.characterId === characterId && p.provider === ELEVENLABS_PROVIDER_ID && !!p.providerVoiceId,
+    (p) =>
+      p.characterId === characterId &&
+      (p.sceneId ?? null) === sceneId &&
+      p.provider === ELEVENLABS_PROVIDER_ID &&
+      !!p.providerVoiceId,
   ) ?? null;
+
+/** Whether a Character is an extra (a part named for what someone is), voiced once per scene. */
+export const isExtra = (data: Pick<ProjectData, "characters">, characterId: string | null) => {
+  const c = characterId ? data.characters.find((x) => x.id === characterId) : null;
+  return !!c && isRoleName(c.name);
+};
+
+/** The voice a line is spoken in: its speaker's, or for an extra, the speaker of that scene's. */
+export const voiceOfLine = (
+  data: Pick<ProjectData, "voiceProfiles" | "characters">,
+  line: { characterId: string | null; sceneId: string },
+): VoiceProfile | null =>
+  line.characterId
+    ? keptVoiceOf(data, line.characterId, isExtra(data, line.characterId) ? line.sceneId : null)
+    : null;
+
+/** The voice slot an attempt belongs to (its Character, and an extra's scene from its snapshot). */
+export const slotOfAttempt = (v: SubjectAttemptView) => {
+  const scene = (v.attempt.packageSnapshot as { sceneId?: unknown } | null)?.sceneId;
+  return slotKey(v.attempt.characterId!, typeof scene === "string" && scene ? scene : null);
+};
 
 /** The voice attempts of the project; [] where the database update is missing (and says so). */
 async function voiceAttempts(
@@ -127,17 +169,19 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
     const lineId = v.attempt.dialogueLineId ?? null;
     if (lineId) byLine.set(lineId, [...(byLine.get(lineId) ?? []), v]);
     else if (v.attempt.characterId)
-      byCharacter.set(v.attempt.characterId, [...(byCharacter.get(v.attempt.characterId) ?? []), v]);
+      byCharacter.set(slotOfAttempt(v), [...(byCharacter.get(slotOfAttempt(v)) ?? []), v]);
   }
 
-  const speakerIds = [...new Set(lines.map((l) => l.line.characterId).filter((x): x is string => !!x))];
+  const slots = voiceSlots(data.characters, lines, isRoleName);
+  const labelOf = new Map(slots.map((x) => [x.key, x.label]));
   const speakers: EpisodeVoiceSpeaker[] = [];
-  for (const characterId of speakerIds) {
+  for (const slot of slots) {
+    const { characterId, sceneId } = slot;
     const character = data.characters.find((c) => c.id === characterId);
     if (!character) continue;
-    const own = lines.filter((l) => l.line.characterId === characterId);
-    const kept = keptVoiceOf(data, characterId);
-    const tries = (byCharacter.get(characterId) ?? []).sort((a, b) =>
+    const own = slot.lines;
+    const kept = keptVoiceOf(data, characterId, sceneId);
+    const tries = (byCharacter.get(slot.key) ?? []).sort((a, b) =>
       b.attempt.createdAt.localeCompare(a.attempt.createdAt),
     );
     const newest = tries[0] ?? null;
@@ -169,8 +213,21 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
     const sampleText = sampleTextFor(own.map((l) => l.line));
     const language = own[0]?.line.language ?? "ja";
     speakers.push({
+      key: slot.key,
       characterId,
-      name: character.name,
+      sceneId,
+      sceneNumber: slot.sceneNumber,
+      name: slot.label,
+      sameAs: sceneId
+        ? slots
+            .filter(
+              (x) =>
+                x.characterId === characterId &&
+                x.key !== slot.key &&
+                !!keptVoiceOf(data, characterId, x.sceneId),
+            )
+            .map((x) => ({ key: x.key, name: x.label }))
+        : [],
       lineCount: own.length,
       // the words last used to design a voice (kept or not), else the kept voice's, else ones written from the Character
       description:
@@ -210,7 +267,7 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
       b.attempt.createdAt.localeCompare(a.attempt.createdAt),
     );
     const newest = tries[0] ?? null;
-    const voice = line.characterId ? keptVoiceOf(data, line.characterId) : null;
+    const voice = voiceOfLine(data, line);
     const text = spokenText(line);
     return {
       id: line.id,
@@ -218,7 +275,10 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
       shotCode,
       characterId: line.characterId,
       speaker:
-        (line.characterId ? data.characters.find((c) => c.id === line.characterId)?.name : null) ??
+        (line.characterId
+          ? (labelOf.get(slotKey(line.characterId, isExtra(data, line.characterId) ? line.sceneId : null)) ??
+            data.characters.find((c) => c.id === line.characterId)?.name)
+          : null) ??
         (line.speakerLabel || "Unknown"),
       text,
       take: take
@@ -287,23 +347,27 @@ async function putVoicesToUse(data: ProjectData): Promise<ProjectData> {
   let takes = data.takes;
   const assets = new Map(data.assets.map((a) => [a.id, a]));
 
-  // kept voices: the newest keep of each Character wins, unless the Character already has that voice
+  // kept voices: the newest keep of each speaker (a Character, or an extra in one scene) is put to use once; a voice the
+  // creator changed since (the same voice as another speaker) is never put back
   const keeps = views
     .filter((v) => makesVoice(v) && v.attempt.status === "succeeded" && v.attempt.characterId)
     .sort((a, b) => b.attempt.createdAt.localeCompare(a.attempt.createdAt));
-  const doneCharacters = new Set<string>();
+  const doneSlots = new Set<string>();
   for (const v of keeps) {
     const characterId = v.attempt.characterId!;
-    if (doneCharacters.has(characterId)) continue;
-    doneCharacters.add(characterId);
+    const slot = slotOfAttempt(v);
+    if (doneSlots.has(slot)) continue;
+    doneSlots.add(slot);
+    const sceneId = slot === characterId ? null : slot.slice(characterId.length + 1);
     const voiceId = factOf(v, 0, "voiceId");
     if (!voiceId) continue;
-    const current = keptVoiceOf({ voiceProfiles: profiles }, characterId);
-    if (current?.providerVoiceId === voiceId) continue;
+    const current = keptVoiceOf({ voiceProfiles: profiles }, characterId, sceneId);
+    if (current?.providerVoiceId === voiceId || current?.sourceAttemptId === v.attempt.id) continue;
     const character = data.characters.find((c) => c.id === characterId);
     if (!character) continue;
     const sample = v.outputs.find((o) => o.output.position === 0)?.asset.id ?? null;
-    const existing = profiles.find((p) => p.characterId === characterId) ?? null;
+    const existing =
+      profiles.find((p) => p.characterId === characterId && (p.sceneId ?? null) === sceneId) ?? null;
     const profile = voiceProfileSchema.parse({
       ...(existing ?? {
         id: randomUUID(),
@@ -319,11 +383,13 @@ async function putVoicesToUse(data: ProjectData): Promise<ProjectData> {
         pronunciationRules: [],
         locked: false,
       }),
-      name: `${character.name} (ElevenLabs)`,
+      name: `${character.name}${sceneId ? " (extra)" : ""} (ElevenLabs)`,
       provider: ELEVENLABS_PROVIDER_ID,
       providerVoiceId: voiceId,
       description: v.attempt.prompt,
       sampleAssetIds: sample ? [sample] : [],
+      ...(sceneId ? { sceneId } : {}),
+      sourceAttemptId: v.attempt.id,
     });
     await repo.upsert(data.project.id, "voiceProfiles", profile);
     profiles = [...profiles.filter((p) => p.id !== profile.id), profile];
@@ -350,9 +416,7 @@ async function putVoicesToUse(data: ProjectData): Promise<ProjectData> {
       projectId: data.project.id,
       dialogueLineId: line.id,
       characterId: line.characterId,
-      voiceProfileId: line.characterId
-        ? (keptVoiceOf({ voiceProfiles: profiles }, line.characterId)?.id ?? null)
-        : null,
+      voiceProfileId: voiceOfLine({ voiceProfiles: profiles, characters: data.characters }, line)?.id ?? null,
       sourceType: "generated_voice",
       audioAssetId: asset.id,
       durationMs,

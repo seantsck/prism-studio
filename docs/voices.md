@@ -23,6 +23,21 @@ A box "Voices for every line" on an episode's Shots tab, beside "Pictures for ev
    the episode's shots are in manual timing with no length yet, and switching them to timing from the voices changes
    the timing part a picture is checked against, so that belongs to the filming step.
 
+## Extras: a voice per scene
+
+A part named for what someone is rather than who ("Student", "Teammate", "Another teammate"; `isRoleName`) is spoken
+by different people in different scenes. Such a part gets one voice slot PER SCENE, numbered in the order they are
+first heard: "Student 1" (scene 3), "Student 2" (scene 7)… Each can be designed, kept or copied from the creator's own
+recording on its own, or given "Same voice as" another speaker of the same part (a free copy, nothing made). A
+Character with a name ("Coach Sato") keeps one voice for the whole episode.
+
+Stored as `voice_profiles.scene_id` (migration 0073): null is the Character's own voice, a scene is an extra's.
+`voice_profiles.source_attempt_id` records the newest voice attempt a voice accounts for, so reading the page never
+puts an older kept voice back over one the creator copied. A voice an extra had before 0073 (no scene) is not used for
+its numbered speakers: each gets its own.
+
+Voices have their own page (sidebar: Voices) and are step 6 of "Get ready to film". The Shots page links to it.
+
 ## How it is built
 
 - **Provider `elevenlabs`** (`src/generation/providers/elevenlabs/`), worker only. Key:

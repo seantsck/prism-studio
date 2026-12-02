@@ -42,6 +42,7 @@ const AREAS = [
       ["/animatic", "Animatic"],
     ],
   },
+  { title: "Voices", items: [["/voices", "Voices"]] },
 ] as const;
 
 const LIBRARY_AREAS = [

@@ -9,12 +9,11 @@ const raw = readFileSync(`${DIR}/${FILE}`, "utf8");
 const code = raw.replace(/--.*$/gm, "").replace(/\s+/g, " ");
 
 describe("migration 0072: voices", () => {
-  it("is the latest migration, follows 0071, and leaves 0071 byte-for-byte unchanged (as applied)", () => {
+  it("follows 0071, and leaves 0071 byte-for-byte unchanged (as applied)", () => {
     const files = readdirSync(DIR)
       .filter((f) => /^\d{4}_.*\.sql$/.test(f))
       .sort();
     expect(files[files.indexOf(FILE) - 1]).toBe("0071_character_actor.sql");
-    expect(files.at(-1)).toBe(FILE);
     expect(checksumOf(readFileSync(`${DIR}/0071_character_actor.sql`, "utf8"))).toBe(
       "0a0b4bdc248e98e66c984eb10a17fc2a9ae9b305b1470a65186e638c790a4119",
     );

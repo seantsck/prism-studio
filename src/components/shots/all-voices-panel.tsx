@@ -12,6 +12,7 @@ import {
   designVoice,
   keepVoice,
   recordLines,
+  sameVoiceAs,
   type RecordLinesResult,
 } from "@/server/episode-voice-actions";
 import type { EpisodeVoiceLine, EpisodeVoiceSpeaker, EpisodeVoicesState } from "@/server/episode-voices";
@@ -177,7 +178,7 @@ export function AllVoicesPanel({
           <ul className="divide-y divide-line border border-line" data-testid="all-voices-speakers">
             {speakers.map((s) => (
               <SpeakerRow
-                key={s.characterId}
+                key={s.key}
                 slug={slug}
                 episodeId={episodeId}
                 speaker={s}
@@ -364,6 +365,7 @@ function SpeakerRow({
       form.set("projectSlug", slug);
       form.set("episodeId", episodeId);
       form.set("characterId", s.characterId);
+      if (s.sceneId) form.set("sceneId", s.sceneId);
       form.set("idempotencyKey", key());
       for (const [k, v] of Object.entries(fields)) form.set(k, v);
       if (fields.consent && recording) form.set("recording", recording);
@@ -394,10 +396,14 @@ function SpeakerRow({
       className="space-y-1.5 p-2"
       data-testid="all-voices-speaker"
       data-character={s.characterId}
+      data-slot={s.key}
       data-voice={s.voice ? "kept" : "none"}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold">{s.name}</span>
+        <span className="font-semibold" data-testid="all-voices-speaker-name">
+          {s.name}
+        </span>
+        {s.sceneNumber ? <span className="text-[11px] text-muted">in scene {s.sceneNumber}</span> : null}
         <span className="text-[11px] text-muted">{plural(s.lineCount, "line")}</span>
         {s.voice ? (
           <span className="text-[11px] text-pass" data-testid="all-voices-kept">
@@ -422,6 +428,28 @@ function SpeakerRow({
             Design again
           </button>
         ) : null}
+        {s.sameAs.length > 0 ? (
+          <label className="flex items-center gap-1 text-[11.5px] text-muted">
+            Same voice as
+            <select
+              className="text-[11.5px]"
+              value=""
+              disabled={disabled}
+              data-testid="all-voices-same-as"
+              onChange={(e) => {
+                const from = e.target.value;
+                if (from) void run(sameVoiceAs, { fromSceneId: from.slice(s.characterId.length + 1) });
+              }}
+            >
+              <option value="">choose…</option>
+              {s.sameAs.map((x) => (
+                <option key={x.key} value={x.key}>
+                  {x.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         {!own ? (
           <button
             type="button"
@@ -435,12 +463,12 @@ function SpeakerRow({
       </div>
       {editing ? (
         <div className="space-y-1">
-          <label className="block text-[11px] text-muted" htmlFor={`voice-${s.characterId}`}>
+          <label className="block text-[11px] text-muted" htmlFor={`voice-${s.key}`}>
             How {s.name} sounds (ElevenLabs designs the voice from this; age, gender, tone and accent help
             most)
           </label>
           <textarea
-            id={`voice-${s.characterId}`}
+            id={`voice-${s.key}`}
             className="w-full max-w-3xl"
             rows={3}
             maxLength={1000}

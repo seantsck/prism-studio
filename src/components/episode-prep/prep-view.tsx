@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { FoldPanel } from "@/components/fold-panel";
 import { PageHeader } from "@/components/ui";
 import { episodePrep } from "@/domain/episode-prep";
+import { episodeLines } from "@/domain/voices";
 import { coverPictureOfLocation } from "@/domain/generation/cover-art";
 import { hasStoredImage } from "@/domain/generation/subject-image";
 import type { Episode, ProjectData } from "@/domain/schemas";
@@ -13,7 +14,7 @@ import { PrepForm } from "./prep-form";
 
 /**
  * GET READY TO FILM, one Episode at a time: 1) its places become Locations and its speakers Characters (free, one
- * click), 2) their pictures, 3) what everyone wears, 4) each scene's shots, 5) a picture of every shot. The step to do
+ * click), 2) their pictures, 3) what everyone wears, 4) each scene's shots, 5) a picture of every shot, 6) a voice for every line. The step to do
  * next is said at the top, and a step that is done is folded away so the next one is the one in front.
  */
 export async function PrepView({ data: loaded, episode }: { data: ProjectData; episode: Episode }) {
@@ -65,6 +66,12 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
   const framed = new Set((data.productionFrameSelections ?? []).map((s) => s.shotId));
   const pictured = shots.filter((s) => framed.has(s.id)).length;
   const shotsHref = `${base}/episodes/${episode.slug}/shots`;
+  // the lines the shots speak, and those with a chosen take (a voice made here, or a recording)
+  const spoken = episodeLines(data, episode.id);
+  const voiced = spoken.filter((l) =>
+    data.takes.some((t) => t.dialogueLineId === l.line.id && t.selected && !t.archived),
+  ).length;
+  const voicesHref = `${base}/voices?ep=${episode.slug}`;
 
   const steps = [
     {
@@ -122,6 +129,17 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
         go: "Make the pictures",
       },
     },
+    {
+      n: 6,
+      done: shots.length > 0 && voiced === spoken.length,
+      label: "Voices",
+      detail: spoken.length ? `${voiced}/${spoken.length} lines have a voice` : "no spoken lines",
+      next: {
+        text: "Give every speaker a voice and record each line in it.",
+        href: voicesHref,
+        go: "Open the voices",
+      },
+    },
   ];
   const next = steps.find((x) => !x.done) ?? null;
   const done = (n: number) => steps[n - 1]!.done;
@@ -173,7 +191,7 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
             </>
           )}
         </div>
-        <ol className="grid gap-2 text-[12.5px] md:grid-cols-5" data-testid="prep-steps">
+        <ol className="grid gap-2 text-[12.5px] md:grid-cols-6" data-testid="prep-steps">
           {steps.map((x) => (
             <StepChip key={x.n} n={x.n} done={x.done} label={x.label} detail={x.detail} />
           ))}
@@ -346,6 +364,35 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
                 {pictured} of {shots.length} shot{shots.length === 1 ? "" : "s"}{" "}
                 {pictured === 1 ? "has" : "have"} a picture. Or one at a time: open a shot and make its
                 Production Frame there.
+              </p>
+            </>
+          )}
+        </FoldPanel>
+
+        <FoldPanel
+          id="prep-6"
+          title="6 · Voices: a voice for every speaker, and every line recorded in it"
+          done={done(6)}
+          summary={steps[5]!.detail}
+        >
+          {shots.length === 0 ? (
+            <p className="text-[12.5px] text-muted">Plan the shots first.</p>
+          ) : spoken.length === 0 ? (
+            <p className="text-[12.5px] text-muted">No shot in this episode has a spoken line.</p>
+          ) : (
+            <>
+              <p className="mb-2 text-[12.5px]">
+                <Link
+                  href={voicesHref}
+                  className="font-medium text-accent hover:underline"
+                  data-testid="prep-voices"
+                >
+                  Give each speaker a voice and record every line
+                </Link>
+              </p>
+              <p className="text-[12.5px] text-muted" data-testid="prep-voices-count">
+                {voiced} of {spoken.length} line{spoken.length === 1 ? "" : "s"}{" "}
+                {voiced === 1 ? "has" : "have"} a voice.
               </p>
             </>
           )}

@@ -293,6 +293,13 @@ export const voiceProfileSchema = z.object({
   pronunciationRules: z.array(text),
   sampleAssetIds: z.array(id),
   locked: z.boolean(),
+  /**
+   * An extra's voice (migration 0073, docs/voices.md): the scene whose speaker this is, for a part named for what someone
+   * is ("Student"), spoken by different people in different scenes. Absent / null: the Character's own voice.
+   */
+  sceneId: nullableId.optional(),
+  /** the newest voice attempt of this speaker the voice accounts for (migration 0073); absent before it */
+  sourceAttemptId: nullableId.optional(),
 });
 export type VoiceProfile = z.infer<typeof voiceProfileSchema>;
 

@@ -3,7 +3,6 @@ import { FoldPanel } from "@/components/fold-panel";
 import { ReadinessBadge, ScoreBar } from "@/components/shared";
 import { AllFramesPanel } from "@/components/shots/all-frames-panel";
 import { AllShotsPanel } from "@/components/shots/all-shots-panel";
-import { AllVoicesPanel } from "@/components/shots/all-voices-panel";
 import { Badge, Button, PageHeader, Panel, STATUS_TONE } from "@/components/ui";
 import { formatSeconds } from "@/domain/duration";
 import type { Episode, ProjectData } from "@/domain/schemas";
@@ -70,11 +69,17 @@ export async function ShotsView({ data: loaded, episode }: { data: ProjectData; 
           </Panel>
         ) : null}
         {voices && voices.lines.length ? (
-          <Panel title="Voices for every line">
-            <div id="all-voices" className="scroll-mt-4">
-              <AllVoicesPanel slug={slug} episodeId={episode.id} {...voices} />
-            </div>
-          </Panel>
+          <p className="text-[12.5px] text-muted" data-testid="shots-voices-link">
+            Voices for the {voices.lines.length} spoken line{voices.lines.length === 1 ? "" : "s"} now have
+            their own page:{" "}
+            <Link
+              className="text-accent hover:underline"
+              href={`/projects/${slug}/voices?ep=${episode.slug}`}
+            >
+              Voices
+            </Link>
+            .
+          </p>
         ) : null}
         {scenes.map((scene) => {
           const items = summaries.filter((s) => s.ctx.shot.sceneId === scene.id);

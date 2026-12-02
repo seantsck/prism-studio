@@ -131,3 +131,56 @@ export function episodeLines(
 /** What a line says, as it is spoken (the text, trimmed). */
 export const spokenText = (line: Pick<DialogueLine, "originalText">) =>
   line.originalText.replace(/\s+/g, " ").trim();
+
+/**
+ * Who a voice is for. A named Character has one voice. A part named for what someone is ("Student", "Teammate") is
+ * different people in different scenes, so it has one voice per scene of the episode: "Student 1" (scene 2),
+ * "Student 2" (scene 10)... The creator can give two of them the same voice.
+ */
+export interface VoiceSlot {
+  key: string;
+  characterId: string;
+  /** the scene whose speaker this is (an extra), or null (the Character's own voice) */
+  sceneId: string | null;
+  /** "Yumeko", or "Student 2" */
+  label: string;
+  /** the scene it speaks in, for an extra */
+  sceneNumber: string | null;
+  lines: EpisodeLine[];
+}
+
+export const slotKey = (characterId: string, sceneId: string | null) =>
+  sceneId ? `${characterId}@${sceneId}` : characterId;
+
+/** The voices an episode's lines need, in the order they are first heard. */
+export function voiceSlots(
+  characters: readonly Pick<Character, "id" | "name">[],
+  lines: readonly EpisodeLine[],
+  isExtra: (name: string) => boolean,
+): VoiceSlot[] {
+  const byId = new Map(characters.map((c) => [c.id, c]));
+  const slots = new Map<string, VoiceSlot>();
+  const numbered = new Map<string, number>();
+  for (const l of lines) {
+    const c = l.line.characterId ? byId.get(l.line.characterId) : undefined;
+    if (!c) continue;
+    const extra = isExtra(c.name);
+    const key = slotKey(c.id, extra ? l.line.sceneId : null);
+    let slot = slots.get(key);
+    if (!slot) {
+      const n = extra ? (numbered.get(c.id) ?? 0) + 1 : 0;
+      if (extra) numbered.set(c.id, n);
+      slot = {
+        key,
+        characterId: c.id,
+        sceneId: extra ? l.line.sceneId : null,
+        label: extra ? `${c.name} ${n}` : c.name,
+        sceneNumber: extra ? l.sceneNumber : null,
+        lines: [],
+      };
+      slots.set(key, slot);
+    }
+    slot.lines.push(l);
+  }
+  return [...slots.values()];
+}
