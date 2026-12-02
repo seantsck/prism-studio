@@ -3,6 +3,7 @@ import { FoldPanel } from "@/components/fold-panel";
 import { ReadinessBadge, ScoreBar } from "@/components/shared";
 import { AllFramesPanel } from "@/components/shots/all-frames-panel";
 import { AllShotsPanel } from "@/components/shots/all-shots-panel";
+import { AllVoicesPanel } from "@/components/shots/all-voices-panel";
 import { Badge, Button, PageHeader, Panel, STATUS_TONE } from "@/components/ui";
 import { formatSeconds } from "@/domain/duration";
 import type { Episode, ProjectData } from "@/domain/schemas";
@@ -10,6 +11,7 @@ import { dialogueSummary, summarizeEpisode } from "@/domain/summary";
 import { QA_STATUS_LABELS } from "@/domain/continuity/status";
 import { shotPath } from "@/lib/paths";
 import { autoUseShotPictures, episodeFramesStateOrNull } from "@/server/episode-frames";
+import { autoUseVoices, episodeVoicesStateOrNull } from "@/server/episode-voices";
 import { episodeShotsState } from "@/server/episode-shots";
 import { loadPipeline } from "@/server/pipeline";
 import { createShot } from "@/server/actions";
@@ -17,7 +19,8 @@ import { ActionForm } from "@/components/action-form";
 
 export async function ShotsView({ data: loaded, episode }: { data: ProjectData; episode: Episode }) {
   // a finished picture becomes its Shot's picture (a Shot with none only; one already chosen is never replaced)
-  const data = await autoUseShotPictures(loaded, episode.id);
+  // and a finished recording becomes its line's chosen take; a kept voice its speaker's voice
+  const data = await autoUseVoices(await autoUseShotPictures(loaded, episode.id));
   const summaries = summarizeEpisode(data, episode);
   const pipeline = await loadPipeline(data);
   const scenes = data.scenes.filter((s) => s.episodeId === episode.id).sort((a, b) => a.order - b.order);
@@ -25,6 +28,7 @@ export async function ShotsView({ data: loaded, episode }: { data: ProjectData; 
   const step = scenes.length ? await episodeShotsState(data, episode) : null;
   // (worked out apart from the rest: if it cannot be, the page says so and the Shots below are still listed)
   const frames = summaries.length ? await episodeFramesStateOrNull(data, episode) : null;
+  const voices = summaries.length ? await episodeVoicesStateOrNull(data, episode) : null;
   // every scene has its shots and no plan is waiting: the step is done, and the next one is the one in front
   const planned = !!step && step.scenes.length > 0 && step.scenes.every((s) => s.status === "made");
   const shotCount = step ? step.scenes.reduce((n, s) => n + s.shots, 0) : 0;
@@ -63,6 +67,13 @@ export async function ShotsView({ data: loaded, episode }: { data: ProjectData; 
               This step could not be shown right now. The shots below are not affected: open a shot to make
               its picture there. Reload the page to try again.
             </p>
+          </Panel>
+        ) : null}
+        {voices && voices.lines.length ? (
+          <Panel title="Voices for every line">
+            <div id="all-voices" className="scroll-mt-4">
+              <AllVoicesPanel slug={slug} episodeId={episode.id} {...voices} />
+            </div>
           </Panel>
         ) : null}
         {scenes.map((scene) => {

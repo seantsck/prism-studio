@@ -229,6 +229,11 @@ export interface GenerationRepository {
    */
   listProjectSubjectImageAttempts(projectId: string): Promise<SubjectAttemptView[]>;
   /**
+   * Voices (docs/voices.md): every AUDIO attempt of the project that is not a Shot's (a Character's sample or kept
+   * voice, a dialogue line's speech), newest first. Never in the image lists above.
+   */
+  listVoiceAttempts(projectId: string): Promise<SubjectAttemptView[]>;
+  /**
    * Narrow review write for a Character / Location image (never rewrites the creative request; never approves).
    * Null when the id is not a subject attempt.
    */

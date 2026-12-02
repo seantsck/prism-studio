@@ -1,0 +1,238 @@
+"use server";
+
+import { randomUUID } from "node:crypto";
+import { revalidatePath } from "next/cache";
+import { GenerationSubmitError } from "@/data/generation-repository";
+import { userPrice } from "@/domain/pricing/user-price";
+import { episodeLines, sampleTextFor, spokenText, VOICE_DESCRIPTION_MAX } from "@/domain/voices";
+import { prepareVoice, type VoiceWork } from "@/generation/voice-submission";
+import { runAction, UserFacingError, type ActionResult } from "./action-result";
+import { requireUser } from "./auth";
+import { keptVoiceOf } from "./episode-voices";
+import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
+import { requireProjectFresh } from "./repo";
+import type { ProjectData } from "@/domain/schemas";
+
+/**
+ * VOICES FOR EVERY LINE (docs/voices.md): design a speaker's voice, keep one of the samples, and record the lines, each
+ * on the existing queue at the price the creator confirmed.
+ */
+const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+const refresh = (slug: string) => revalidatePath(`/projects/${slug}`, "layout");
+const NEEDS_0072 = "Voices need a one-time database update (migration 0072) that has not been applied yet.";
+/** a submission that only has to wait (every slot taken, too many at once) */
+const LATER = new Set(["project_busy", "throttled"]);
+
+async function submit(data: ProjectData, work: VoiceWork, key: string) {
+  const user = await requireUser();
+  const prepared = prepareVoice({
+    data,
+    work,
+    registry: getRegistry(),
+    userId: user.kind === "supabase" ? user.id : null,
+    idempotencyKey: key,
+    config: getGenerationConfig(),
+  });
+  if (!prepared.ok)
+    return { ok: false as const, why: prepared.reasons.slice(0, 2).join(" · "), later: false };
+  try {
+    await (await getGenerationRepo()).createSubjectImageAttempt(prepared.input);
+    return { ok: true as const, estimate: prepared.estimate.amount ?? 0 };
+  } catch (err) {
+    if (err instanceof GenerationSubmitError || (err as { name?: string }).name === "GenerationSubmitError") {
+      const code = (err as GenerationSubmitError).code;
+      return { ok: false as const, why: (err as Error).message, later: LATER.has(code) };
+    }
+    // a database without migration 0072: no line column, or audio refused for a Character
+    const pg = (err as { code?: string }).code;
+    if (pg === "42703" || pg === "23514") throw new UserFacingError(NEEDS_0072);
+    throw err;
+  }
+}
+
+function confirmed(form: FormData, total: number) {
+  const raw = str(form, "confirmedTotalUsd");
+  const n = Number(raw);
+  if (total > 0 && (!raw || !Number.isFinite(n) || n + 1e-9 < total))
+    throw new UserFacingError(
+      `The price is now $${(userPrice(total) ?? 0).toFixed(2)}. Reload the page to see it, then confirm again. Nothing was started.`,
+    );
+}
+
+/** Three sample voices for a speaker, from how they sound, read in their own lines of the episode. */
+async function designVoice_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const characterId = str(form, "characterId");
+  const description = str(form, "description").slice(0, VOICE_DESCRIPTION_MAX);
+  if (!description) throw new UserFacingError("Describe how this person sounds first.");
+  const own = episodeLines(data, str(form, "episodeId")).filter((l) => l.line.characterId === characterId);
+  const sampleText = sampleTextFor(own.map((l) => l.line));
+  if (!sampleText)
+    throw new UserFacingError("This person has too few words in the episode to hear a sample voice.");
+  const prepared = prepareVoice({
+    data,
+    work: { kind: "voice_design", characterId, description, sampleText },
+    registry: getRegistry(),
+    userId: null,
+    idempotencyKey: "price-only",
+    config: getGenerationConfig(),
+  });
+  if (!prepared.ok) throw new UserFacingError(prepared.reasons.slice(0, 2).join(" · "));
+  confirmed(form, prepared.estimate.amount ?? 0);
+  const key = str(form, "idempotencyKey");
+  const out = await submit(
+    data,
+    { kind: "voice_design", characterId, description, sampleText },
+    `voice-design-${key.length >= 8 ? key : randomUUID()}`,
+  );
+  if (!out.ok) throw new UserFacingError(out.later ? `Not started yet: ${out.why}` : out.why);
+  refresh(slug);
+  return { ok: true, message: "ElevenLabs is making three sample voices…" };
+}
+
+/** One of the samples becomes the speaker's voice (saved in the ElevenLabs account; not charged per character). */
+async function keepVoice_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const characterId = str(form, "characterId");
+  const character = data.characters.find((c) => c.id === characterId);
+  if (!character) throw new UserFacingError("That character no longer exists.");
+  const views = await (await getGenerationRepo()).listVoiceAttempts(data.project.id);
+  const design = views.find(
+    (v) => v.attempt.id === str(form, "attemptId") && v.attempt.characterId === characterId,
+  );
+  const sample = design?.outputs.find((o) => o.asset.id === str(form, "assetId"));
+  const facts = (sample?.output.provenance as { facts?: Record<string, unknown> } | undefined)?.facts;
+  const generatedVoiceId = typeof facts?.generatedVoiceId === "string" ? facts.generatedVoiceId : "";
+  if (!design || !sample || !generatedVoiceId)
+    throw new UserFacingError("That sample voice is no longer available. Design the voice again.");
+  const key = str(form, "idempotencyKey");
+  const out = await submit(
+    data,
+    {
+      kind: "voice_keep",
+      characterId,
+      description: design.attempt.prompt,
+      voiceName: `${character.name} · ${data.project.title}`.slice(0, 100),
+      generatedVoiceId,
+      sampleAssetId: sample.asset.id,
+    },
+    `voice-keep-${key.length >= 8 ? key : randomUUID()}`,
+  );
+  if (!out.ok) throw new UserFacingError(out.later ? `Not started yet: ${out.why}` : out.why);
+  refresh(slug);
+  return { ok: true, message: `Saving this voice for ${character.name}…` };
+}
+
+export interface RecordLinesResult {
+  ok: true;
+  started: string[];
+  waiting: string[];
+  skipped: Array<{ id: string; why: string }>;
+  message: string;
+}
+
+/**
+ * The lines asked for are recorded, as many as the project has free slots; the rest wait in the page and are sent again
+ * as slots free up. A line already being recorded, or whose speaker has no voice, is not recorded. `again`: record
+ * lines that already have a chosen take (Record again).
+ */
+async function recordLines_impl(form: FormData): Promise<RecordLinesResult | ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const episodeId = str(form, "episodeId");
+  if (!data.episodes.some((e) => e.id === episodeId))
+    throw new UserFacingError("Choose one of this project's Episodes.");
+  const wanted = str(form, "lineIds").split(",").filter(Boolean);
+  if (wanted.length === 0) throw new UserFacingError("Choose which lines to record.");
+  const again = str(form, "again") === "1";
+  const generation = await getGenerationRepo();
+  const views = await generation.listVoiceAttempts(data.project.id);
+  const busy = new Set(
+    views
+      .filter((v) => v.attempt.status === "queued" || v.attempt.status === "running")
+      .map((v) => v.attempt.dialogueLineId),
+  );
+  const lines = new Map(episodeLines(data, episodeId).map((l) => [l.line.id, l]));
+  const todo: Array<{ id: string; work: VoiceWork; usd: number }> = [];
+  const skipped: Array<{ id: string; why: string }> = [];
+  const registry = getRegistry();
+  const config = getGenerationConfig();
+  for (const id of wanted) {
+    const l = lines.get(id);
+    if (!l || busy.has(id)) continue;
+    if (!again && data.takes.some((t) => t.dialogueLineId === id && t.selected && !t.archived)) continue;
+    const voice = l.line.characterId ? keptVoiceOf(data, l.line.characterId) : null;
+    if (!voice?.providerVoiceId) {
+      skipped.push({ id, why: "its speaker has no voice yet" });
+      continue;
+    }
+    const work: VoiceWork = {
+      kind: "line_voice",
+      lineId: id,
+      characterId: l.line.characterId,
+      voiceId: voice.providerVoiceId,
+      text: spokenText(l.line),
+      previousText: l.previousText,
+      nextText: l.nextText,
+    };
+    const priced = prepareVoice({ data, work, registry, userId: null, idempotencyKey: "price-only", config });
+    if (!priced.ok) skipped.push({ id, why: priced.reasons[0] ?? "it cannot be recorded" });
+    else todo.push({ id, work, usd: priced.estimate.amount ?? 0 });
+  }
+  confirmed(
+    form,
+    todo.reduce((s, t) => s + t.usd, 0),
+  );
+
+  const active = await generation.listActiveProjectJobs(data.project.id);
+  let free = Math.max(0, config.limits.maxActivePerProject - active.length);
+  const started: string[] = [];
+  const waiting: string[] = [];
+  let held = false;
+  for (const t of todo) {
+    if (held || free <= 0) {
+      waiting.push(t.id);
+      continue;
+    }
+    const out = await submit(data, t.work, `line-voice-${t.id}-${randomUUID()}`);
+    if (out.ok) {
+      started.push(t.id);
+      free--;
+    } else if (out.later) {
+      held = true;
+      waiting.push(t.id);
+    } else skipped.push({ id: t.id, why: out.why });
+  }
+  if (started.length) refresh(slug);
+  const s = (n: number) => (n === 1 ? "" : "s");
+  const why = skipped.length
+    ? ` Not recorded: ${[...new Set(skipped.map((x) => x.why))].slice(0, 2).join("; ")} (${skipped.length} line${s(skipped.length)}).`
+    : "";
+  return {
+    ok: true,
+    started,
+    waiting,
+    skipped,
+    message:
+      started.length === 0
+        ? waiting.length
+          ? "Every slot is busy: the lines start on their own as slots free up."
+          : why.trim() || "Nothing left to record."
+        : `Recording ${started.length} line${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait for a free slot.` : ""}${why}`,
+  };
+}
+
+export async function designVoice(form: FormData): Promise<ActionResult> {
+  return runAction(() => designVoice_impl(form), { name: "designVoice" });
+}
+
+export async function keepVoice(form: FormData): Promise<ActionResult> {
+  return runAction(() => keepVoice_impl(form), { name: "keepVoice" });
+}
+
+export async function recordLines(form: FormData): Promise<RecordLinesResult | ActionResult> {
+  return (await runAction(() => recordLines_impl(form), { name: "recordLines" })) as
+    RecordLinesResult | ActionResult;
+}

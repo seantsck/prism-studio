@@ -8,12 +8,11 @@ const FILE = "0071_character_actor.sql";
 const code = readFileSync(`${DIR}/${FILE}`, "utf8").replace(/--.*$/gm, "").replace(/\s+/g, " ");
 
 describe("migration 0071: the Actor a Character is played by", () => {
-  it("is the latest migration, follows 0070, and leaves 0070 byte-for-byte unchanged (as applied)", () => {
+  it("follows 0070, and leaves 0070 byte-for-byte unchanged (as applied)", () => {
     const files = readdirSync(DIR)
       .filter((f) => /^\d{4}_.*\.sql$/.test(f))
       .sort();
-    expect(files.at(-1)).toBe(FILE);
-    expect(files.at(-2)).toBe("0070_character_art_style.sql");
+    expect(files[files.indexOf(FILE) - 1]).toBe("0070_character_art_style.sql");
     expect(checksumOf(readFileSync(`${DIR}/0070_character_art_style.sql`, "utf8"))).toBe(
       "efd02fe5bb06f26956e7d967d3d004e6c079cbd46ce3cee14435d7aa84189eca",
     );

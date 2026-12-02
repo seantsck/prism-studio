@@ -437,19 +437,28 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       // the subject must exist IN THIS PROJECT (the composite foreign key enforces it too)
       const subject = a.projectCover
         ? { rowCount: 1 }
-        : a.characterId
-          ? await c.query("select 1 from characters where id = $1 and project_id = $2", [
-              a.characterId,
+        : a.dialogueLineId
+          ? await c.query("select 1 from dialogue_lines where id = $1 and project_id = $2", [
+              a.dialogueLineId,
               a.projectId,
             ])
-          : await c.query("select 1 from locations where id = $1 and project_id = $2", [
-              a.locationId,
-              a.projectId,
-            ]);
+          : a.characterId
+            ? await c.query("select 1 from characters where id = $1 and project_id = $2", [
+                a.characterId,
+                a.projectId,
+              ])
+            : await c.query("select 1 from locations where id = $1 and project_id = $2", [
+                a.locationId,
+                a.projectId,
+              ]);
       if (subject.rowCount === 0)
         throw new GenerationSubmitError(
           "not_found",
-          a.characterId ? "That character no longer exists." : "That location no longer exists.",
+          a.dialogueLineId
+            ? "That line no longer exists."
+            : a.characterId
+              ? "That character no longer exists."
+              : "That location no longer exists.",
         );
 
       const open = await c.query(
@@ -479,10 +488,12 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       const num = await c.query(
         a.projectCover
           ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where project_id = $1 and project_cover"
-          : a.characterId
-            ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where character_id = $1"
-            : "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where location_id = $1",
-        [a.projectCover ? a.projectId : (a.characterId ?? a.locationId)],
+          : a.dialogueLineId
+            ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where dialogue_line_id = $1"
+            : a.characterId
+              ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where character_id = $1"
+              : "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where location_id = $1",
+        [a.projectCover ? a.projectId : (a.dialogueLineId ?? a.characterId ?? a.locationId)],
       );
       const attempt: SubjectImageAttempt = subjectImageAttemptSchema.parse({
         ...a,
@@ -546,10 +557,10 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       const rows = (
         await c.query(
           subject.kind === "character"
-            ? "select * from generation_attempts where character_id = $1 order by attempt_number desc"
+            ? "select * from generation_attempts where character_id = $1 and modality = 'image' order by attempt_number desc"
             : subject.kind === "cover"
               ? "select * from generation_attempts where project_id = $1 and project_cover order by attempt_number desc"
-              : "select * from generation_attempts where location_id = $1 order by attempt_number desc",
+              : "select * from generation_attempts where location_id = $1 and modality = 'image' order by attempt_number desc",
           [
             subject.kind === "character"
               ? subject.characterId
@@ -576,7 +587,20 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
     return this.tx(async (c) => {
       const rows = (
         await c.query(
-          `select * from generation_attempts where project_id = $1 and shot_id is null
+          `select * from generation_attempts where project_id = $1 and shot_id is null and modality = 'image'
+            order by created_at desc, attempt_number desc`,
+          [projectId],
+        )
+      ).rows;
+      return this.viewsOf(c, rows, parseSubjectAttempt);
+    });
+  }
+
+  async listVoiceAttempts(projectId: string) {
+    return this.tx(async (c) => {
+      const rows = (
+        await c.query(
+          `select * from generation_attempts where project_id = $1 and shot_id is null and modality = 'audio'
             order by created_at desc, attempt_number desc`,
           [projectId],
         )
@@ -608,7 +632,8 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       (
         await c.query(
           `select a.attempt_number, coalesce(ch.name, l.name, 'Unknown') as subject,
-                  case when a.character_id is not null then 'Character'
+                  case when a.modality = 'audio' then 'Voice of'
+                       when a.character_id is not null then 'Character'
                        when a.location_id is not null then 'Location' else 'Cover art' end as kind
              from generation_attempts a
              left join characters ch on ch.id = a.character_id
@@ -620,7 +645,7 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       ).rows.map((r: { attempt_number: number; subject: string; kind: string }) =>
         r.kind === "Cover art"
           ? `Cover art · image attempt ${r.attempt_number} input`
-          : `${r.kind} "${r.subject}" · image attempt ${r.attempt_number} input`,
+          : `${r.kind} "${r.subject}" · ${r.kind === "Voice of" ? "voice" : "image"} attempt ${r.attempt_number} input`,
       ),
     );
   }

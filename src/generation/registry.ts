@@ -23,6 +23,8 @@ import { RunwayProvider } from "./providers/runway/adapter";
 import { OpenAIImageProvider } from "./providers/openai-image/adapter";
 import { PhotoroomProvider } from "./providers/photoroom/adapter";
 import { PrismMattingProvider } from "./providers/prism-matting/adapter";
+import { ElevenLabsProvider } from "./providers/elevenlabs/adapter";
+import { FakeElevenLabsTransport } from "./providers/elevenlabs/fake-transport";
 
 /**
  * Server-side model registry: which providers/models exist, what they can do, whether they are enabled and
@@ -144,5 +146,15 @@ export function createRegistry(
   adapters.push(new PrismMattingProvider());
   // Phase 5B-I3b: hosted, paid matting; only on an explicit High Quality Removal (the worker owns its key)
   adapters.push(new PhotoroomProvider({ env }));
+  // Voices (docs/voices.md): ElevenLabs, paid per character (the worker owns its key). Engineering only
+  // (PRISM_STUDIO_ELEVENLABS_FAKE=1, never customer-facing): a local fake that needs no key and makes test tones.
+  const fakeVoices = !customerFacing && env.PRISM_STUDIO_ELEVENLABS_FAKE === "1";
+  const fakeTransport = fakeVoices ? new FakeElevenLabsTransport() : null;
+  adapters.push(
+    new ElevenLabsProvider({
+      env,
+      ...(fakeTransport ? { keyless: true, transportFactory: () => fakeTransport } : {}),
+    }),
+  );
   return new ModelRegistry(adapters, config, env);
 }

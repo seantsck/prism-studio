@@ -1,0 +1,130 @@
+import type { Character, DialogueLine, ProjectData } from "./schemas";
+
+/**
+ * VOICES FOR EVERY LINE (docs/voices.md): which lines of an episode are spoken, by whom, and what is sent to the voice
+ * engine for them. Pure: no storage, no engine.
+ */
+
+/** ElevenLabs needs 100 to 1,000 characters of sample text to design a voice. */
+export const SAMPLE_TEXT_MIN = 100;
+export const SAMPLE_TEXT_MAX = 1_000;
+export const VOICE_DESCRIPTION_MAX = 1_000;
+
+const chars = (s: string) => [...s].length;
+const clip = (s: string, n: number) => [...s].slice(0, n).join("");
+
+/** The first sentence or two of a text, at most `n` characters (whole sentences when they fit). */
+function opening(text: string, n: number): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (chars(t) <= n) return t;
+  const sentences = t.match(/[^.!?。！？]+[.!?。！？]+/g) ?? [];
+  let out = "";
+  for (const s of sentences) {
+    if (chars(out + s) > n) break;
+    out += s;
+  }
+  return (out || clip(t, n)).trim();
+}
+
+/**
+ * What the voice engine is first told about how a Character sounds, from what the project says about them. The creator
+ * edits it before designing. The language follows the lines (Japanese lines: "Speaks natural Japanese").
+ */
+export function voiceDescriptionFor(
+  c: Pick<Character, "name" | "role" | "description" | "personality">,
+  language: string,
+): string {
+  const who = opening(c.description || c.role, 360);
+  const manner = opening(c.personality, 240);
+  const lang = language.toLowerCase().startsWith("ja")
+    ? "Speaks natural, native Japanese."
+    : language.toLowerCase().startsWith("en")
+      ? "Speaks natural English."
+      : "";
+  return clip(
+    [
+      `Voice for ${c.name}, a character in an anime series.`,
+      who,
+      manner,
+      lang,
+      "Clear, close-miked dialogue.",
+    ]
+      .filter(Boolean)
+      .join(" "),
+    VOICE_DESCRIPTION_MAX,
+  );
+}
+
+/**
+ * The text a new voice is heard reading: the Character's own lines, in order, until it is long enough (repeated when a
+ * small part has too few words), never longer than the engine takes.
+ */
+export function sampleTextFor(lines: readonly Pick<DialogueLine, "originalText">[]): string | null {
+  const texts = lines.map((l) => l.originalText.replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (texts.length === 0) return null;
+  let out = "";
+  for (let i = 0; chars(out) < SAMPLE_TEXT_MIN && i < texts.length * 20; i++) {
+    const next = texts[i % texts.length]!;
+    const joined = out ? `${out} ${next}` : next;
+    if (chars(joined) > SAMPLE_TEXT_MAX) break;
+    out = joined;
+  }
+  if (chars(out) < SAMPLE_TEXT_MIN) return null;
+  return out;
+}
+
+/** A spoken line of the episode, in the order it is heard. */
+export interface EpisodeLine {
+  line: DialogueLine;
+  sceneNumber: string;
+  /** the first shot (in episode order) that carries the line */
+  shotCode: string | null;
+  /** the lines before and after it in the same scene (context for the engine's delivery), or "" */
+  previousText: string;
+  nextText: string;
+}
+
+/**
+ * The lines an episode's shots carry, in scene order then script order, each once. A line no shot carries is not
+ * needed yet (it is filmed with no shot), so it is not listed.
+ */
+export function episodeLines(
+  data: Pick<ProjectData, "scenes" | "shots" | "dialogueLines">,
+  episodeId: string,
+): EpisodeLine[] {
+  const scenes = data.scenes.filter((s) => s.episodeId === episodeId).sort((a, b) => a.order - b.order);
+  const sceneOrder = new Map(scenes.map((s, i) => [s.id, i]));
+  const shotOf = new Map<string, string>();
+  const shots = data.shots
+    .filter((s) => s.episodeId === episodeId && sceneOrder.has(s.sceneId))
+    .sort((a, b) => sceneOrder.get(a.sceneId)! - sceneOrder.get(b.sceneId)! || a.order - b.order);
+  for (const s of shots)
+    for (const id of s.audio.dialogueLineIds) if (!shotOf.has(id)) shotOf.set(id, s.shotCode);
+  const lines = data.dialogueLines
+    .filter((l) => l.episodeId === episodeId && shotOf.has(l.id) && sceneOrder.has(l.sceneId))
+    .sort((a, b) => sceneOrder.get(a.sceneId)! - sceneOrder.get(b.sceneId)! || a.order - b.order);
+  const inScene = new Map<string, DialogueLine[]>();
+  for (const l of data.dialogueLines
+    .filter((x) => x.episodeId === episodeId)
+    .sort((a, b) => a.order - b.order)) {
+    const list = inScene.get(l.sceneId) ?? [];
+    list.push(l);
+    inScene.set(l.sceneId, list);
+  }
+  const sceneNumber = new Map(scenes.map((s) => [s.id, s.sceneNumber]));
+  return lines.map((line) => {
+    const around = inScene.get(line.sceneId) ?? [];
+    const i = around.findIndex((x) => x.id === line.id);
+    return {
+      line,
+      sceneNumber: sceneNumber.get(line.sceneId) ?? "",
+      shotCode: shotOf.get(line.id) ?? null,
+      previousText: i > 0 ? clip(around[i - 1]!.originalText.trim(), 400) : "",
+      nextText: i >= 0 && i < around.length - 1 ? clip(around[i + 1]!.originalText.trim(), 400) : "",
+    };
+  });
+}
+
+/** What a line says, as it is spoken (the text, trimmed). */
+export const spokenText = (line: Pick<DialogueLine, "originalText">) =>
+  line.originalText.replace(/\s+/g, " ").trim();

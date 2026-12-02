@@ -702,13 +702,23 @@ export const subjectImageAttemptSchema = generationAttemptSchema
      * attempt (and never written for them), so a database without the column keeps working for them.
      */
     projectCover: z.boolean().optional(),
+    /**
+     * Voices (migration 0072, docs/voices.md): an attempt that speaks one dialogue line. Absent on every other attempt
+     * (and never written for them), so a database without the column keeps working for them.
+     */
+    dialogueLineId: nullableId.optional(),
   })
   .refine(
-    (a) =>
-      a.projectCover
-        ? a.characterId === null && a.locationId === null
-        : (a.characterId === null) !== (a.locationId === null),
-    { message: "a subject attempt names exactly one Character or Location, or is the project's cover art" },
+    (a) => {
+      const subjects = [a.characterId, a.locationId, a.dialogueLineId ?? null].filter(
+        (x) => x !== null,
+      ).length;
+      return a.projectCover ? subjects === 0 : subjects === 1;
+    },
+    {
+      message:
+        "a subject attempt names exactly one Character, Location or dialogue line, or is the project's cover art",
+    },
   );
 export type SubjectImageAttempt = z.infer<typeof subjectImageAttemptSchema>;
 

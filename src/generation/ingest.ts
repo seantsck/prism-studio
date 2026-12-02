@@ -247,6 +247,7 @@ export async function ingestOutputs(result: GenerationResult, ctx: IngestContext
             role: out.role,
             position: out.position,
             reportedDurationMs: out.reported.durationMs,
+            ...(out.facts ? { facts: out.facts } : {}),
           },
         },
         createdAt: stamp,
@@ -262,6 +263,7 @@ export async function ingestOutputs(result: GenerationResult, ctx: IngestContext
           mime: check.mime,
           reported: out.reported,
           inspected: { width: info.width, height: info.height, durationMs: info.durationMs },
+          ...(out.facts ? { facts: out.facts } : {}),
         },
       });
     }
