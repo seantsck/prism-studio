@@ -400,7 +400,8 @@ describe("voices for every line", () => {
   });
 
   it("a voice copied onto an extra is never put back by an older kept voice of that extra", async () => {
-    let { data, state } = await page();
+    const { data } = await page();
+    let { state } = await page();
     const episodeId = data.episodes[0]!.id;
     const sceneOf = new Map(data.dialogueLines.map((l) => [l.id, l.sceneId]));
     const first = state.lines[0]!;
