@@ -1,5 +1,6 @@
 import { ActionForm } from "@/components/action-form";
 import { Badge, Button, Field } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import type { Asset, Character, CharacterLook, Episode } from "@/domain/schemas";
 import { previewUrl } from "@/lib/utils";
 import { saveLook, setLookLocked, uploadLookReference } from "@/server/actions";
@@ -72,13 +73,13 @@ export function LooksEditor({
                 {l.referenceAssetIds.map((aid) => {
                   const url = previewUrl(assetsById.get(aid));
                   return url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
+                    <ZoomImage
                       key={aid}
-                      data-testid="look-ref-thumb"
+                      testId="look-ref-thumb"
                       src={url}
                       alt={`${l.name} reference`}
-                      className="h-14 border border-line object-cover"
+                      className="h-14 border border-line object-cover hover:border-accent/60"
+                      caption={`${l.name} · reference picture`}
                     />
                   ) : (
                     <span key={aid} className="border border-line px-1 text-[11px] text-muted">

@@ -1,6 +1,7 @@
 import { ActionForm } from "@/components/action-form";
 import { LocationViewSpecFields } from "@/components/location-views/location-view-ui";
 import { Badge, Button, Field } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import type { ShotContext } from "@/domain/context";
 import { PART_LABELS } from "@/domain/fingerprint";
 import {
@@ -117,13 +118,14 @@ export function ProductionFrameSection({
           className="border border-line"
         >
           {assetUrl(ctx.assets.get(selected.assetId)) ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              data-testid="pf-preview"
+            <ZoomImage
+              testId="pf-preview"
               src={assetUrl(ctx.assets.get(selected.assetId))!}
               alt={`Production Frame v${selected.version} of ${ctx.shot.shotCode}`}
+              wrapperClassName="block w-full"
               className="w-full object-cover"
               style={{ aspectRatio: `${selected.width} / ${selected.height}` }}
+              caption={`${ctx.shot.shotCode} ${ctx.shot.title} · Production Frame v${selected.version}`}
             />
           ) : null}
           <div className="space-y-1.5 border-t border-line p-2.5">

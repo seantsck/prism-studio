@@ -9,6 +9,7 @@ import { Button } from "@/components/ui";
 import { PRICE_MULTIPLIER, showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
 import { cn } from "@/lib/utils";
+import { ZoomImage } from "@/components/zoom-image";
 import type { ActionResult } from "@/server/action-result";
 import { makeEpisodeFrames, readyEpisodeScene, swapShotPerson } from "@/server/episode-frame-actions";
 import type { CastCheck, EpisodeFrameShot, EpisodeFramesState, OutfitFix } from "@/server/episode-frames";
@@ -1000,10 +1001,10 @@ export function AllFramesPanel({
                 </div>
                 <div className="flex flex-wrap gap-1.5 pl-6">
                   {rows.map((s) => (
-                    <Link
+                    // a tile: the picture opens large where it is, and the name under it opens the shot
+                    <div
                       key={s.id}
-                      href={s.href}
-                      className="group block w-28"
+                      className="group w-28"
                       title={
                         [
                           `${s.code} ${s.title}`,
@@ -1039,18 +1040,39 @@ export function AllFramesPanel({
                           tiny
                         />
                       ) : s.picture?.url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
+                        <ZoomImage
                           src={s.picture.url}
                           alt={`${s.code}: ${s.title}`}
                           loading="lazy"
+                          testId="all-frames-picture"
+                          wrapperClassName="block w-full"
                           className={cn(
                             "aspect-video w-full rounded-[3px] border object-cover",
                             s.outdated ? "border-warn" : "border-line group-hover:border-accent/60",
                           )}
-                        />
+                          caption={
+                            <>
+                              <span className="font-mono">{s.code}</span> {s.title}
+                              {s.outdated ? (
+                                <span className="text-warn">
+                                  {" "}
+                                  · out of date: the shot changed after this picture was made
+                                </span>
+                              ) : null}
+                            </>
+                          }
+                        >
+                          <Link
+                            href={s.href}
+                            className="rounded-[3px] border border-line2 px-2 py-1 text-[12px] text-fg hover:bg-panel2"
+                            data-testid="all-frames-open-shot"
+                          >
+                            Open the shot
+                          </Link>
+                        </ZoomImage>
                       ) : (
-                        <div
+                        <Link
+                          href={s.href}
                           className={cn(
                             "flex aspect-video items-center justify-center rounded-[3px] border border-dashed px-1 text-center text-[10.5px]",
                             s.kind === "blocked" || (s.failed && s.kind !== "done")
@@ -1063,13 +1085,17 @@ export function AllFramesPanel({
                             : s.failed && (s.kind === "ready" || s.kind === "lines")
                               ? "failed"
                               : LABEL[s.kind as Exclude<Kind, "making" | "done">]}
-                        </div>
+                        </Link>
                       )}
-                      <div className="mt-0.5 truncate text-[11px]">
+                      <Link
+                        href={s.href}
+                        className="mt-0.5 block truncate text-[11px] hover:text-accent"
+                        data-testid="all-frames-shot-link"
+                      >
                         <span className="font-mono text-muted">{s.code}</span> {s.title}
                         {s.outdated ? <span className="text-warn"> · out of date</span> : null}
-                      </div>
-                    </Link>
+                      </Link>
+                    </div>
                   ))}
                 </div>
               </li>
@@ -1077,9 +1103,10 @@ export function AllFramesPanel({
           })}
         </ul>
         <p className="max-w-[80ch] text-[11.5px] text-muted">
-          A finished picture becomes its shot&apos;s picture. To change one, open the shot, make another there
-          and choose it. If you change a shot afterwards (camera, who is in it, its lines), its picture is
-          marked out of date: open the shot to make a new one.
+          Click a picture to see it large; the name under it opens the shot. A finished picture becomes its
+          shot&apos;s picture. To change one, open the shot, make another there and choose it. If you change a
+          shot afterwards (camera, who is in it, its lines), its picture is marked out of date: open the shot
+          to make a new one.
         </p>
       </section>
     </div>

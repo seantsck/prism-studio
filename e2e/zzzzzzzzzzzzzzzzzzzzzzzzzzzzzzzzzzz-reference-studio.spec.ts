@@ -3408,6 +3408,18 @@ test("ZZD: every location at once: the empty ones described by Prism, then the p
     page.locator('[data-testid="all-locations-picture"][data-state="done"]').first(),
   ).toBeVisible();
   await expect(page.locator('[data-testid="all-locations-picture"][data-state="making"]')).toHaveCount(0);
+  // a made picture opens large where it is: the original, not the small preview the tile shows
+  await page
+    .locator('[data-testid="all-locations-picture"][data-state="done"]')
+    .first()
+    .getByTestId("zoom-open")
+    .click();
+  await expect(page.getByTestId("zoom-dialog").getByTestId("zoom-image")).toHaveAttribute(
+    "src",
+    /^\/api\/assets\/[0-9a-f-]{36}$/,
+  );
+  await page.getByTestId("zoom-close").click();
+  await expect(page.getByTestId("zoom-dialog")).toHaveCount(0);
 });
 
 test("ZZE: every character at once: the ones with no sheet described by Prism, then the views each part needs, with their progress", async ({
@@ -3466,12 +3478,18 @@ test("ZZE: every character at once: the ones with no sheet described by Prism, t
     Number(/^(\d+) of/.exec(await page.getByTestId("all-characters-progress").innerText())?.[1] ?? "0");
   const before = await madeNow();
   await expect.poll(madeNow, { timeout: 90_000 }).toBeGreaterThan(before);
-  await expect(
-    page
-      .getByTestId("all-characters-row")
-      .filter({ hasText: "Team Captain" })
-      .locator('[data-testid="all-characters-picture"][data-view="front"]'),
-  ).toHaveAttribute("data-state", "done", { timeout: 240_000 });
+  const captainFront = page
+    .getByTestId("all-characters-row")
+    .filter({ hasText: "Team Captain" })
+    .locator('[data-testid="all-characters-picture"][data-view="front"]');
+  await expect(captainFront).toHaveAttribute("data-state", "done", { timeout: 240_000 });
+  // a made picture opens large where it is, with who and which view under it; Escape closes it
+  await captainFront.getByTestId("zoom-open").click();
+  const large = page.getByTestId("zoom-dialog");
+  await expect(large.getByTestId("zoom-image")).toHaveAttribute("src", /^\/api\/assets\/[0-9a-f-]{36}$/);
+  await expect(large).toContainText("Team Captain");
+  await page.keyboard.press("Escape");
+  await expect(large).toHaveCount(0);
 });
 
 test("ZZF: the supporting cast is settled for the whole series: Prism says who each generic cue is, the creator names them, and the names go into the scripts", async ({
@@ -3655,6 +3673,15 @@ test("ZZG: looks are planned from the scripts by Prism, edited and created, then
   await expect(row.getByTestId("all-looks-picture")).toHaveAttribute("data-state", "done", {
     timeout: 180_000,
   });
+  // the outfit's picture opens large where it is
+  await row.getByTestId("all-looks-picture").getByTestId("zoom-open").click();
+  await expect(page.getByTestId("zoom-dialog").getByTestId("zoom-image")).toHaveAttribute(
+    "src",
+    /^\/api\/assets\/[0-9a-f-]{36}$/,
+  );
+  await expect(page.getByTestId("zoom-dialog")).toContainText("Hana Sato");
+  await page.getByTestId("zoom-close").click();
+  await expect(page.getByTestId("zoom-dialog")).toHaveCount(0);
   // it is the look's own picture now (after a reload too), and the Bible says what she wears where
   await page.reload();
   const editor = page.locator('[data-testid="looks-character"]').filter({ hasText: "Hana Sato" });
@@ -4134,6 +4161,16 @@ test("ZZL: every shot of an episode gets its picture: the details a picture need
   const inState = (state: string) => panel.locator(`[data-testid="all-frames-shot"][data-state="${state}"]`);
   await expect(tiles).toHaveCount(total);
   await expect(inState("details")).toHaveCount(total);
+  // a shot without a picture has nothing to enlarge: its box and its name open the shot, whose corner says so
+  await expect(tiles.first().getByTestId("zoom-open")).toHaveCount(0);
+  await tiles.first().getByTestId("all-frames-shot-link").click();
+  await expect(page).toHaveURL(/\/projects\/shot-day\/episodes\/ep-1\/shots\/[^/]+$/, { timeout: 30_000 });
+  await expect(page.getByTestId("rail-picture")).toHaveAttribute("data-kind", "none");
+  await expect(page.getByTestId("rail-picture").getByTestId("zoom-open")).toHaveCount(0);
+  await expect(page.getByTestId("rail-picture-note")).toContainText("This shot has no picture yet.");
+  await expect(page.getByTestId("rail-picture-change")).toHaveText("Make it");
+  await page.goto(`${base}/episodes/ep-1/shots#all-frames`);
+  await expect(inState("details")).toHaveCount(total);
   const make = panel.getByTestId("all-frames-make");
   await expect(make).toBeDisabled();
   await expect(panel.getByTestId("all-frames-why-none")).toHaveText("Fill in the details above first.");
@@ -4219,11 +4256,70 @@ test("ZZL: every shot of an episode gets its picture: the details a picture need
   await expect(panel.getByTestId("all-frames-message")).toHaveCount(0);
   await expect(make).toHaveText("Nothing to make right now");
 
-  // they are still there after a reload, and a shot's own page shows its picture as the Production Frame
+  // they are still there after a reload. A picture opens large where it is: the original, not the small preview the
+  // tile shows, with the shot's name under it. Escape closes it, and the page is still the Shots page
   await page.reload();
   await expect(inState("done")).toHaveCount(total);
-  await street.getByTestId("all-frames-shot").first().click();
+  const tile = street.getByTestId("all-frames-shot").first();
+  const code = (await tile.getAttribute("data-shot"))!;
+  await expect(tile.getByTestId("all-frames-picture")).toHaveAttribute(
+    "src",
+    /^\/api\/assets\/[0-9a-f-]{36}\/preview$/,
+  );
+  await tile.getByTestId("zoom-open").click();
+  const zoom = page.getByTestId("zoom-dialog");
+  await expect(zoom.getByTestId("zoom-image")).toHaveAttribute("src", /^\/api\/assets\/[0-9a-f-]{36}$/);
+  await expect(zoom.getByTestId("zoom-image")).toHaveJSProperty("complete", true);
+  expect(
+    await zoom.getByTestId("zoom-image").evaluate((el) => (el as HTMLImageElement).naturalWidth),
+  ).toBeGreaterThan(0);
+  await expect(zoom).toContainText(code);
+  // the large view covers the window, whatever holds the small picture
+  const box = (await zoom.boundingBox())!;
+  const view = page.viewportSize()!;
+  expect(Math.round(box.width)).toBe(view.width);
+  expect(Math.round(box.height)).toBe(view.height);
+  await page.keyboard.press("Escape");
+  await expect(zoom).toHaveCount(0);
+  await expect(page).toHaveURL(/\/projects\/shot-day\/episodes\/ep-1\/shots(#all-frames)?$/);
+  // the name under a picture opens its shot, and so does "Open the shot" under the large picture
+  await expect(tile.getByTestId("all-frames-shot-link")).toHaveAttribute(
+    "href",
+    /^\/projects\/shot-day\/episodes\/ep-1\/shots\/[^/?#]+$/,
+  );
+  await tile.getByTestId("zoom-open").click();
+  await zoom.getByTestId("all-frames-open-shot").click();
   await expect(page).toHaveURL(/\/projects\/shot-day\/episodes\/ep-1\/shots\/[^/]+/, { timeout: 30_000 });
+  await expect(zoom).toHaveCount(0);
+
+  // the shot's own page shows that picture in its corner at once, with no section to open first
+  const corner = page.getByTestId("rail-picture");
+  await expect(corner).toHaveAttribute("data-kind", "production_frame");
+  const cornerPicture = corner.getByTestId("rail-picture-image");
+  await expect(cornerPicture).toBeVisible();
+  await expect(cornerPicture).toHaveJSProperty("complete", true);
+  expect(await cornerPicture.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator("#production_frame")).not.toHaveAttribute("open", "");
+  await expect(corner.getByTestId("rail-picture-note")).toContainText(
+    "This shot’s picture. Click it to see it large.",
+  );
+  // it is in the corner on a wide window, and the first thing on the page on a narrow one
+  const top = async (locator: ReturnType<typeof page.locator>) => (await locator.boundingBox())!;
+  const first = page.locator("#story");
+  expect((await top(corner)).x).toBeGreaterThan((await top(first)).x + (await top(first)).width - 1);
+  await page.setViewportSize({ width: 1000, height: 720 });
+  expect((await top(corner)).y).toBeLessThan((await top(first)).y);
+  expect(Math.round((await top(corner)).x)).toBe(Math.round((await top(first)).x));
+  await page.setViewportSize(view);
+  // a click opens it large; from the corner, "Change it" opens the section the picture is kept in
+  await corner.getByTestId("zoom-open").click();
+  await expect(zoom.getByTestId("zoom-image")).toHaveAttribute("src", /^\/api\/assets\/[0-9a-f-]{36}$/);
+  await zoom.getByTestId("zoom-close").click();
+  await expect(zoom).toHaveCount(0);
+  await expect(corner.getByTestId("rail-picture-change")).toHaveText("Change it");
+  await corner.getByTestId("rail-picture-change").click();
+  await expect(page).toHaveURL(/\?section=production_frame#production_frame$/);
+  await expect(page.locator("#production_frame")).toHaveAttribute("open", "");
   await expect(page.getByTestId("shot-still-current")).toHaveCount(1);
   // what was filled in is on the shot: the street is outdoors
   await expect(page.getByLabel("Weather", { exact: true })).toHaveValue("Overcast");

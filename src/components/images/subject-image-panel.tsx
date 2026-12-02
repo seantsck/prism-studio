@@ -2,6 +2,7 @@ import { priceText } from "@/domain/pricing/user-price";
 import Link from "next/link";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Button, Field, Panel } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import type { SubjectAttemptView } from "@/data/generation-repository";
 import {
   CHARACTER_IMAGE_INTENTS,
@@ -309,8 +310,13 @@ export function SubjectImagePanel(props: {
                   <div className="grid grid-cols-2 gap-1" data-testid="subject-image-cutout-review">
                     <figure>
                       {cutSource?.url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={cutSource.url} alt="" className="w-full rounded" />
+                        <ZoomImage
+                          src={cutSource.url}
+                          alt="The original picture"
+                          wrapperClassName="block w-full"
+                          className="w-full rounded"
+                          caption="Original (unchanged)"
+                        />
                       ) : (
                         <div className="text-[11px] text-muted">Original</div>
                       )}
@@ -319,26 +325,30 @@ export function SubjectImagePanel(props: {
                     <figure>
                       {/* checkerboard so transparency is visible */}
                       <div className="rounded bg-[length:16px_16px] bg-[conic-gradient(#ddd_25%,#fff_0_50%,#ddd_0_75%,#fff_0)]">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={assetUrl(out.asset) ?? undefined}
-                          alt=""
-                          className="w-full rounded"
-                          data-testid="subject-image-preview"
-                        />
+                        {assetUrl(out.asset) ? (
+                          <ZoomImage
+                            src={assetUrl(out.asset)!}
+                            alt={`Cutout #${v.attempt.attemptNumber}`}
+                            wrapperClassName="block w-full"
+                            className="w-full rounded"
+                            testId="subject-image-preview"
+                            caption={`Cutout #${v.attempt.attemptNumber}`}
+                          />
+                        ) : null}
                       </div>
                       <figcaption className="text-[10px] text-muted">
                         Cutout (PNG with alpha) · kept as an asset
                       </figcaption>
                     </figure>
                   </div>
-                ) : out ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={assetUrl(out.asset) ?? undefined}
-                    alt=""
+                ) : out && assetUrl(out.asset) ? (
+                  <ZoomImage
+                    src={assetUrl(out.asset)!}
+                    alt={`Picture #${v.attempt.attemptNumber}`}
+                    wrapperClassName="block w-full"
                     className="w-full rounded"
-                    data-testid="subject-image-preview"
+                    testId="subject-image-preview"
+                    caption={`#${v.attempt.attemptNumber} · ${v.attempt.model}`}
                   />
                 ) : null}
                 {cutFrom &&

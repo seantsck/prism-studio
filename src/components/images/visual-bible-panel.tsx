@@ -107,12 +107,13 @@ export function VisualBiblePanel(props: {
       <div className="grid gap-4 p-3 md:grid-cols-[220px_1fr]" data-testid="visual-bible">
         <figure>
           {url(vb.canonicalAssetId) ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <ZoomImage
               src={url(vb.canonicalAssetId)!}
               alt={`${character.name} canonical identity`}
+              wrapperClassName="block w-full"
               className="w-full rounded"
-              data-testid="vb-canonical-image"
+              testId="vb-canonical-image"
+              caption={`${character.name} · main picture`}
             />
           ) : (
             <div className="flex aspect-[3/4] items-center justify-center rounded border border-dashed border-line text-xs text-muted">
@@ -263,8 +264,13 @@ export function VisualBiblePanel(props: {
               {vb.expressions.map((e) => (
                 <figure key={e.refId} className="w-20 text-[10px]" data-testid="vb-expression">
                   {url(e.assetId) ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={url(e.assetId)!} alt={e.expression} className="w-full rounded" />
+                    <ZoomImage
+                      src={url(e.assetId)!}
+                      alt={e.expression}
+                      wrapperClassName="block w-full"
+                      className="w-full rounded"
+                      caption={`${character.name} · ${e.expression}`}
+                    />
                   ) : null}
                   <figcaption>{e.expression}</figcaption>
                   <ActionForm action={clearVisualBibleDesignation} successMessage="Removed">
@@ -309,12 +315,13 @@ export function VisualBiblePanel(props: {
             {cutoutRef && url(cutoutRef.assetId) ? (
               <div className="flex items-center gap-2">
                 <div className="w-20 rounded bg-[length:12px_12px] bg-[conic-gradient(#ddd_25%,#fff_0_50%,#ddd_0_75%,#fff_0)]">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <ZoomImage
                     src={url(cutoutRef.assetId)!}
                     alt={`${character.name} cutout`}
+                    wrapperClassName="block w-full"
                     className="w-full"
-                    data-testid="vb-cutout-image"
+                    testId="vb-cutout-image"
+                    caption={`${character.name} · cutout`}
                   />
                 </div>
                 <ActionForm action={clearVisualBibleDesignation} successMessage="Cutout designation removed">

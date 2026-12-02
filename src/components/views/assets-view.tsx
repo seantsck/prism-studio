@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ActionForm } from "@/components/action-form";
 import { AudioPlayer } from "@/components/audio-player";
 import { Badge, Button, Empty, Field, PageHeader, Panel } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import { ASSET_FILTERS, filterAssets, isAssetFilter, type AssetFilterKey } from "@/domain/asset-library";
 import { findAssetUsage, indexAssetUsage } from "@/domain/asset-usage";
 import { formatSeconds } from "@/domain/duration";
@@ -23,8 +24,15 @@ function Preview({ asset, data }: { asset: Asset; data: ProjectData }) {
       </div>
     );
   if (asset.type === "image" || asset.type === "reference")
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={src} alt={asset.name} className="max-h-72 w-full bg-bg object-contain" />;
+    return (
+      <ZoomImage
+        src={src}
+        alt={asset.name}
+        wrapperClassName="block w-full"
+        className="max-h-72 w-full bg-bg object-contain"
+        caption={asset.name}
+      />
+    );
   if (asset.type === "audio") {
     const take = data.takes.find((t) => t.audioAssetId === asset.id);
     return (

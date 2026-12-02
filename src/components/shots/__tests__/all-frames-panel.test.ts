@@ -364,3 +364,62 @@ describe("pictures for every shot: a part that looks to be on the wrong side", (
     expect(said(page, "all-frames-unsure")).toMatch(/^2 of these 3 pictures have Teammate in them/);
   });
 });
+
+describe("pictures for every shot: a shot's tile", () => {
+  const PREVIEW = "/api/assets/11111111-1111-4111-8111-111111111111/preview";
+  const page = html(
+    state({
+      scenes: [
+        {
+          id: "s1",
+          number: "1",
+          heading: "INT. GYM - DAY",
+          outdoors: false,
+          shots: [
+            shot("1A", { picture: { url: PREVIEW } }),
+            shot("1B", { picture: { url: PREVIEW }, outdated: true }),
+            shot("1C"),
+          ],
+        },
+      ],
+    }),
+  );
+  /** A tile's own markup: from its opening tag to the next tile (or the end of the page). */
+  const tile = (code: string) => {
+    const parts = page.split('data-testid="all-frames-shot"');
+    const part = parts.find((x) => x.startsWith(` data-shot="${code}"`));
+    if (!part) throw new Error(`no tile for ${code}`);
+    return part;
+  };
+
+  it("a finished picture opens large where it is, and the name under it opens the shot", () => {
+    const made = tile("1A");
+    // the tile is no longer one link: its picture is a button that opens it large, drawn from the small preview
+    expect(page.match(/<([a-z]+)[^>]*data-testid="all-frames-shot"/)![1]).toBe("div");
+    expect(made).toContain('data-testid="zoom-open"');
+    expect(made).toMatch(
+      new RegExp(`<img[^>]*src="${PREVIEW}"[^>]*loading="lazy"[^>]*data-testid="all-frames-picture"`),
+    );
+    // the button is closed before the tile's one link begins: a click on the picture never opens the shot
+    expect(made.indexOf("</button>")).toBeGreaterThan(-1);
+    expect(made.indexOf("</button>")).toBeLessThan(made.indexOf("<a "));
+    expect(made.match(/<a /g)).toHaveLength(1);
+    expect(made).toMatch(
+      /<a [^>]*href="\/projects\/p\/episodes\/ep-1\/shots\/shot-1A"[^>]*data-testid="all-frames-shot-link"/,
+    );
+    expect(said(page, "all-frames-shot-link")).toBe("1A Shot 1A");
+  });
+
+  it("says so under a picture that is out of date", () => {
+    const old = tile("1B");
+    expect(old).toContain('data-outdated="true"');
+    expect(old).toContain('data-testid="zoom-open"');
+    expect(old).toMatch(/data-testid="all-frames-shot-link"[^>]*>.*1B.*Shot 1B.*out of date/s);
+  });
+
+  it("a shot without a picture opens the shot from its box and from its name: there is nothing to enlarge", () => {
+    const none = tile("1C");
+    expect(none).not.toContain('data-testid="zoom-open"');
+    expect(none.match(/<a [^>]*href="\/projects\/p\/episodes\/ep-1\/shots\/shot-1C"/g)).toHaveLength(2);
+  });
+});

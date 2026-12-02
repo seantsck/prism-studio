@@ -5,6 +5,7 @@ import { ActionForm } from "@/components/action-form";
 import { MakingProgress } from "@/components/images/making-progress";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { Button } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import type { LocationSetViewId } from "@/domain/location-set";
 import { priceText } from "@/domain/pricing/user-price";
 import {
@@ -114,7 +115,7 @@ export function LocationSetPanel({
   useEffect(() => {
     if (viewsSeen.current === views) return;
     viewsSeen.current = views;
-     
+
     setStarting(null);
   }, [views]);
   const setWaiting = useCallback(
@@ -319,11 +320,12 @@ export function LocationSetPanel({
                   compact
                 />
               ) : v.picture?.url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+                <ZoomImage
                   src={v.picture.url}
                   alt={`${name}: ${v.label}`}
-                  className="aspect-video w-full rounded-[3px] border border-line object-cover"
+                  wrapperClassName="block w-full"
+                  className="aspect-video w-full rounded-[3px] border border-line object-cover hover:border-accent/60"
+                  caption={`${name} · ${v.label}`}
                 />
               ) : (
                 <div className="flex aspect-video items-center justify-center rounded-[3px] border border-dashed border-line2 px-2 text-center text-[11.5px] text-muted">
@@ -376,11 +378,12 @@ export function LocationSetPanel({
             {made.map((m) => (
               <li key={m.assetId} className="w-44 space-y-1" data-testid="location-set-made-picture">
                 {m.url ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
+                  <ZoomImage
                     src={m.url}
                     alt={`${name}: ${m.what}`}
-                    className="aspect-video w-full rounded-[3px] border border-line object-cover"
+                    wrapperClassName="block w-full"
+                    className="aspect-video w-full rounded-[3px] border border-line object-cover hover:border-accent/60"
+                    caption={`${name} · ${m.what}`}
                   />
                 ) : null}
                 <div className="text-[11px] text-muted">{m.what}</div>

@@ -2,6 +2,7 @@ import { locationPlan, locationSetSlots } from "@/domain/location-set";
 import Link from "next/link";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Button, Field, Panel } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import { LOCATION_VIEW_KIND_LABEL } from "@/domain/location-view";
 import { LOCATION_VISUAL_ROLE_LABEL, locationBibleReadiness } from "@/domain/location-visual-bible";
 import type { ProjectData } from "@/domain/schemas";
@@ -35,7 +36,8 @@ export function LocationVisualBiblePanel(props: {
   const four = plan
     .map((v) => ({
       key: v.id === "main" ? "canonical" : v.id.replace(/[^a-z0-9]+/gi, "-"),
-      label: v.id === "main" ? "Main view (canonical appearance)" : `${v.label}${v.needed ? "" : " (optional)"}`,
+      label:
+        v.id === "main" ? "Main view (canonical appearance)" : `${v.label}${v.needed ? "" : " (optional)"}`,
       assetId:
         slots[v.id] ??
         (v.id === "reverse" ? (full.views.find((x) => x.view.kind === "reverse")?.assetId ?? null) : null),
@@ -90,12 +92,13 @@ export function LocationVisualBiblePanel(props: {
       >
         <figure>
           {url(vb.canonicalAssetId) ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <ZoomImage
               src={url(vb.canonicalAssetId)!}
               alt={`${location.name} canonical appearance`}
+              wrapperClassName="block w-full"
               className="w-full rounded"
-              data-testid="lvb-canonical-image"
+              testId="lvb-canonical-image"
+              caption={`${location.name} · main picture`}
             />
           ) : (
             <div className="flex aspect-video items-center justify-center rounded border border-dashed border-line text-xs text-muted">
@@ -173,8 +176,13 @@ export function LocationVisualBiblePanel(props: {
                 {vb.views.map(({ view }) => (
                   <li key={view.id} className="w-28 text-[11px]" data-testid="lvb-view">
                     {url(view.assetId) ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={url(view.assetId)!} alt={view.name} className="w-full rounded" />
+                      <ZoomImage
+                        src={url(view.assetId)!}
+                        alt={view.name}
+                        wrapperClassName="block w-full"
+                        className="w-full rounded"
+                        caption={`${location.name} · ${view.name}`}
+                      />
                     ) : null}
                     <div>{view.name}</div>
                     <div className="text-muted">{LOCATION_VIEW_KIND_LABEL[view.kind]}</div>
@@ -194,8 +202,13 @@ export function LocationVisualBiblePanel(props: {
                   data-testid={`lvb-entry-${e.role}`}
                 >
                   {url(e.assetId) ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={url(e.assetId)!} alt={e.label || e.role} className="w-full rounded" />
+                    <ZoomImage
+                      src={url(e.assetId)!}
+                      alt={e.label || e.role}
+                      wrapperClassName="block w-full"
+                      className="w-full rounded"
+                      caption={`${location.name} · ${LOCATION_VISUAL_ROLE_LABEL[e.role]}${e.label ? ` · ${e.label}` : ""}`}
+                    />
                   ) : null}
                   <div>
                     {LOCATION_VISUAL_ROLE_LABEL[e.role]}

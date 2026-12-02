@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Button, Kbd } from "@/components/ui";
+import { ZoomImage } from "@/components/zoom-image";
 import { describeDims, type FrozenProviderRequest } from "./output-dims";
 import {
   NEGATIVE_LABELS,
@@ -616,13 +617,14 @@ function CandidateCard({
 
       {still ? (
         c.imageUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
+          <ZoomImage
             src={c.imageUrl}
             alt={`Candidate ${c.label} (${c.modelLabel})`}
             loading="lazy"
+            wrapperClassName="block w-full"
             className="max-h-[70vh] w-full border border-line bg-black object-contain"
-            data-testid="candidate-image"
+            testId="candidate-image"
+            caption={`Candidate ${c.label} · ${c.modelLabel}`}
           />
         ) : (
           <div className="flex aspect-video items-center justify-center border border-dashed border-line2 text-[11.5px] text-muted">
