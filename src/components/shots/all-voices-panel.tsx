@@ -410,7 +410,7 @@ function SpeakerRow({
             className="size-14 border border-line object-cover object-top"
             wrapperClassName="block shrink-0"
             caption={s.name}
-            data-testid="all-voices-picture"
+            testId="all-voices-picture"
           />
         ) : (
           <Link
