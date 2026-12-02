@@ -1,0 +1,242 @@
+import "server-only";
+import { buildShotContext } from "@/domain/context";
+import { clipLengthFor, spokenLength, type ClipLength } from "@/domain/clip-length";
+import { animationFreshness } from "@/domain/generation/animation";
+import { isOffered } from "@/domain/generation/models/offered";
+import { offersTestModels } from "@/domain/generation/reference-studio";
+import { isAnimationAttempt } from "@/domain/generation/schemas";
+import { productionFrameFreshness } from "@/domain/production-frame";
+import { selectedTake } from "@/domain/duration";
+import type { Episode, GenerationAttempt, ProjectData, Shot } from "@/domain/schemas";
+import { episodeShots } from "@/domain/shot-ready";
+import { MOCK_FAILURE_SIMULATION_MODELS } from "@/generation/providers/mock";
+import { shotPath } from "@/lib/paths";
+import { previewUrl } from "@/lib/utils";
+import { getCandidateRepo } from "./candidates";
+import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
+
+/**
+ * CLIPS FOR EVERY SHOT (docs/film-every-shot.md), the read side and the step that puts a finished clip to use.
+ *
+ * A clip is the Shot's picture brought to life (`animate_production_frame`: the picture is its exact first frame).
+ * It is as long as the Shot (`clipLengthFor`). A finished clip from this box becomes the Shot's clip (its approved
+ * animation attempt) when the Shot has none; a clip chosen by hand is never replaced.
+ */
+export const EPISODE_CLIPS_PURPOSE = "Made with the clips of every shot of the episode.";
+
+/** The video engines a clip can be made with: image to video, offered and available (test engines where shown). */
+export function shotClipEngines() {
+  const registry = getRegistry();
+  const video = registry
+    .models()
+    .filter(
+      (m) =>
+        m.capabilities.video &&
+        m.capabilities.modalities.includes("image_to_video") &&
+        isOffered(m.provider, m.modelId) &&
+        !MOCK_FAILURE_SIMULATION_MODELS.includes(m.modelId) &&
+        registry.availabilityOf(m).available,
+    );
+  const tests = offersTestModels(
+    video.map((m) => ({ test: m.kind === "mock", available: true })),
+    getGenerationConfig().mock.showBesideRealModels === true,
+  );
+  return video
+    .filter((m) => m.kind !== "mock" || tests)
+    .map((m) => ({
+      value: `${m.provider}/${m.modelId}`,
+      label: m.displayName,
+      paid: registry.billsMoney(m),
+      test: m.kind === "mock",
+      caps: m.capabilities.video!,
+    }));
+}
+
+/** The Shot's clip tries, newest first. */
+export const clipTries = (data: ProjectData, shotId: string): GenerationAttempt[] =>
+  data.attempts
+    .filter((a) => a.shotId === shotId && isAnimationAttempt(a))
+    .sort((a, b) => b.attemptNumber - a.attemptNumber);
+
+const inFlight = (a: GenerationAttempt) => a.status === "queued" || a.status === "running";
+
+/** Whether each of the Shot's lines has a recorded take (a Shot with none has nothing to record). */
+export function linesRecorded(data: ProjectData, shot: Shot): boolean {
+  return shot.audio.dialogueLineIds.every((id) => !!selectedTake(data.takes, id)?.durationMs);
+}
+
+/** The creator's sign-off a clip needs: continuity, and the performance of a Shot with lines. */
+export const approvedForFilming = (s: Shot) =>
+  s.approval.continuityApproved && (s.audio.dialogueLineIds.length === 0 || s.approval.performanceApproved);
+
+/** The Shot's clip length with each engine. */
+export function clipLengths(
+  data: ProjectData,
+  shot: Shot,
+  engines: ReadonlyArray<{ value: string; caps: Parameters<typeof clipLengthFor>[2] }>,
+): Record<string, ClipLength | null> {
+  const spoken = spokenLength(shot, data.dialogueLines, data.takes);
+  return Object.fromEntries(engines.map((e) => [e.value, clipLengthFor(shot, spoken, e.caps)]));
+}
+
+export interface ClipShot {
+  id: string;
+  code: string;
+  title: string;
+  href: string;
+  pictureUrl: string | null;
+  /** the Shot's clip (its approved animation), playable */
+  clip: { attemptId: string; url: string | null; outOfDate: boolean } | null;
+  making: boolean;
+  /** a clip finished a moment ago and is being put in place (the page keeps refreshing) */
+  finishing: boolean;
+  failed: string | null;
+  /** why it cannot be filmed now (no picture, picture out of date) */
+  problem: string | null;
+  hasLines: boolean;
+  /** every line of it is recorded (a clip needs a take for each line) */
+  recorded: boolean;
+  /** the creator approved it for filming (continuity; and the performance, when it has lines) */
+  approved: boolean;
+  lengths: Record<string, ClipLength | null>;
+}
+
+export interface EpisodeClipsState {
+  scenes: Array<{ id: string; number: string; heading: string; shots: ClipShot[] }>;
+  engines: Array<{ value: string; label: string; paid: boolean; test: boolean }>;
+  suggested: string;
+  atOnce: number;
+  activeInProject: number;
+}
+
+const FINISHING_MS = 10 * 60_000;
+
+export async function episodeClipsState(data: ProjectData, episode: Episode): Promise<EpisodeClipsState> {
+  const generation = await getGenerationRepo({ startInlineWorker: false });
+  const active = await generation.listActiveProjectJobs(data.project.id);
+  const jobs = new Set(active.map((j) => j.attemptId));
+  const engines = shotClipEngines();
+  const assets = new Map(data.assets.map((a) => [a.id, a]));
+  const frames = new Map((data.productionFrames ?? []).map((f) => [f.id, f]));
+  const chosen = new Map((data.productionFrameSelections ?? []).map((x) => [x.shotId, x.productionFrameId]));
+  const recent = new Date(Date.now() - FINISHING_MS).toISOString();
+  const scenes = data.scenes.filter((s) => s.episodeId === episode.id).sort((a, b) => a.order - b.order);
+  const shots = episodeShots(data, episode.id);
+  // the engine the Episode's clips were made with, newest first; else the cheapest paid one offered; else the first
+  const used = data.attempts
+    .filter((a) => isAnimationAttempt(a) && shots.some((s) => s.id === a.shotId) && a.status === "succeeded")
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((a) => `${a.provider}/${a.model}`)
+    .find((v) => engines.some((e) => e.value === v));
+  const suggested = used ?? engines.find((e) => e.paid && !e.test)?.value ?? engines[0]?.value ?? "";
+
+  const rowOf = (shot: Shot): ClipShot => {
+    const ctx = buildShotContext(data, shot.id);
+    const tries = clipTries(data, shot.id);
+    const newest = tries[0] ?? null;
+    const approved = tries.find((a) => a.approved) ?? null;
+    const frame = frames.get(chosen.get(shot.id) ?? "");
+    const pictureCurrent =
+      !!ctx.selectedProductionFrame &&
+      productionFrameFreshness(ctx, ctx.selectedProductionFrame).status !== "stale";
+    return {
+      id: shot.id,
+      code: shot.shotCode,
+      title: shot.title,
+      href: shotPath(data.project.slug, episode.slug, shot.id),
+      pictureUrl: previewUrl(assets.get(frame?.assetId ?? "")),
+      clip: approved
+        ? {
+            attemptId: approved.id,
+            url: approved.outputAssetId ? `/api/assets/${approved.outputAssetId}` : null,
+            outOfDate: animationFreshness(ctx, approved).status !== "fresh",
+          }
+        : null,
+      making: tries.some((a) => jobs.has(a.id) || inFlight(a)),
+      finishing: !approved && !!newest && newest.status === "succeeded" && newest.createdAt >= recent,
+      failed:
+        newest && !approved && (newest.status === "failed" || newest.status === "cancelled")
+          ? "The last try did not finish."
+          : null,
+      problem: !ctx.selectedProductionFrame
+        ? "It has no picture yet."
+        : !pictureCurrent
+          ? "Its picture is out of date: make it again first."
+          : null,
+      hasLines: shot.audio.dialogueLineIds.length > 0,
+      recorded: linesRecorded(data, shot),
+      approved: approvedForFilming(shot),
+      lengths: clipLengths(data, shot, engines),
+    };
+  };
+
+  return {
+    scenes: scenes
+      .map((scene) => ({
+        id: scene.id,
+        number: scene.sceneNumber,
+        heading: scene.slugline,
+        shots: shots.filter((s) => s.sceneId === scene.id).map(rowOf),
+      }))
+      .filter((s) => s.shots.length > 0),
+    engines: engines.map((e) => ({ value: e.value, label: e.label, paid: e.paid, test: e.test })),
+    suggested,
+    atOnce: getGenerationConfig().limits.maxActivePerProject,
+    activeInProject: active.length,
+  };
+}
+
+export async function episodeClipsStateOrNull(data: ProjectData, episode: Episode) {
+  try {
+    return await episodeClipsState(data, episode);
+  } catch (err) {
+    console.error("[episode-clips] the clips box could not be read", { episodeId: episode.id, err });
+    return null;
+  }
+}
+
+/**
+ * A finished clip made by this box becomes the Shot's clip when the Shot has none (the same approval "Use as Shot
+ * Clip" makes, recorded on its set). Only the Shot's newest try, only when nothing of the Shot is being made, and only
+ * when it is still made from the Shot as it stands. Returns the project read again when anything changed.
+ */
+export async function autoUseShotClips(data: ProjectData, episodeId: string): Promise<ProjectData> {
+  const todo: Array<{ attemptId: string }> = [];
+  for (const shot of episodeShots(data, episodeId)) {
+    const tries = clipTries(data, shot.id);
+    if (tries.some((a) => a.approved) || tries.some(inFlight)) continue;
+    const newest = tries[0];
+    if (!newest || newest.status !== "succeeded" || !newest.outputAssetId) continue;
+    if (animationFreshness(buildShotContext(data, shot.id), newest).status !== "fresh") continue;
+    todo.push({ attemptId: newest.id });
+  }
+  if (!todo.length) return data;
+  const generation = await getGenerationRepo({ startInlineWorker: false });
+  const candidates = await getCandidateRepo({ startInlineWorker: false });
+  let used = 0;
+  for (const t of todo) {
+    try {
+      const made = await candidates.findSetForAttempt(t.attemptId);
+      if (made?.set.purpose !== EPISODE_CLIPS_PURPOSE) continue;
+      // read again just before writing: a clip chosen meanwhile is never replaced
+      const view = await generation.getAttemptView(t.attemptId);
+      if (!view || view.attempt.approved) continue;
+      const now = new Date().toISOString();
+      await generation.reviewAttempt(t.attemptId, {
+        status: "approved",
+        categories: [],
+        reason: "",
+        notes: view.attempt.notes,
+        now,
+      });
+      // made automatically, not by a person
+      await candidates.recordPromotion(made.set.id, t.attemptId, null, now);
+      used++;
+    } catch (err) {
+      console.error("[episode-clips] a finished clip could not be used", { attemptId: t.attemptId, err });
+    }
+  }
+  if (!used) return data;
+  const { requireProjectFresh } = await import("./repo");
+  return requireProjectFresh(data.project.slug);
+}

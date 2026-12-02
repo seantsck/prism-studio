@@ -1,0 +1,496 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRepository } from "@/data/memory-repository";
+import { GenerationSubmitError } from "@/data/generation-repository";
+import { isProductionFrameAttempt } from "@/domain/generation/schemas";
+import { userPrice } from "@/domain/pricing/user-price";
+import type { Asset, Character, ProjectData, Shot } from "@/domain/schemas";
+import { INDOOR_WEATHER, STILL_CAMERA } from "@/domain/shot-ready";
+import { planCandidateSet, submitCandidateSet } from "@/generation/candidate-set";
+import { readGenerationConfig } from "@/generation/config";
+import { createRegistry } from "@/generation/registry";
+import { LocalDiskSink } from "@/generation/sink";
+import { GenerationWorker } from "@/generation/worker";
+
+/**
+ * Clips for every shot (docs/film-every-shot.md) through the REAL actions, queue and worker, with the FREE test image
+ * and video models. Runway is also listed, as a PAID worker-backed engine with NO key anywhere: the web prices and
+ * queues it, and nothing in this file can reach a provider.
+ */
+vi.setConfig({ testTimeout: 90_000 });
+const world = vi.hoisted(() => ({
+  repo: null as unknown,
+  env: {
+    NODE_ENV: "test",
+    PRISM_STUDIO_MOCK_STAGE_DELAY_MS: "0",
+    PRISM_STUDIO_ENABLE_MOCK_PROVIDER: "1",
+    PRISM_STUDIO_GENERATION_PROVIDERS: "mock,openai-image,runway",
+    PRISM_STUDIO_WORKER_BACKED_PROVIDERS: "openai-image,runway",
+    PRISM_STUDIO_ALLOW_PAID_GENERATION: "true",
+    PRISM_STUDIO_MAX_GENERATION_USD: "2",
+    PRISM_STUDIO_MAX_CANDIDATE_SET_USD: "2",
+    PRISM_STUDIO_SHOW_TEST_MODELS: "1",
+    PRISM_STUDIO_GENERATION_MAX_SUBMITS_PER_MINUTE: "200",
+  } as Record<string, string>,
+}));
+vi.mock("server-only", () => ({}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("next/navigation", () => ({ redirect: vi.fn(), notFound: vi.fn() }));
+vi.mock("@/server/auth", () => ({ requireUser: async () => ({ kind: "memory", id: "tester" }) }));
+vi.mock("@/server/repo", async () => {
+  const { UserFacingError } = await import("@/server/action-result");
+  return {
+    getRepo: async () => world.repo,
+    requireProjectFresh: async (slug: string) => {
+      const r = world.repo as MemoryRepository;
+      const data = await r.loadProject(slug);
+      if (!data) throw new UserFacingError("That project no longer exists.");
+      const pf = await r.productionFrames.listForProject(data.project.id);
+      return { ...data, productionFrames: pf.frames, productionFrameSelections: pf.selections };
+    },
+  };
+});
+vi.mock("@/server/generation", async () => {
+  const { readGenerationConfig: read } = await import("@/generation/config");
+  const { createRegistry: create } = await import("@/generation/registry");
+  return {
+    getGenerationRepo: async () => (world.repo as MemoryRepository).generation,
+    getGenerationConfig: () => read(world.env),
+    getRegistry: () => create(world.env, read(world.env)),
+  };
+});
+vi.mock("@/server/candidates", () => ({
+  getCandidateRepo: async () => (world.repo as MemoryRepository).candidates,
+}));
+vi.mock("@/server/production-frames", () => ({
+  getProductionFrameRepo: async () => (world.repo as MemoryRepository).productionFrames,
+}));
+vi.mock("@/server/media-qa", () => ({
+  getMediaQaRepo: async () => (world.repo as MemoryRepository).mediaQa,
+}));
+vi.mock("@/server/storage", () => ({
+  getUploadStorage: async () => null,
+  storageForAsset: async () => null,
+  checksum: (b: Uint8Array) => createHash("sha256").update(b).digest("hex"),
+}));
+
+import { makeEpisodeFrames, readyEpisodeScene, type EpisodeFramesResult } from "../episode-frame-actions";
+import { autoUseShotPictures, episodeFramesState } from "../episode-frames";
+import {
+  approveForFilming,
+  filmShots,
+  quoteClips,
+  type ClipsQuote,
+  type FilmResult,
+} from "../episode-clip-actions";
+import { autoUseShotClips, episodeClipsState } from "../episode-clips";
+import { isAnimationAttempt } from "@/domain/generation/schemas";
+import { SILENT_MS } from "@/domain/clip-length";
+import { buildShotContext } from "@/domain/context";
+import { productionFrameFreshness } from "@/domain/production-frame";
+import { animationFreshness } from "@/domain/generation/animation";
+
+const SLUG = "ojousama";
+const FREE = "mock/mock-image-1";
+const VIDEO = "mock/mock-video-1";
+const PAID_VIDEO = "runway/gen4_turbo";
+const sinkRoot = mkdtempSync(path.join(tmpdir(), "prism-episode-frames-"));
+afterAll(() => rmSync(sinkRoot, { recursive: true, force: true }));
+
+let repo: MemoryRepository;
+let fetchSpy: ReturnType<typeof vi.spyOn>;
+let t = Date.now();
+
+const form = (fields: Record<string, string>) => {
+  const f = new FormData();
+  for (const [k, v] of Object.entries({ projectSlug: SLUG, ...fields })) f.set(k, v);
+  return f;
+};
+/** The project as a page reads it: with the Shots' pictures attached. */
+const load = async (): Promise<ProjectData> => {
+  const data = (await repo.loadProject(SLUG))!;
+  const pf = await repo.productionFrames.listForProject(data.project.id);
+  return { ...data, productionFrames: pf.frames, productionFrameSelections: pf.selections };
+};
+const episodeOf = (data: ProjectData) => data.episodes[0]!;
+/** What the Shots page shows: finished pictures are put to use first, as the page does. */
+const page = async () => {
+  const ep = episodeOf(await load()).id;
+  const data = await autoUseShotClips(await autoUseShotPictures(await load(), ep), ep);
+  return { data, state: await episodeFramesState(data, episodeOf(data)) };
+};
+const shotsOf = (s: Awaited<ReturnType<typeof page>>["state"]) => s.scenes.flatMap((x) => x.shots);
+const byCode = (data: ProjectData, code: string) => data.shots.find((s) => s.shotCode === code)!;
+/** The tries at a picture (the seed also holds three hand-logged attempts of an older kind, which are not). */
+const pictures = (data: ProjectData) => data.attempts.filter(isProductionFrameAttempt);
+
+/** The free test model only: the paid one has no key and is never executed here. */
+async function work(ticks = 8) {
+  const env = {
+    ...world.env,
+    PRISM_STUDIO_GENERATION_PROVIDERS: "mock",
+    PRISM_STUDIO_WORKER_BACKED_PROVIDERS: "",
+  };
+  const config = readGenerationConfig(env);
+  const worker = new GenerationWorker({
+    store: repo.generation,
+    registry: createRegistry(env, config),
+    sink: new LocalDiskSink(sinkRoot),
+    config,
+    logger: { info() {}, warn() {}, error() {} },
+    clock: () => new Date(t),
+  });
+  for (let i = 0; i < ticks; i++) {
+    await worker.tick(5);
+    t += 2000;
+  }
+}
+
+/** Every Scene's part of the details step, in order, as the page sends them. */
+async function getReady(weather = "") {
+  const { data, state } = await page();
+  const ids = state.details.sceneIds;
+  for (const [i, sceneId] of ids.entries())
+    expect(
+      await readyEpisodeScene(
+        form({
+          episodeId: episodeOf(data).id,
+          sceneId,
+          weather,
+          last: i === ids.length - 1 ? "1" : "",
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+  return ids.length;
+}
+
+const make = async (model: string, shotIds: string[]) =>
+  (await makeEpisodeFrames(
+    form({ episodeId: episodeOf(await load()).id, model, shotIds: shotIds.join(",") }),
+  )) as Extract<EpisodeFramesResult, { ok: true }>;
+
+/** Every Shot gets its first picture, with the free engine, as Pictures for every shot makes them. */
+async function pictureEveryShot() {
+  await getReady();
+  let waiting = (await load()).shots.map((s) => s.id);
+  for (let round = 0; round < 10 && waiting.length; round++) {
+    waiting = (await make(FREE, waiting)).waiting;
+    await work();
+  }
+  const { data } = await page();
+  expect(data.productionFrameSelections).toHaveLength(data.shots.length);
+  return data;
+}
+
+const clipsForm = async (model: string, extra: Record<string, string> = {}) =>
+  form({ episodeId: episodeOf(await load()).id, model, ...extra });
+const quote = async (model: string, extra: Record<string, string> = {}) =>
+  (await quoteClips(await clipsForm(model, extra))) as Extract<ClipsQuote, { ok: true }> & { error?: string };
+const film = async (model: string, extra: Record<string, string> = {}) =>
+  (await filmShots(await clipsForm(model, extra))) as Extract<FilmResult, { ok: true }> & { error?: string };
+const clipsOf = (data: ProjectData) => data.attempts.filter((a) => isAnimationAttempt(a));
+const hasLines = (s: Shot) => s.audio.dialogueLineIds.length > 0;
+/** every line of the Shot has a recorded take (the seed records some, not all) */
+const recorded = (data: ProjectData, s: Shot) =>
+  s.audio.dialogueLineIds.every(
+    (id) => !!data.takes.find((t) => t.dialogueLineId === id && t.selected && !t.archived)?.durationMs,
+  );
+/** how long the Shot's recorded lines take (the Shot's own timing rule) */
+const spokenMs = (data: ProjectData, s: Shot) => {
+  const takes = s.audio.dialogueLineIds.map(
+    (id) => data.takes.find((t) => t.dialogueLineId === id && t.selected && !t.archived)!.durationMs!,
+  );
+  return (
+    s.audio.preRollMs +
+    takes.reduce((a, b) => a + b, 0) +
+    (takes.length - 1) * s.audio.interLineGapMs +
+    s.audio.postRollMs
+  );
+};
+
+const approve = async (extra: Record<string, string> = {}) =>
+  approveForFilming(form({ episodeId: episodeOf(await load()).id, ...extra }));
+
+/** Films the shots asked for as the page does: what waits is sent again as slots free up. */
+async function filmAll(model: string, extra: Record<string, string> = {}) {
+  const first = await film(model, extra);
+  let waiting = first.waiting;
+  for (let round = 0; round < 40 && waiting.length; round++) {
+    await work();
+    waiting = (await film(model, { ...extra, shotIds: waiting.join(",") })).waiting;
+  }
+  await work();
+  return first;
+}
+
+beforeEach(async () => {
+  repo = new MemoryRepository();
+  world.repo = repo;
+  fetchSpy = vi.spyOn(globalThis, "fetch");
+  // the seed's Shots as a plan from the script leaves them (and 16:9, the shape the test engine draws)
+  const data = (await repo.loadProject(SLUG))!;
+  const at = new Date(Date.now() - 60_000).toISOString();
+  await repo.upsertMany(
+    data.project.id,
+    "shots",
+    data.shots.map((s): Shot => ({
+      ...s,
+      status: "draft",
+      composition: { ...s.composition, aspectRatio: "16:9", movement: "" },
+      spatial: { ...s.spatial, subjectBlocking: "", marks: [] },
+      continuity: { ...s.continuity, previousShotId: null, weather: "" },
+      // as on the hosted project: no length set yet, nothing approved
+      targetDurationMs: null,
+      approval: { storyboardApproved: false, performanceApproved: false, continuityApproved: false },
+      durationMode: "manual",
+      updatedAt: at,
+    })),
+  );
+});
+afterEach(() => {
+  expect(fetchSpy).not.toHaveBeenCalled(); // no provider is ever reached
+  fetchSpy.mockRestore();
+});
+
+describe("clips for every shot", () => {
+  it("films the shots: each takes its clip's length, its picture is the first frame, and the clip becomes the shot's clip", async () => {
+    const data = await pictureEveryShot();
+    const silent = data.shots.filter((s) => !hasLines(s));
+    const voiced = data.shots.filter((s) => hasLines(s) && recorded(data, s));
+    const speaking = data.shots.filter((s) => hasLines(s) && !recorded(data, s));
+    expect([silent.length, voiced.length, speaking.length].every((n) => n > 0)).toBe(true);
+
+    // the box: every shot, with its picture and its clip length for each engine
+    const state = await episodeClipsState(data, episodeOf(data));
+    expect(state.engines.map((e) => e.value)).toEqual(expect.arrayContaining([VIDEO, PAID_VIDEO]));
+    const rows = state.scenes.flatMap((s) => s.shots);
+    expect(rows).toHaveLength(data.shots.length);
+    const silentRow = rows.find((r) => r.id === silent[0]!.id)!;
+    expect(silentRow.lengths[VIDEO]).toEqual({ ms: SILENT_MS, source: "silent", tooLong: false });
+    expect(rows.find((r) => r.id === speaking[0]!.id)).toMatchObject({
+      hasLines: true,
+      recorded: false,
+      approved: false,
+    });
+    expect(rows.find((r) => r.id === speaking[0]!.id)!.lengths[VIDEO]!.source).toBe("estimated");
+
+    // nothing is filmed before the creator approves the shots (a clip is a shot's finished output)
+    const before = await quote(VIDEO);
+    expect(before).toMatchObject({
+      ok: true,
+      shots: [],
+      skipped: [],
+      unrecorded: speaking.length,
+      unapproved: silent.length + voiced.length,
+    });
+    expect(await film(VIDEO)).toMatchObject({ ok: true, started: [], message: "Nothing to film." });
+    expect(await approve()).toMatchObject({
+      ok: true,
+      message: `Approved ${silent.length + voiced.length} shots for filming.`,
+    });
+    const approvedNow = await load();
+    for (const shot of [...silent, ...voiced]) {
+      const a = approvedNow.shots.find((x) => x.id === shot.id)!.approval;
+      expect([a.continuityApproved, a.performanceApproved]).toEqual([true, hasLines(shot)]);
+    }
+    // a shot whose lines are not recorded is not approved: it waits for its voices
+    for (const shot of speaking)
+      expect(approvedNow.shots.find((x) => x.id === shot.id)!.approval.continuityApproved).toBe(false);
+
+    const q = await quote(VIDEO);
+    expect(q).toMatchObject({ ok: true, skipped: [], unrecorded: speaking.length, unapproved: 0 });
+    expect(q.shots.map((s) => s.id).sort()).toEqual([...silent, ...voiced].map((s) => s.id).sort());
+    for (const s of q.shots) {
+      expect([s.usd, s.checks]).toEqual([0, []]);
+      const shot = data.shots.find((x) => x.id === s.id)!;
+      if (!hasLines(shot)) expect([s.ms, s.source]).toEqual([SILENT_MS, "silent"]);
+      else {
+        // as long as its recorded lines, rounded up to a whole second
+        const need = spokenMs(data, shot);
+        expect(s.source).toBe("voices");
+        expect(s.ms % 1000).toBe(0);
+        expect(s.ms).toBeGreaterThanOrEqual(need);
+        expect(s.ms - need).toBeLessThan(1000);
+      }
+    }
+    // nothing is started or changed by a price
+    expect(clipsOf(await load())).toHaveLength(0);
+    expect((await load()).shots.every((s) => s.targetDurationMs == null)).toBe(true);
+
+    const r = await filmAll(VIDEO);
+    expect(r.started.length).toBeGreaterThan(0);
+    const after = (await page()).data;
+    for (const shot of [...silent, ...voiced]) {
+      const s = after.shots.find((x) => x.id === shot.id)!;
+      expect([s.targetDurationMs, s.durationMode]).toEqual([
+        q.shots.find((x) => x.id === shot.id)!.ms,
+        "manual",
+      ]);
+      const clips = clipsOf(after).filter((a) => a.shotId === shot.id);
+      expect(clips).toHaveLength(1);
+      const clip = clips[0]!;
+      expect([clip.status, clip.approved]).toEqual(["succeeded", true]);
+      // its first frame is the shot's chosen picture, which is still current
+      const ctx = buildShotContext(after, shot.id);
+      expect(clip.request?.startFrameAssetId).toBe(ctx.selectedProductionFrame!.assetId);
+      expect(productionFrameFreshness(ctx, ctx.selectedProductionFrame).status).not.toBe("stale");
+      expect(ctx.selectedProductionFrame!.id).toBe(
+        data.productionFrameSelections!.find((x) => x.shotId === shot.id)!.productionFrameId,
+      );
+    }
+    // the shots with lines not recorded were not touched
+    for (const shot of speaking) {
+      expect(clipsOf(after).some((a) => a.shotId === shot.id)).toBe(false);
+      expect(after.shots.find((x) => x.id === shot.id)!.targetDurationMs).toBeNull();
+    }
+    const rowsAfter = (await episodeClipsState(after, episodeOf(after))).scenes.flatMap((s) => s.shots);
+    expect(rowsAfter.find((x) => x.id === silent[0]!.id)!.clip).toMatchObject({ outOfDate: false });
+    // filming again: the shots with a clip are not filmed twice
+    expect(await film(VIDEO)).toMatchObject({
+      ok: true,
+      started: [],
+      waiting: [],
+      message: "Nothing to film.",
+    });
+  });
+
+  it("a shot whose lines are not recorded waits for its voices; once recorded, it is filmed at their length", async () => {
+    const data = await pictureEveryShot();
+    const shot = data.shots.find((s) => hasLines(s) && !recorded(data, s))!;
+    await approve();
+    expect((await quote(VIDEO)).shots.some((s) => s.id === shot.id)).toBe(false);
+    // its lines are recorded (a take of 2.5 s for each)
+    const model = data.takes[0]!;
+    for (const lineId of shot.audio.dialogueLineIds)
+      await repo.upsert(data.project.id, "takes", {
+        ...model,
+        id: crypto.randomUUID(),
+        dialogueLineId: lineId,
+        durationMs: 2500,
+        selected: true,
+        archived: false,
+      });
+    const now = await load();
+    expect(recorded(now, shot)).toBe(true);
+    // ready, but not approved yet
+    expect((await quote(VIDEO)).unapproved).toBe(1);
+    await approve();
+    const q = await quote(VIDEO);
+    const row = q.shots.find((s) => s.id === shot.id)!;
+    const need = spokenMs(now, shot);
+    expect(row.source).toBe("voices");
+    expect(row.ms).toBe(Math.ceil(need / 1000) * 1000);
+    await filmAll(VIDEO);
+    const after = (await page()).data;
+    expect(after.shots.find((x) => x.id === shot.id)!.targetDurationMs).toBe(row.ms);
+    expect(clipsOf(after).filter((a) => a.shotId === shot.id && a.approved)).toHaveLength(1);
+  });
+
+  it("one scene at a time; a clip not made by this box is never made the shot's clip; a shot with no picture is said", async () => {
+    await getReady();
+    const data = await load();
+    const scene = data.scenes.find((s) => data.shots.some((x) => x.sceneId === s.id && !hasLines(x)))!;
+    const inScene = data.shots.filter((s) => s.sceneId === scene.id && (!hasLines(s) || recorded(data, s)));
+    // no pictures yet: every shot says why
+    const none = await quote(VIDEO, { sceneId: scene.id });
+    expect(none.shots).toEqual([]);
+    expect(none.skipped.map((x) => x.why).sort()).toEqual(
+      data.shots
+        .filter((s) => s.sceneId === scene.id)
+        .map((s) => `${s.shotCode}: it has no picture yet.`)
+        .sort(),
+    );
+    // pictures for that scene's shots only
+    let waiting = data.shots.filter((s) => s.sceneId === scene.id).map((s) => s.id);
+    for (let i = 0; i < 10 && waiting.length; i++) {
+      waiting = (await make(FREE, waiting)).waiting;
+      await work();
+    }
+    await page();
+    expect(await approve({ sceneId: scene.id })).toMatchObject({
+      message: `Approved ${inScene.length} shot${inScene.length === 1 ? "" : "s"} for filming.`,
+    });
+    // only that scene's shots were approved
+    expect(
+      (await load()).shots.filter((s) => s.sceneId !== scene.id).every((s) => !s.approval.continuityApproved),
+    ).toBe(true);
+    const q = await quote(VIDEO, { sceneId: scene.id });
+    expect(q.shots.map((s) => s.id).sort()).toEqual(inScene.map((s) => s.id).sort());
+    // a clip made on the shot's own page is a candidate there, never chosen by this box (made from the shot as it
+    // stands, so only where it was made from keeps it from being used)
+    const shot = inScene.find((s) => !hasLines(s))!;
+    const before = await load();
+    await repo.upsert(before.project.id, "shots", {
+      ...before.shots.find((s) => s.id === shot.id)!,
+      targetDurationMs: 5000,
+      durationMode: "manual",
+    });
+    const fresh = await load();
+    const out = await submitCandidateSet({
+      data: fresh,
+      shotId: shot.id,
+      registry: createRegistry(world.env, readGenerationConfig(world.env)),
+      config: readGenerationConfig(world.env),
+      generation: repo.generation,
+      candidates: repo.candidates,
+      selections: [{ provider: "mock", modelId: "mock-video-1" }],
+      acknowledgeAll: true,
+      confirmedTotalUsd: null,
+      title: "by hand",
+      purpose: "",
+      userId: null,
+      projectRevision: null,
+      generationPurpose: "animate_production_frame",
+    });
+    expect(out.submitted).toBe(1);
+    await work();
+    const after = (await page()).data;
+    expect(
+      clipsOf(after)
+        .filter((a) => a.shotId === shot.id)
+        .map((a) => [a.status, a.approved]),
+    ).toEqual([["succeeded", false]]);
+  });
+
+  it("a paid engine films only at the total the creator confirmed", async () => {
+    const data = await pictureEveryShot();
+    const scene = data.scenes.find((s) => data.shots.some((x) => x.sceneId === s.id && !hasLines(x)))!;
+    await approve({ sceneId: scene.id });
+    const q = await quote(PAID_VIDEO, { sceneId: scene.id });
+    expect(q.shots.length).toBeGreaterThan(0);
+    expect(q.shots.every((s) => s.ms === SILENT_MS)).toBe(true);
+    const total = q.shots.reduce((s, x) => s + x.usd, 0);
+    expect(total).toBeGreaterThan(0);
+    const price = q.shots.reduce((s, x) => s + userPrice(x.usd)!, 0);
+    expect(await film(PAID_VIDEO, { sceneId: scene.id })).toMatchObject({
+      ok: false,
+      error: `The price is now $${price.toFixed(2)}. Confirm again to film these shots. Nothing was started.`,
+    });
+    expect(
+      await film(PAID_VIDEO, { sceneId: scene.id, confirmedTotalUsd: (total - 0.01).toFixed(4) }),
+    ).toMatchObject({ ok: false });
+    // refused: nothing started and no length changed
+    expect(clipsOf(await load())).toHaveLength(0);
+    expect((await load()).shots.every((s) => s.targetDurationMs == null)).toBe(true);
+    // the test project stores no reference pictures: a paid clip lists that as a check, confirmed on its own
+    expect(q.shots.every((s) => s.checks.length > 0)).toBe(true);
+    expect(q.shots[0]!.checks[0]).toMatch(/^No stored reference image for /);
+    expect(await film(PAID_VIDEO, { sceneId: scene.id, confirmedTotalUsd: total.toFixed(4) })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^Confirm the checks before spending: .*Nothing was started\.$/),
+    });
+    expect(clipsOf(await load())).toHaveLength(0);
+    const r = await film(PAID_VIDEO, {
+      sceneId: scene.id,
+      confirmedTotalUsd: total.toFixed(4),
+      preSpend: "1",
+    });
+    expect(r.started.length).toBeGreaterThan(0);
+    const queued = clipsOf(await load()).filter((a) => a.status === "queued");
+    expect(queued.every((a) => a.provider === "runway")).toBe(true);
+    expect(queued).toHaveLength(r.started.length);
+  });
+});
