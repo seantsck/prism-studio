@@ -104,6 +104,21 @@ describe("voices: what is spoken and how a voice is asked for", () => {
     expect(d).toContain("late 20s");
     expect(d).toContain("Composed, dryly funny.");
     expect(d).toContain("Speaks natural, native Japanese.");
+    // how they look comes first: it says who they are (a woman in her 40s), what a voice engine needs most
+    const coach = voiceDescriptionFor(
+      {
+        name: "Coach Sato",
+        role: "",
+        description: "Yumeko's demanding coach.",
+        personality: "",
+        physicalDescription:
+          "Optional visual design: A Japanese woman in her 40s with an athletic build. Short black hair.",
+      },
+      "ja",
+    );
+    expect(coach).toContain(
+      "Voice for Coach Sato, a character in an anime series. A Japanese woman in her 40s",
+    );
     expect(
       [...voiceDescriptionFor({ name: "X", role: "", description: "a".repeat(5000), personality: "" }, "en")]
         .length,

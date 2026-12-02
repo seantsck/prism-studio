@@ -31,10 +31,12 @@ function opening(text: string, n: number): string {
  * edits it before designing. The language follows the lines (Japanese lines: "Speaks natural Japanese").
  */
 export function voiceDescriptionFor(
-  c: Pick<Character, "name" | "role" | "description" | "personality">,
+  c: Pick<Character, "name" | "role" | "description" | "personality"> & { physicalDescription?: string },
   language: string,
 ): string {
-  const who = opening(c.description || c.role, 360);
+  // how they look says who they are (a woman in her 40s, a high-school boy): what a voice engine needs most
+  const looks = opening((c.physicalDescription ?? "").replace(/^optional visual design:\s*/i, ""), 200);
+  const who = opening(c.description || c.role, 300);
   const manner = opening(c.personality, 240);
   const lang = language.toLowerCase().startsWith("ja")
     ? "Speaks natural, native Japanese."
@@ -44,6 +46,7 @@ export function voiceDescriptionFor(
   return clip(
     [
       `Voice for ${c.name}, a character in an anime series.`,
+      looks,
       who,
       manner,
       lang,
