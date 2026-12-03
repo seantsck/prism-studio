@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
+import { RunProgress, useRun } from "@/components/images/run-progress";
 import { Button } from "@/components/ui";
 import { ZoomImage } from "@/components/zoom-image";
 import { readsAsMinor } from "@/domain/voices";
@@ -79,6 +80,14 @@ export function AllVoicesPanel({
 
   const waitingIds = new Set(waiting?.items.map((i) => i.id) ?? []);
   const recorded = lines.filter((l) => l.take).length;
+  // this run's lines, in one bar (docs/run-progress.md)
+  const lineRun = useRun(`prism-voice-run:${episodeId}`);
+  const lineRunCounts = lineRun.tally((id) => {
+    const l = lines.find((x) => x.id === id);
+    return l
+      ? { working: l.making, waiting: !!waiting?.items.some((x) => x.id === id), failed: !!l.failed }
+      : null;
+  });
   const making = lines.filter((l) => l.making).length;
   const toRecord = lines.filter((l) => !l.take && !l.making && !waitingIds.has(l.id) && l.usd != null);
   const noVoice = lines.filter((l) => !l.take && l.usd == null);
@@ -135,6 +144,7 @@ export function AllVoicesPanel({
     setMessage(null);
     const items = list.filter((l) => l.usd != null).map((l) => ({ id: l.id, usd: l.usd! }));
     if (!items.length) return;
+    lineRun.start(items.map((i) => i.id));
     lastTry.current = 0;
     setWaiting((w) => ({
       at: Date.now(),
@@ -265,6 +275,15 @@ export function AllVoicesPanel({
               Cancel
             </Button>
           </div>
+        ) : null}
+        {lineRunCounts ? (
+          <RunProgress
+            counts={lineRunCounts}
+            doing="Recording"
+            noun="line"
+            onClear={lineRun.clear}
+            testId="lineRun-progress"
+          />
         ) : null}
         {/* what a press started is said while it runs; a refusal stays until the next press */}
         {message && (!message.ok || active) ? (

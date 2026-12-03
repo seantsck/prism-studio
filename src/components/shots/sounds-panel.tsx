@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
+import { RunProgress, useRun } from "@/components/images/run-progress";
 import { Button } from "@/components/ui";
 import { ZoomImage } from "@/components/zoom-image";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
@@ -57,6 +58,14 @@ export function SoundsPanel({
   const making = all.filter((s) => s.making).length;
   const toMake = inScope.filter((s) => s.lengthMs !== null && !s.making && !s.sound?.fits);
   const active = making > 0 || !!waiting?.items.length;
+  // this run's sounds, in one bar (docs/run-progress.md)
+  const soundRun = useRun(`prism-sound-run:${episodeId}`);
+  const soundRunCounts = soundRun.tally((id) => {
+    const s = all.find((x) => x.id === id);
+    return s
+      ? { working: s.making, waiting: !!waiting?.items.some((x) => x.id === id), failed: !!s.failed }
+      : null;
+  });
   const textOf = (s: SoundShot) => texts[s.id] ?? s.description;
   const edited = (ids: string[]) =>
     JSON.stringify(
@@ -151,6 +160,7 @@ export function SoundsPanel({
     setAsking(null);
     lastTry.current = 0;
     setWaiting({ items: a.items, again: a.again });
+    soundRun.start(a.items.map((i) => i.id));
     setMessage({ ok: true, text: `Making the sound of ${plural(a.items.length, "shot")}…` });
   };
 
@@ -239,6 +249,16 @@ export function SoundsPanel({
         </div>
       ) : null}
 
+      {soundRunCounts ? (
+        <RunProgress
+          counts={soundRunCounts}
+          doing="Making"
+          noun="sound"
+          onClear={soundRun.clear}
+          onStop={() => setWaiting(null)}
+          testId="soundRun-progress"
+        />
+      ) : null}
       {message ? (
         <p
           className={message.ok ? "text-pass" : "text-fail"}
