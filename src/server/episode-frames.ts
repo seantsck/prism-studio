@@ -258,7 +258,7 @@ export function finishedPictures(
  * the only one that could (with several, the choice is the creator's, on the Shot; so is a picture the creator made on
  * the Shot themselves). A picture already chosen is never replaced. Returns the project with the new pictures in place.
  *
- * It runs when a page that shows the pictures is read (the Shots page, Get ready to film), and those pages are the way
+ * It runs when a page that shows the pictures is read (the Shots page, Next step), and those pages are the way
  * to every Shot: whatever goes wrong here is logged and the project is returned as it was read, so the page still
  * opens and the pictures simply wait on their Shots to be used.
  */

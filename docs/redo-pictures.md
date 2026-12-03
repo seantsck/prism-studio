@@ -37,7 +37,7 @@ Shots whose picture is wrong and say why, then draws them again for one confirme
 
 ## What happens when it finishes
 
-`autoUseShotPictures` (run when the Shots page or Get ready to film is read) makes a finished redo the Shot's picture
+`autoUseShotPictures` (run when the Shots page or Next step is read) makes a finished redo the Shot's picture
 when:
 
 - it is the Shot's newest try, nothing of the Shot is being made, and it can be used (made from the Shot as it stands);

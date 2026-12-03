@@ -9,17 +9,20 @@ import { hasStoredImage } from "@/domain/generation/subject-image";
 import type { Episode, ProjectData } from "@/domain/schemas";
 import { canonicalRefOf } from "@/domain/visual-bible";
 import { cn } from "@/lib/utils";
+import { autoUseShotClips, episodeClipsStateOrNull } from "@/server/episode-clips";
 import { autoUseShotPictures } from "@/server/episode-frames";
 import { PrepForm } from "./prep-form";
 
 /**
- * GET READY TO FILM, one Episode at a time: 1) its places become Locations and its speakers Characters (free, one
- * click), 2) their pictures, 3) what everyone wears, 4) each scene's shots, 5) a picture of every shot, 6) a voice for every line. The step to do
- * next is said at the top, and a step that is done is folded away so the next one is the one in front.
+ * NEXT STEP, one Episode at a time: 1) its places become Locations and its speakers Characters (free, one click),
+ * 2) their pictures, 3) what everyone wears, 4) each scene's shots, 5) a picture of every shot, 6) a voice for every
+ * line, 7) a clip of every shot; then it is watched. The step to do next is said at the top, and a step that is done
+ * is folded away so the next one is the one in front.
  */
 export async function PrepView({ data: loaded, episode }: { data: ProjectData; episode: Episode }) {
-  // a finished picture becomes its Shot's picture (a Shot with none only), so step 5 counts it
-  const data = await autoUseShotPictures(loaded, episode.id);
+  // a finished picture becomes its Shot's picture (a Shot with none only), so step 5 counts it; a finished clip its
+  // Shot's clip, so step 7 counts it
+  const data = await autoUseShotClips(await autoUseShotPictures(loaded, episode.id), episode.id);
   const slug = data.project.slug;
   const base = `/projects/${slug}`;
   const { places, people } = episodePrep(data, episode);
@@ -72,6 +75,12 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
     data.takes.some((t) => t.dialogueLineId === l.line.id && t.selected && !t.archived),
   ).length;
   const voicesHref = `${base}/voices?ep=${episode.slug}`;
+  // the shots with a clip that is up to date (null: the clips could not be worked out right now)
+  const clips = shots.length ? await episodeClipsStateOrNull(data, episode) : null;
+  const filmed = clips
+    ? clips.scenes.flatMap((x) => x.shots).filter((x) => x.clip && !x.clip.outOfDate).length
+    : 0;
+  const filmHref = `${base}/film?ep=${episode.slug}`;
 
   const steps = [
     {
@@ -140,6 +149,17 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
         go: "Open the voices",
       },
     },
+    {
+      n: 7,
+      done: shots.length > 0 && filmed === shots.length,
+      label: "Clips",
+      detail: clips ? `${filmed}/${shots.length} shots filmed` : "clips unavailable right now",
+      next: {
+        text: "Approve the shots for filming, then film each shot's picture as its clip.",
+        href: filmHref,
+        go: "Film the shots",
+      },
+    },
   ];
   const next = steps.find((x) => !x.done) ?? null;
   const done = (n: number) => steps[n - 1]!.done;
@@ -147,8 +167,8 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
   return (
     <div>
       <PageHeader
-        title={`Get ready to film — ${episode.title}`}
-        subtitle="Before shots are made: where each scene happens, who is in it, and what everyone looks like. One episode at a time."
+        title={`Next step — ${episode.title}`}
+        subtitle="Every step of an episode, from its places and people to a clip of every shot, in order. One episode at a time."
       />
       <div className="space-y-4 p-6">
         <div
@@ -178,20 +198,20 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
           ) : (
             <>
               <span>
-                <span className="font-medium text-pass">✓ Every shot of this episode has its picture.</span>{" "}
-                <span className="text-muted">See them in the order they are cut.</span>
+                <span className="font-medium text-pass">✓ Every shot of this episode is filmed.</span>{" "}
+                <span className="text-muted">Watch it: the shots in the order they are cut.</span>
               </span>
               <Link
-                href={`${base}/episodes/${episode.slug}/sequence`}
+                href={`${base}/episodes/${episode.slug}/animatic`}
                 className="shrink-0 text-accent hover:underline"
                 data-testid="prep-next-go"
               >
-                Open the sequence
+                Watch the animatic
               </Link>
             </>
           )}
         </div>
-        <ol className="grid gap-2 text-[12.5px] md:grid-cols-6" data-testid="prep-steps">
+        <ol className="grid gap-2 text-[12.5px] md:grid-cols-7" data-testid="prep-steps">
           {steps.map((x) => (
             <StepChip key={x.n} n={x.n} done={x.done} label={x.label} detail={x.detail} />
           ))}
@@ -393,6 +413,34 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
               <p className="text-[12.5px] text-muted" data-testid="prep-voices-count">
                 {voiced} of {spoken.length} line{spoken.length === 1 ? "" : "s"}{" "}
                 {voiced === 1 ? "has" : "have"} a voice.
+              </p>
+            </>
+          )}
+        </FoldPanel>
+
+        <FoldPanel
+          id="prep-7"
+          title="7 · Clips: film each shot's picture, at the length of its lines"
+          done={done(7)}
+          summary={steps[6]!.detail}
+        >
+          {shots.length === 0 ? (
+            <p className="text-[12.5px] text-muted">Plan the shots first.</p>
+          ) : (
+            <>
+              <p className="mb-2 text-[12.5px]">
+                <Link
+                  href={filmHref}
+                  className="font-medium text-accent hover:underline"
+                  data-testid="prep-film"
+                >
+                  Approve the shots and film them
+                </Link>
+              </p>
+              <p className="text-[12.5px] text-muted" data-testid="prep-film-count">
+                {clips
+                  ? `${filmed} of ${shots.length} shot${shots.length === 1 ? "" : "s"} ${filmed === 1 ? "is" : "are"} filmed. A shot with lines is filmed once its lines are recorded (step 6).`
+                  : "The clips could not be worked out right now. Reload the page to try again."}
               </p>
             </>
           )}

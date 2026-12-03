@@ -12,8 +12,7 @@ import { QA_STATUS_LABELS } from "@/domain/continuity/status";
 import { shotPath } from "@/lib/paths";
 import { autoUseShotPictures, episodeFramesStateOrNull } from "@/server/episode-frames";
 import { episodeRedoStateOrNull } from "@/server/episode-redo";
-import { autoUseShotClips, episodeClipsStateOrNull } from "@/server/episode-clips";
-import { ClipsPanel } from "@/components/shots/clips-panel";
+import { autoUseShotClips } from "@/server/episode-clips";
 import { autoUseVoices, episodeVoicesStateOrNull } from "@/server/episode-voices";
 import { episodeShotsState } from "@/server/episode-shots";
 import { loadPipeline } from "@/server/pipeline";
@@ -37,7 +36,6 @@ export async function ShotsView({ data: loaded, episode }: { data: ProjectData; 
   const frames = summaries.length ? await episodeFramesStateOrNull(data, episode) : null;
   const voices = summaries.length ? await episodeVoicesStateOrNull(data, episode) : null;
   const redo = summaries.length ? await episodeRedoStateOrNull(data, episode) : null;
-  const clips = summaries.length ? await episodeClipsStateOrNull(data, episode) : null;
   // every scene has its shots and no plan is waiting: the step is done, and the next one is the one in front
   const planned = !!step && step.scenes.length > 0 && step.scenes.every((s) => s.status === "made");
   const shotCount = step ? step.scenes.reduce((n, s) => n + s.shots, 0) : 0;
@@ -85,12 +83,14 @@ export async function ShotsView({ data: loaded, episode }: { data: ProjectData; 
             </div>
           </Panel>
         ) : null}
-        {clips && clips.scenes.length ? (
-          <Panel title="Clips for every shot">
-            <div id="clips" className="scroll-mt-4">
-              <ClipsPanel slug={slug} episodeId={episode.id} episodeSlug={episode.slug} {...clips} />
-            </div>
-          </Panel>
+        {summaries.length ? (
+          <p className="text-[12.5px] text-muted" data-testid="shots-film-link">
+            Clips of the shots are made on their own page, once the lines are recorded:{" "}
+            <Link className="text-accent hover:underline" href={`/projects/${slug}/film?ep=${episode.slug}`}>
+              Film
+            </Link>
+            .
+          </p>
         ) : null}
         {voices && voices.lines.length ? (
           <p className="text-[12.5px] text-muted" data-testid="shots-voices-link">

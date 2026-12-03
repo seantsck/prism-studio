@@ -151,7 +151,7 @@ export default async function StoryPage({ params }: { params: Promise<{ project:
                       Applying adds Prism&apos;s scenes after the episode&apos;s own. To give an
                       episode&apos;s existing scenes their places and characters, use{" "}
                       <Link href={`/projects/${slug}/prepare`} className="text-accent hover:underline">
-                        Get ready to film
+                        Next step
                       </Link>{" "}
                       (free).
                     </p>

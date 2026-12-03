@@ -693,6 +693,7 @@ test("O — the integrated loop by navigation: Import Story → Write → Scenes
   const shotUrl = `${EP}/shots/${shot3A.id}`;
   // 1. Import Story (S1): the project menu leads there; story K's proposal is listed as applied
   await page.goto(P);
+  await page.getByRole("navigation").getByText("More tools").click();
   await page.getByRole("link", { name: "Import Story" }).first().click();
   await page.waitForURL(/\/story$/);
   await expect(page.getByTestId("story-proposal-row").first()).toContainText("applied");

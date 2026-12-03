@@ -9,40 +9,39 @@ import { purgeExpiredTrash } from "@/server/trash";
 export const dynamic = "force-dynamic";
 
 /**
- * The project's four areas, in the order a film is usually made but usable in any order, then every specialist page
- * under "More tools". The Home page says what each area still needs.
+ * The project's steps, numbered in the order an episode is made (each still usable in any order): the Next step guide
+ * on top says which one is next, then every specialist page under "More tools". The Home page says what each needs.
  */
 const AREAS = [
   {
-    title: "Story",
+    title: "1 · Story",
     items: [
       ["/start", "Start from a prompt"],
-      ["/cover", "Cover art"],
-      ["/story", "Import Story"],
-      ["/bible", "Bible"],
       ["/episodes", "Episodes"],
       ["/script", "Script"],
+      ["/bible", "Bible"],
+      ["/cover", "Cover art"],
     ],
   },
   {
-    title: "Cast",
+    title: "2 · Cast",
     items: [
       ["/characters", "Characters"],
       ["/looks", "Looks"],
-      ["/studio", "Reference Studio"],
     ],
   },
-  { title: "World", items: [["/locations", "Locations"]] },
+  { title: "3 · Places", items: [["/locations", "Locations"]] },
+  { title: "4 · Shots", items: [["/shots", "Shots & pictures"]] },
+  { title: "5 · Voices", items: [["/voices", "Voices"]] },
+  { title: "6 · Film", items: [["/film", "Clips"]] },
   {
-    title: "Shots",
+    title: "7 · Watch",
     items: [
-      ["/prepare", "Get ready to film"],
       ["/storyboard", "Storyboard"],
       ["/sequence", "Sequence"],
       ["/animatic", "Animatic"],
     ],
   },
-  { title: "Voices", items: [["/voices", "Voices"]] },
 ] as const;
 
 const LIBRARY_AREAS = [
@@ -59,6 +58,8 @@ const LIBRARY_AREAS = [
 ] as const;
 
 const MORE = [
+  ["/story", "Import Story"],
+  ["/studio", "Reference Studio"],
   ["/checklist", "Production checklist"],
   ["/breakdown", "Breakdown"],
   ["/perform", "Perform"],
@@ -115,9 +116,12 @@ export default async function ProjectLayout({
               All projects
             </NavLink>
           ) : (
-            <NavLink href={base} exact>
-              Home
-            </NavLink>
+            <>
+              <NavLink href={base} exact>
+                Home
+              </NavLink>
+              <NavLink href={`${base}/prepare`}>Next step</NavLink>
+            </>
           )}
           {nav.map((area) => (
             <div key={area.title} className="pt-2">

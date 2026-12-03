@@ -306,7 +306,7 @@ export default async function StartPage({ params }: { params: Promise<{ project:
         </Step>
 
         {/* Prism's reading of a script (Bible, cast, places, Shots) adds scenes of its own: for episodes written here,
-            whose scenes come from their scripts, Get ready to film places and casts those scenes instead. It stays
+            whose scenes come from their scripts, Next step places and casts those scenes instead. It stays
             shown once asked for (its proposal is followed or applied here). */}
         {!firstScripted || applied || (proposal && proposal.status !== "failed") ? (
           <Step
@@ -383,7 +383,7 @@ export default async function StartPage({ params }: { params: Promise<{ project:
           {first && firstScripted ? (
             <p className="mb-1 text-[13px]">
               One episode at a time: its places become locations and the people who speak become characters
-              (free, one click), then their pictures and outfits, then the shots.{" "}
+              (free, one click), then their pictures and outfits, the shots, their voices and their clips.{" "}
               <Link
                 href={`${base}/prepare?ep=${first.slug}`}
                 className="font-medium text-accent hover:underline"

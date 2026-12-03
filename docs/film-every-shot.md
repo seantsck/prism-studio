@@ -1,6 +1,6 @@
 # Clips for every shot
 
-On an Episode's Shots page, **Clips for every shot** brings each Shot's picture to life as its clip, for one confirmed
+On the Film page (sidebar step 6 · Film → Clips; step 7 of Next step), **Clips for every shot** brings each Shot's picture to life as its clip, for one confirmed
 price, the way "Pictures for every shot" made the pictures. Before this, a clip was made one Shot at a time on the
 Shot's Animate page (Phase 5B-V1, `docs/phase-5b-v1-shot-video.md`); the box uses that same path for every Shot.
 
@@ -12,7 +12,7 @@ Shot's Animate page (Phase 5B-V1, `docs/phase-5b-v1-shot-video.md`); the box use
   The set's purpose is `EPISODE_CLIPS_PURPOSE`.
 - A finished clip from this box becomes the Shot's clip (its approved animation attempt, recorded on the set), only
   when the Shot has no clip, nothing of it is being made, and the clip is still made from the Shot as it stands
-  (`autoUseShotClips`, run when the Shots page is read). A clip made by hand on a Shot's page is never chosen by the
+  (`autoUseShotClips`, run when the Film, Shots or Next step page is read). A clip made by hand on a Shot's page is never chosen by the
   box, and a clip the creator chose is never replaced.
 - Video engines do not move mouths to the recorded words (no lip sync).
 

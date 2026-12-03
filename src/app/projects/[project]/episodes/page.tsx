@@ -83,7 +83,7 @@ export default async function EpisodesPage({ params }: { params: Promise<{ proje
                           className="text-accent hover:underline"
                           data-testid="episode-prepare"
                         >
-                          Get ready to film
+                          Next step
                         </Link>
                       </>
                     ) : null}
