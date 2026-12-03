@@ -376,7 +376,7 @@ export function ClipsPanel({
           ))}
         </select>
         <span className="text-muted" data-testid="clips-summary">
-          {plural(clipCount, "shot")} of {all.length} have a clip
+          {plural(clipCount, "shot")} of {all.length} {clipCount === 1 ? "has" : "have"} a clip
           {busyCount ? ` · ${busyCount} being filmed` : ""}
           {waiting?.items.length ? ` · ${waiting.items.length} waiting their turn` : ""}
         </span>
@@ -591,7 +591,11 @@ export function ClipsPanel({
                                   : ""
                           }
                         >
-                          {stage === "clip" && s.clip?.outOfDate ? "out of date" : STAGE_TEXT[stage]}
+                          {stage === "clip" && s.clip?.outOfDate
+                            ? "out of date"
+                            : stage === "making" && s.queued
+                              ? "about to start"
+                              : STAGE_TEXT[stage]}
                           {stage === "ready" || stage === "failed"
                             ? length
                               ? ` · ${secs(length.ms)}`
@@ -638,8 +642,8 @@ function FilmProgress({
   const parts = [
     done ? `${done} done` : "",
     filming ? `${filming} being filmed` : "",
-    queued ? `${queued} queued at the engine` : "",
-    waiting ? `${waiting} waiting their turn` : "",
+    queued ? `${queued} about to start` : "",
+    waiting ? `${waiting} waiting for a free slot` : "",
     failed ? `${failed} failed` : "",
   ].filter(Boolean);
   return (
@@ -702,7 +706,8 @@ function ShotTimer({
   typical: number | null;
   queued: boolean;
 }) {
-  const share = typical ? Math.min(elapsed / typical, 0.95) : null;
+  const share = typical && !queued ? Math.min(elapsed / typical, 0.95) : null;
+  const slow = !!typical && !queued && elapsed > typical * 1.5;
   return (
     <div className="px-1 pt-0.5" data-testid="clips-timer">
       {share !== null ? (
@@ -713,11 +718,18 @@ function ShotTimer({
           />
         </div>
       ) : null}
-      <div className="text-[10.5px] text-muted">
-        {queued ? "queued " : ""}
+      <div
+        className={cn("text-[10.5px]", slow ? "text-warn" : "text-muted")}
+        title={
+          queued
+            ? "Waiting for Prism to send it to the engine"
+            : typical
+              ? `Usually about ${clock(typical)} with this engine here${slow ? "; this one is taking longer" : ""}`
+              : "No clip has been filmed with this engine here yet"
+        }
+      >
         {clock(elapsed)}
-        {typical ? ` / usually ${clock(typical)}` : ""}
-        {typical && elapsed > typical * 1.5 ? " · taking longer than usual" : ""}
+        {typical && !queued ? ` of ~${clock(typical)}` : ""}
       </div>
     </div>
   );
