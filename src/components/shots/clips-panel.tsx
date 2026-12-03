@@ -271,10 +271,8 @@ export function ClipsPanel({
     lastTry.current = 0;
     setWaiting({ model, sceneId, items: a.items, preSpend });
     remember(a.items.map((x) => x.id));
-    setMessage({
-      ok: true,
-      text: `Filming ${plural(a.items.length, "shot")} as slots free up. Keep this page open.`,
-    });
+    // the progress box says what is being filmed
+    setMessage(null);
   };
 
   const ask = async () => {
@@ -658,7 +656,7 @@ function FilmProgress({
           {finished
             ? failed
               ? `Filmed ${done} of ${total} shots.`
-              : `✓ All ${plural(total, "shot")} filmed.`
+              : `✓ ${plural(total, "shot")} filmed.`
             : `Filming ${plural(total, "shot")}: ${done} of ${total} done`}
         </span>
         {onClear ? (
