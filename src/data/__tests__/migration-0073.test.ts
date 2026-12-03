@@ -8,12 +8,11 @@ const FILE = "0073_voice_profile_scene.sql";
 const code = readFileSync(`${DIR}/${FILE}`, "utf8").replace(/--.*$/gm, "").replace(/\s+/g, " ");
 
 describe("migration 0073: a voice per scene for an extra", () => {
-  it("is the latest migration, follows 0072, and leaves 0072 byte-for-byte unchanged (as applied)", () => {
+  it("follows 0072, and leaves 0072 byte-for-byte unchanged (as applied)", () => {
     const files = readdirSync(DIR)
       .filter((f) => /^\d{4}_.*\.sql$/.test(f))
       .sort();
     expect(files[files.indexOf(FILE) - 1]).toBe("0072_voices.sql");
-    expect(files.at(-1)).toBe(FILE);
     expect(checksumOf(readFileSync(`${DIR}/0072_voices.sql`, "utf8"))).toBe(
       "391a0c98129df469b8f074437ea3ea11731c56b1693358c7cf9558b5f843f845",
     );

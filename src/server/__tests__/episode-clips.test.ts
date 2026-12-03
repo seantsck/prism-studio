@@ -24,7 +24,8 @@ const world = vi.hoisted(() => ({
     NODE_ENV: "test",
     PRISM_STUDIO_MOCK_STAGE_DELAY_MS: "0",
     PRISM_STUDIO_ENABLE_MOCK_PROVIDER: "1",
-    PRISM_STUDIO_GENERATION_PROVIDERS: "mock,openai-image,runway",
+    PRISM_STUDIO_GENERATION_PROVIDERS: "mock,openai-image,runway,elevenlabs",
+    PRISM_STUDIO_ELEVENLABS_FAKE: "1",
     PRISM_STUDIO_WORKER_BACKED_PROVIDERS: "openai-image,runway",
     PRISM_STUDIO_ALLOW_PAID_GENERATION: "true",
     PRISM_STUDIO_MAX_GENERATION_USD: "2",
@@ -84,6 +85,9 @@ import {
   type FilmResult,
 } from "../episode-clip-actions";
 import { autoUseShotClips, episodeClipsState, median } from "../episode-clips";
+import { makeSounds, quoteSounds, type MakeSoundsResult, type SoundsQuote } from "../episode-sound-actions";
+import { episodeSoundsState } from "../episode-sounds";
+import { soundDescriptionFor, soundLengthFor } from "@/domain/sound";
 import { isAnimationAttempt } from "@/domain/generation/schemas";
 import { SILENT_MS } from "@/domain/clip-length";
 import { buildShotContext } from "@/domain/context";
@@ -124,7 +128,7 @@ const page = async () => {
 async function work(ticks = 8) {
   const env = {
     ...world.env,
-    PRISM_STUDIO_GENERATION_PROVIDERS: "mock",
+    PRISM_STUDIO_GENERATION_PROVIDERS: "mock,elevenlabs",
     PRISM_STUDIO_WORKER_BACKED_PROVIDERS: "",
   };
   const config = readGenerationConfig(env);
@@ -522,5 +526,124 @@ describe("clips for every shot", () => {
     const queued = clipsOf(await load()).filter((a) => a.status === "queued");
     expect(queued.every((a) => a.provider === "runway")).toBe(true);
     expect(queued).toHaveLength(r.started.length);
+  });
+});
+
+describe("sound for every shot", () => {
+  const soundForm = async (extra: Record<string, string> = {}) =>
+    form({ episodeId: episodeOf(await load()).id, ...extra });
+  const quoteS = async (extra: Record<string, string> = {}) =>
+    (await quoteSounds(await soundForm(extra))) as SoundsQuote & { error?: string };
+  const makeS = async (extra: Record<string, string> = {}) =>
+    (await makeSounds(await soundForm(extra))) as MakeSoundsResult & { error?: string };
+  const soundsNow = async () =>
+    (await repo.generation.listSoundAttempts((await load()).project.id)).map((v) => v.attempt);
+  const rows = async () =>
+    (await episodeSoundsState(await load(), episodeOf(await load()))).scenes.flatMap((s) => s.shots);
+
+  it("waits for each shot's clip; then makes it at the clip's length, from its notes, never touching the clip", async () => {
+    await pictureEveryShot();
+    // nothing filmed yet: no sound can be made, and nothing is started
+    const before = await quoteS();
+    expect(before).toMatchObject({ ok: true, shots: [], notFilmed: (await load()).shots.length });
+    expect((await rows()).every((r) => r.lengthMs === null && r.sound === null)).toBe(true);
+
+    await approve();
+    await filmAll(VIDEO);
+    // a finished clip becomes its shot's clip when a page is read
+    await page();
+    const data = await load();
+    const filmed = data.shots.filter((s) => clipsOf(data).some((a) => a.shotId === s.id && a.approved));
+    expect(filmed.length).toBeGreaterThan(0);
+
+    // one price: each filmed shot, as long as its clip (to a tenth of a second), at $0.12 a minute
+    const q = await quoteS();
+    expect(q.shots.map((x) => x.id).sort()).toEqual(filmed.map((s) => s.id).sort());
+    expect(q.notFilmed).toBe(data.shots.length - filmed.length);
+    for (const x of q.shots) {
+      const clip = clipsOf(data).find((a) => a.shotId === x.id && a.approved)!;
+      expect(x.ms).toBe(soundLengthFor(clip.durationMs)!.ms);
+      expect(x.usd).toBeCloseTo(Math.ceil((x.ms / 1000 / 60) * 0.12 * 10_000) / 10_000, 6);
+    }
+    const total = q.shots.reduce((s, x) => s + x.usd, 0);
+
+    // never more than confirmed
+    expect(await makeS({ confirmedTotalUsd: (total / 2).toFixed(4) })).toMatchObject({ ok: false });
+    expect(await soundsNow()).toHaveLength(0);
+
+    // the creator's own words for one shot; Prism's for the rest
+    const mine = filmed[0]!;
+    const words = "Rain on a tin roof, distant traffic. No speech, no music.";
+    const texts = JSON.stringify({ [mine.id]: words });
+    let pending = (await makeS({ confirmedTotalUsd: total.toFixed(4), texts })).waiting;
+    for (let round = 0; round < 20 && pending.length; round++) {
+      await work();
+      pending = (await makeS({ shotIds: pending.join(","), confirmedTotalUsd: total.toFixed(4), texts }))
+        .waiting;
+    }
+    await work();
+    const made = await soundsNow();
+    expect(made).toHaveLength(filmed.length);
+    for (const a of made) {
+      // a sound is the SHOT'S SOUND, never the shot: no shot attempt, no approval
+      expect([a.shotId, a.modality, a.status, a.approved]).toEqual([null, "audio", "succeeded", false]);
+      const shot = data.shots.find((s) => s.id === a.soundShotId)!;
+      expect(a.prompt).toBe(shot.id === mine.id ? words : soundDescriptionFor(data, shot));
+    }
+    // a sound is never a voice
+    expect(
+      (await repo.generation.listVoiceAttempts(data.project.id)).some((v) => v.attempt.soundShotId),
+    ).toBe(false);
+    // the clips are untouched: still each shot's approved clip
+    const after = await load();
+    for (const s of filmed)
+      expect(clipsOf(after).filter((a) => a.shotId === s.id && a.approved)).toHaveLength(1);
+
+    // the page: every filmed shot has a sound that fits its clip; the words shown are the ones used
+    const page1 = await rows();
+    for (const r of page1.filter((x) => x.lengthMs !== null))
+      expect(r.sound).toMatchObject({ fits: true, url: expect.stringMatching(/^\/api\/assets\//) });
+    expect(page1.find((x) => x.id === mine.id)!.description).toBe(words);
+    // nothing left to make
+    expect((await quoteS()).shots).toEqual([]);
+
+    // Make again: one shot, new words; the newer sound becomes its sound
+    const again = "Wind through trees. No speech, no music.";
+    const q2 = await quoteS({ shotIds: mine.id, again: "1" });
+    expect(q2.shots.map((x) => x.id)).toEqual([mine.id]);
+    expect(
+      await makeS({
+        shotIds: mine.id,
+        again: "1",
+        texts: JSON.stringify({ [mine.id]: again }),
+        confirmedTotalUsd: q2.shots[0]!.usd.toFixed(4),
+      }),
+    ).toMatchObject({ ok: true, started: [mine.id] });
+    await work();
+    const twice = (await soundsNow()).filter((a) => a.soundShotId === mine.id);
+    expect(twice.map((a) => a.attemptNumber).sort()).toEqual([1, 2]);
+    const row = (await rows()).find((x) => x.id === mine.id)!;
+    expect(row.description).toBe(again);
+    expect(row.sound!.attemptId).toBe(twice.find((a) => a.attemptNumber === 2)!.id);
+  });
+
+  it("writes a shot's sound from its own notes, else its place and action; never speech or music", async () => {
+    const data = await load();
+    const shot = data.shots[0]!;
+    const noted = {
+      ...shot,
+      audio: { ...shot.audio, ambience: "School hallway murmur", foley: "Sneakers squeak on the floor" },
+    };
+    expect(soundDescriptionFor(data, noted)).toBe(
+      "School hallway murmur. Sneakers squeak on the floor. No speech, no voices, no music.",
+    );
+    const bare = { ...shot, audio: { ...shot.audio, ambience: "", foley: "" } };
+    expect(soundDescriptionFor(data, bare)).toMatch(
+      /^Natural ambient sound of .+ No speech, no voices, no music\.$/,
+    );
+    expect(soundLengthFor(null)).toBeNull();
+    expect(soundLengthFor(4_040)).toEqual({ ms: 4_000, cut: false });
+    expect(soundLengthFor(45_000)).toEqual({ ms: 30_000, cut: true });
+    expect(soundLengthFor(200)).toEqual({ ms: 500, cut: false });
   });
 });
