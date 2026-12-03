@@ -32,7 +32,19 @@ export function soundDescriptionFor(data: ProjectData, shot: Shot): string {
   else if (place) parts.push(`Natural ambient sound of ${place}${time ? `, ${time}` : ""}.`);
   if (foley) parts.push(sentence(foley));
   else {
-    const action = clean(shot.action.beats[0]?.description) || clean(shot.storyBeat);
+    // never a spoken line: a beat or story beat that repeats one of the shot's own lines is left out (words in a sound
+    // prompt invite speech, and the line is the recorded take)
+    const spoken = data.dialogueLines
+      .filter((l) => shot.audio.dialogueLineIds.includes(l.id) || l.sceneId === shot.sceneId)
+      .map((l) => clean(l.originalText).toLowerCase())
+      .filter((t) => t.length > 0);
+    const speaks = (t: string) => {
+      const low = t.toLowerCase();
+      return spoken.some((line) => low.includes(line) || line.includes(low));
+    };
+    const action = [clean(shot.action.beats[0]?.description), clean(shot.storyBeat)].find(
+      (t) => t && !speaks(t),
+    );
     if (action) parts.push(`Sounds of the action: ${sentence(action.slice(0, 300))}`);
   }
   parts.push("No speech, no voices, no music.");
@@ -40,7 +52,10 @@ export function soundDescriptionFor(data: ProjectData, shot: Shot): string {
 }
 
 /** The Shot's clip (its approved animation), if it has one, and how long it is. */
-export function clipOfShot(data: ProjectData, shotId: string): { attemptId: string; durationMs: number | null } | null {
+export function clipOfShot(
+  data: ProjectData,
+  shotId: string,
+): { attemptId: string; durationMs: number | null } | null {
   const clip = data.attempts
     .filter((a) => a.shotId === shotId && a.approved && isAnimationAttempt(a))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];

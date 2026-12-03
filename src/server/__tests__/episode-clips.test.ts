@@ -644,6 +644,18 @@ describe("sound for every shot", () => {
     expect(soundDescriptionFor(data, bare)).toMatch(
       /^Natural ambient sound of .+ No speech, no voices, no music\.$/,
     );
+    // a beat that repeats one of the shot's lines is never in a sound's words
+    const line = data.dialogueLines.find((l) => l.originalText.trim().length > 3)!;
+    const talking = {
+      ...bare,
+      sceneId: line.sceneId,
+      audio: { ...bare.audio, dialogueLineIds: [line.id] },
+      storyBeat: "",
+      action: { ...bare.action, beats: [{ id: "b", order: 0, atMs: 0, description: line.originalText }] },
+    };
+    const words = soundDescriptionFor(data, talking);
+    expect(words).not.toContain(line.originalText.trim());
+    expect(words).not.toContain("Sounds of the action");
     expect(soundLengthFor(null)).toBeNull();
     expect(soundLengthFor(4_040)).toEqual({ ms: 4_000, cut: false });
     expect(soundLengthFor(45_000)).toEqual({ ms: 30_000, cut: true });
