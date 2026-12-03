@@ -10,6 +10,7 @@ import {
   type VideoSourceViolation,
 } from "@/domain/edit/eligibility";
 import {
+  type EditMusic,
   DISSOLVE_DEFAULT_MS,
   editShapeViolations,
   itemDurationMs,
@@ -224,6 +225,7 @@ export function applyEditOps(
 ): PlannedEdit {
   let items: EditItem[] = structuredClone(current.items);
   let titles: EditTitleCard[] = structuredClone(current.titles ?? []);
+  let music: EditMusic[] = structuredClone(current.music ?? []);
   const visualChanged = new Set<string>();
   const performanceChanged = new Set<string>();
   const replace = (next: EditItem) => {
@@ -240,7 +242,9 @@ export function applyEditOps(
           shotId: op.item.shotId,
           visual: canonicalVisual(op.item.visual),
           sourceAudio: op.item.sourceAudio ?? "muted",
-          sound: op.item.sound ? { attemptId: op.item.sound.attemptId, assetId: op.item.sound.assetId } : null,
+          sound: op.item.sound
+            ? { attemptId: op.item.sound.attemptId, assetId: op.item.sound.assetId }
+            : null,
           performance: ordered(op.item.performance),
           performanceBasis: basisOf(op.item.performanceBasis),
           incomingCutIntent: null,
@@ -332,6 +336,15 @@ export function applyEditOps(
       case "set_source_audio":
         replace({ ...itemOf(items, op.itemId), sourceAudio: op.sourceAudio });
         break;
+      case "set_music": {
+        const seen = new Set<string>();
+        for (const m of op.music) {
+          if (seen.has(m.sceneId)) throw new EpisodeEditError("invalid", "A scene has at most one music.");
+          seen.add(m.sceneId);
+        }
+        music = op.music.map((m) => ({ sceneId: m.sceneId, attemptId: m.attemptId, assetId: m.assetId }));
+        break;
+      }
       case "set_sound":
         replace({
           ...itemOf(items, op.itemId),
@@ -444,6 +457,7 @@ export function applyEditOps(
           return restored;
         });
         titles = structuredClone(op.titles);
+        music = structuredClone(op.music ?? []);
         break;
       }
     }
@@ -465,7 +479,7 @@ export function applyEditOps(
     transitionCleared.add(item.id);
     return { ...item, incomingTransition: null };
   });
-  const next: EpisodeEdit = { ...current, items, titles };
+  const next: EpisodeEdit = { ...current, items, titles, music };
   return { next, visualChanged, performanceChanged, intentCleared, transitionCleared };
 }
 

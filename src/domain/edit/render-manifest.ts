@@ -1,3 +1,4 @@
+import { musicRuns } from "./music";
 import { canonicalJson, fingerprint } from "@/domain/hash";
 import type { ProjectData } from "@/domain/schemas";
 import type { EditRate } from "./edit-rate";
@@ -99,6 +100,17 @@ export interface RenderManifest {
      * lines. Present only when an item has one, so a manifest without sound is exactly as before.
      */
     sound?: Array<{ itemId: string; assetId: string | null; startMs: number; durationMs: number }>;
+    /**
+     * Music (docs/music.md, migration 0075): each scene's music over each run of its items, faded out over `fadeMs`
+     * before the run's end. Present only when the edit has music, so a manifest without it is exactly as before.
+     */
+    music?: Array<{
+      sceneId: string;
+      assetId: string | null;
+      startMs: number;
+      durationMs: number;
+      fadeMs: number;
+    }>;
     /** V3b (deferred): an Episode-level music bed */
     bed: null;
   };
@@ -237,6 +249,20 @@ export function buildRenderManifest(data: ProjectData, edit: EpisodeEdit): Rende
                 startMs: t.startMs,
                 durationMs: t.durationMs,
               })),
+          }
+        : {}),
+      ...(edit.music?.length
+        ? {
+            music: musicRuns(edit, (shotId) => data.shots.find((s) => s.id === shotId)?.sceneId ?? null).map(
+              (r) => ({
+                sceneId: r.sceneId,
+                // music whose file is not in the project is silence
+                assetId: asset(r.assetId)?.id ?? null,
+                startMs: r.startMs,
+                durationMs: r.endMs - r.startMs,
+                fadeMs: r.fadeMs,
+              }),
+            ),
           }
         : {}),
       bed: null,

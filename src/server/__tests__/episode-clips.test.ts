@@ -87,7 +87,16 @@ import {
 import { autoUseShotClips, episodeClipsState, median } from "../episode-clips";
 import { makeSounds, quoteSounds, type MakeSoundsResult, type SoundsQuote } from "../episode-sound-actions";
 import { episodeSoundsState } from "../episode-sounds";
-import { removeEditItemSound, useCurrentSounds } from "../episode-edit-actions";
+import { removeEditItemSound, useCurrentMusic, useCurrentSounds } from "../episode-edit-actions";
+import {
+  chooseMusic,
+  makeMusic,
+  quoteMusic,
+  type MakeMusicResult,
+  type MusicQuote,
+} from "../episode-music-actions";
+import { episodeMusicState } from "../episode-music";
+import { musicDescriptionFor, sceneLengthFor } from "@/domain/music";
 import { buildRenderManifest } from "@/domain/edit/render-manifest";
 import { editStateFingerprint } from "@/domain/edit/revision";
 import { soundDescriptionFor, soundLengthFor } from "@/domain/sound";
@@ -745,5 +754,189 @@ describe("sound in the episode edit", () => {
     const removed = (await repo.episodeEdits.get(data.project.id, edit.id))!;
     expect(removed.items.find((i) => i.id === first.id)!.sound ?? null).toBeNull();
     expect((await repo.generation.listSoundAttempts(data.project.id)).length).toBe(sounds.length);
+  });
+});
+
+describe("music for each scene", () => {
+  const musicNow = async () =>
+    (await repo.generation.listMusicAttempts((await load()).project.id)).map((v) => v.attempt);
+  const state = async () => episodeMusicState(await load(), episodeOf(await load()));
+  const compose = async (sceneId: string, words?: string) => {
+    const extra = { sceneIds: sceneId, ...(words ? { texts: JSON.stringify({ [sceneId]: words }) } : {}) };
+    const q = (await quoteMusic(form({ episodeId: episodeOf(await load()).id, ...extra }))) as MusicQuote;
+    const total = q.scenes.reduce((s, x) => s + x.usd, 0);
+    const r = (await makeMusic(
+      form({ episodeId: episodeOf(await load()).id, ...extra, confirmedTotalUsd: total.toFixed(4) }),
+    )) as MakeMusicResult;
+    await work();
+    return { q, r };
+  };
+
+  it("every scene is silent until music is made or chosen; own, shared or none; never a voice or a sound", async () => {
+    const data0 = await load();
+    const before = await state();
+    expect(before.scenes.length).toBeGreaterThan(1);
+    expect(before.scenes.every((s) => s.choice === "silent" && s.current === null)).toBe(true);
+    const [a, b] = before.scenes;
+
+    // asked for by scene only; priced at its length, $0.15 a minute; never above the total confirmed
+    expect(await quoteMusic(form({ episodeId: episodeOf(data0).id }))).toMatchObject({ ok: false });
+    const q = (await quoteMusic(form({ episodeId: episodeOf(data0).id, sceneIds: a!.id }))) as MusicQuote;
+    expect(q.scenes).toEqual([{ id: a!.id, ms: sceneLengthFor(data0, a!.id).ms, usd: expect.any(Number) }]);
+    expect(q.scenes[0]!.usd).toBeCloseTo(Math.ceil((q.scenes[0]!.ms / 60_000) * 0.15 * 10_000) / 10_000, 6);
+    expect(
+      await makeMusic(
+        form({
+          episodeId: episodeOf(data0).id,
+          sceneIds: a!.id,
+          confirmedTotalUsd: (q.scenes[0]!.usd / 2).toFixed(4),
+        }),
+      ),
+    ).toMatchObject({ ok: false });
+    expect(await musicNow()).toHaveLength(0);
+
+    // composed: the scene plays its own music; the words used are the ones shown
+    const words = "Quiet piano and soft strings, hopeful. No vocals.";
+    const { r } = await compose(a!.id, words);
+    expect(r.started).toEqual([a!.id]);
+    const made = await musicNow();
+    expect(made).toHaveLength(1);
+    expect([
+      made[0]!.shotId,
+      made[0]!.musicSceneId,
+      made[0]!.modality,
+      made[0]!.status,
+      made[0]!.prompt,
+    ]).toEqual([null, a!.id, "audio", "succeeded", words]);
+    const pid = (await load()).project.id;
+    expect((await repo.generation.listVoiceAttempts(pid)).some((v) => v.attempt.musicSceneId)).toBe(false);
+    expect((await repo.generation.listSoundAttempts(pid)).length).toBe(0);
+    let s1 = await state();
+    expect(s1.scenes.find((s) => s.id === a!.id)).toMatchObject({
+      choice: "own",
+      description: words,
+      current: { attemptId: made[0]!.id, fromScene: null },
+    });
+    expect(s1.scenes.find((s) => s.id === b!.id)!.choice).toBe("silent");
+    expect(s1.shareable.map((x) => x.attemptId)).toEqual([made[0]!.id]);
+
+    // another scene shares it ("same music as scene N"), free
+    expect(await chooseMusic(form({ sceneId: b!.id, choice: made[0]!.id }))).toMatchObject({ ok: true });
+    s1 = await state();
+    expect(s1.scenes.find((s) => s.id === b!.id)).toMatchObject({
+      choice: "other",
+      current: { attemptId: made[0]!.id, fromScene: a!.number },
+    });
+    expect(await musicNow()).toHaveLength(1);
+    // silence, then its own again
+    expect(await chooseMusic(form({ sceneId: a!.id, choice: "none" }))).toMatchObject({ ok: true });
+    expect((await state()).scenes.find((s) => s.id === a!.id)!.choice).toBe("silent");
+    expect(await chooseMusic(form({ sceneId: a!.id, choice: "own" }))).toMatchObject({ ok: true });
+    expect((await state()).scenes.find((s) => s.id === a!.id)!.choice).toBe("own");
+    // music that does not exist cannot be chosen
+    expect(
+      await chooseMusic(form({ sceneId: b!.id, choice: "00000000-0000-4000-8000-000000000000" })),
+    ).toMatchObject({
+      ok: false,
+    });
+  });
+
+  it("writes a scene's music from its summary, else its place and what happens in it; never a spoken line", async () => {
+    const data = await load();
+    const scene = data.scenes.find((sc) => data.shots.some((x) => x.sceneId === sc.id))!;
+    const bare = { ...scene, summary: "", emotionEntering: "", emotionLeaving: "" };
+    const lines = data.dialogueLines.filter((l) => l.sceneId === scene.id).map((l) => l.originalText.trim());
+    // a shot whose beat is a spoken line contributes nothing; one with real action does
+    const withAction = {
+      ...data,
+      shots: data.shots.map((x, i) =>
+        x.sceneId !== scene.id
+          ? x
+          : {
+              ...x,
+              storyBeat: "",
+              action: {
+                ...x.action,
+                beats: [
+                  {
+                    id: `b${i}`,
+                    order: 0,
+                    atMs: 0,
+                    description: i % 2 ? (lines[0] ?? "x") : "The gym doors swing open",
+                  },
+                ],
+              },
+            },
+      ),
+    };
+    const words = musicDescriptionFor(bare, withAction);
+    expect(words).toContain(scene.slugline.trim());
+    expect(words).toContain("The gym doors swing open.");
+    for (const line of lines.filter((l) => l.length > 3)) expect(words).not.toContain(line);
+    expect(words).toMatch(/No vocals\.$/);
+    // a summary and a mood, when written, are used instead
+    expect(
+      musicDescriptionFor(
+        { ...bare, summary: "Yumeko trains alone.", emotionEntering: "calm", emotionLeaving: "resolve" },
+        data,
+      ),
+    ).toBe(
+      "Instrumental anime underscore for this scene: Yumeko trains alone. The mood moves from calm to resolve. Subtle and low, made to sit under dialogue. No vocals.",
+    );
+  });
+
+  it("the edit pins each scene's current music; the manifest plays it over each run of the scene, fading out", async () => {
+    const scenes = (await state()).scenes;
+    const [a, b] = scenes;
+    await compose(a!.id);
+    await chooseMusic(form({ sceneId: b!.id, choice: (await musicNow())[0]!.id }));
+    const data = await load();
+    const ep = episodeOf(data);
+    const shots = data.shots.filter((s) => s.episodeId === ep.id);
+    const edit = await repo.episodeEdits.create({
+      projectId: data.project.id,
+      episodeId: ep.id,
+      editRate: { num: 24, den: 1 },
+      items: shots.map((s) => ({
+        shotId: s.id,
+        visual: { kind: "none", durationMs: 4000 },
+        sourceAudio: "muted",
+        performance: [],
+        performanceBasis: null,
+      })),
+      userId: null,
+      now: new Date().toISOString(),
+    });
+    expect(buildRenderManifest(data, edit).audio).not.toHaveProperty("music");
+    const before = editStateFingerprint(edit);
+    expect(
+      await useCurrentMusic(form({ editId: edit.id, expectedRevision: String(edit.revision) })),
+    ).toMatchObject({
+      ok: true,
+    });
+    const after = (await repo.episodeEdits.get(data.project.id, edit.id))!;
+    const music = (await musicNow())[0]!;
+    expect([...after.music!].sort((x, y) => x.sceneId.localeCompare(y.sceneId))).toEqual(
+      [a!.id, b!.id].sort().map((sceneId) => ({ sceneId, attemptId: music.id, assetId: expect.any(String) })),
+    );
+    expect(editStateFingerprint(after)).not.toBe(before);
+    expect(
+      await useCurrentMusic(form({ editId: edit.id, expectedRevision: String(after.revision) })),
+    ).toMatchObject({ ok: false, error: "Every scene already has its current music." });
+
+    // the manifest: one run per scene with music, from its first item to its last, fading out over the last second
+    const m = buildRenderManifest(data, after);
+    for (const run of m.audio.music!) {
+      const segs = m.segments.filter(
+        (x) =>
+          x.kind === "shot" &&
+          data.shots.find((s) => s.id === after.items.find((i) => i.id === x.itemId)!.shotId)!.sceneId ===
+            run.sceneId,
+      );
+      expect(run.startMs).toBe(segs[0]!.startMs);
+      expect(run.startMs + run.durationMs).toBe(segs.at(-1)!.startMs + segs.at(-1)!.durationMs);
+      expect(run.fadeMs).toBe(Math.min(1000, Math.floor(run.durationMs / 2)));
+    }
+    expect(m.audio.music!.map((r) => r.sceneId).sort()).toEqual([a!.id, b!.id].sort());
   });
 });

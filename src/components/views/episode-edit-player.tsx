@@ -217,10 +217,10 @@ export function EditPlayer({ playback }: { playback: PlaybackVM }) {
             </span>
           </div>
         ) : null}
-        {snap && snap.placements.some((p) => !p.sound) ? (
+        {snap && snap.placements.some((p) => !p.sound && !p.music) ? (
           <div className="absolute inset-x-0 bottom-2 text-center">
             {snap.placements
-              .filter((p) => !p.sound)
+              .filter((p) => !p.sound && !p.music)
               .map((p) => (
                 <div key={p.key} className="inline-block max-w-[80%] bg-black/75 px-3 py-1 text-[13px]">
                   {playback.placements[p.key] ?? ""}

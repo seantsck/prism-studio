@@ -63,6 +63,24 @@ export function elevenLabsSoundUsdFor(seconds: number, usdPerMin: number): numbe
   return Math.ceil((Math.max(0, seconds) / 60) * usdPerMin * 10_000) / 10_000;
 }
 
+/**
+ * Music (docs/music.md): POST /v1/music, JSON {prompt, music_length_ms (3,000 to 600,000), force_instrumental}, query
+ * `output_format`; returns the audio bytes. API price published at $0.15 per minute (elevenlabs.io/pricing/api, read
+ * 2026-12-03); plan credits are spent first. One configuration change (`PRISM_STUDIO_ELEVENLABS_MUSIC_USD_PER_MIN`).
+ */
+export const ELEVENLABS_DEFAULT_MUSIC_USD_PER_MIN = 0.15;
+export const ELEVENLABS_MUSIC_PRICING_VERSION = "elevenlabs-api-music-2026-12-03";
+export const ELEVENLABS_MUSIC_MIN_MS = 3_000;
+/** ElevenLabs allows 10 minutes; a scene's underscore is capped at 5 so one call stays inside the worker's time. */
+export const ELEVENLABS_MUSIC_MAX_MS = 300_000;
+export const ELEVENLABS_MUSIC_TEXT_MAX = 1_000;
+
+export function elevenLabsMusicUsdPerMin(env: Record<string, string | undefined>): number {
+  const raw = env.PRISM_STUDIO_ELEVENLABS_MUSIC_USD_PER_MIN?.trim();
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= 10 ? n : ELEVENLABS_DEFAULT_MUSIC_USD_PER_MIN;
+}
+
 /** The configured price per 1,000 characters (USD). Invalid or missing overrides fall back to the published price. */
 export function elevenLabsUsdPer1kChars(env: Record<string, string | undefined>): number {
   const raw = env.PRISM_STUDIO_ELEVENLABS_USD_PER_1K_CHARS?.trim();

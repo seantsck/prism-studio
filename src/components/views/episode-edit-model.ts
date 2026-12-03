@@ -227,6 +227,9 @@ export interface EditPageVM {
   /** Sound (docs/sound.md): items whose Shot has a current sound they do not have yet; items with a sound */
   soundChanges?: number;
   soundItems?: number;
+  /** Music (docs/music.md): the scenes' current music differs from the edit's; scenes with music in the edit */
+  musicChanged?: boolean;
+  musicScenes?: number;
   /** 5B-V3: the title card slots */
   titles: TitleSlotVM[];
   /** 5B-V3: saved revisions (oldest first) and which one the working edit is */
@@ -791,6 +794,7 @@ function playbackOf(data: ProjectData, edit: EpisodeEdit, rows: RowVM[]): Playba
         const take = data.takes.find((t) => t.id === takeId);
         return assetUrl(take?.audioAssetId ? data.assets.find((a) => a.id === take.audioAssetId) : undefined);
       },
+      sceneOf: (shotId) => data.shots.find((s) => s.id === shotId)?.sceneId ?? null,
     },
     new Set(rows.filter((r) => r.badges.some((b) => b.label === "Source unavailable")).map((r) => r.key)),
   );

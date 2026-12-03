@@ -92,6 +92,22 @@ export class HttpElevenLabsTransport implements ElevenLabsTransport {
     };
   }
 
+  async music(call: Parameters<ElevenLabsTransport["music"]>[0]): Promise<ElevenLabsAudio> {
+    const res = await this.post(
+      `/v1/music?output_format=${encodeURIComponent(call.outputFormat)}`,
+      { prompt: call.prompt, music_length_ms: call.lengthMs, force_instrumental: true },
+      call,
+      "audio/mpeg",
+    );
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return {
+      bytes,
+      contentType: res.headers.get("content-type"),
+      characterCost: null,
+      requestId: res.headers.get("request-id"),
+    };
+  }
+
   async sound(call: Parameters<ElevenLabsTransport["sound"]>[0]): Promise<ElevenLabsAudio> {
     const res = await this.post(
       `/v1/sound-generation?output_format=${encodeURIComponent(call.outputFormat)}`,

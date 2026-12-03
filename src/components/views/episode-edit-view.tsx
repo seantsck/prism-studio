@@ -8,6 +8,7 @@ import {
   createEpisodeEdit,
   resetEditToStoryOrder,
   useCurrentShotMedia,
+  useCurrentMusic,
   useCurrentSounds,
 } from "@/server/episode-edit-actions";
 import { AddShotPanel, ItemEditor, ItemOrderControls, type EditTarget } from "./episode-edit-controls";
@@ -182,6 +183,17 @@ export function EpisodeEditView({
                 {page.soundChanges
                   ? `Put each shot's sound under its clip (${page.soundChanges})`
                   : `Sound under ${page.soundItems} item${page.soundItems === 1 ? "" : "s"}`}
+              </Button>
+            </ActionForm>
+          ) : null}
+          {/* Music (docs/music.md): each scene's music under it, one explicit revision */}
+          {page.musicChanged || page.musicScenes ? (
+            <ActionForm action={useCurrentMusic} quiet>
+              <EditTargetFields target={target} />
+              <Button size="sm" type="submit" disabled={!page.musicChanged} data-testid="use-current-music">
+                {page.musicChanged
+                  ? "Put each scene's music under it"
+                  : `Music under ${page.musicScenes} scene${page.musicScenes === 1 ? "" : "s"}`}
               </Button>
             </ActionForm>
           ) : null}

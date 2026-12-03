@@ -129,7 +129,12 @@ const mapRevision = (r: Row): SavedEditRevision => {
     number: num(r.number),
     editRevision: num(r.edit_revision),
     label: String(r.label ?? ""),
-    snapshot: { editRate: snap.editRate, items: snap.items, titles: snap.titles },
+    snapshot: {
+      editRate: snap.editRate,
+      items: snap.items,
+      titles: snap.titles,
+      ...(snap.music?.length ? { music: snap.music } : {}),
+    },
     fingerprint: String(r.fingerprint),
     restoredFromId: str(r.restored_from),
     createdBy: str(r.created_by),
@@ -241,6 +246,14 @@ export class PostgresEpisodeEditData implements EpisodeEditRepository {
         .filter((i) => String(i.edit_id) === String(r.id))
         .map((i) => mapItem(i, placements.rows)),
       titles: mapTitles(r.titles),
+      // 0075: absent before the migration (no column): no music
+      music: Array.isArray(r.music)
+        ? (r.music as Array<Record<string, unknown>>).map((m) => ({
+            sceneId: String(m.sceneId),
+            attemptId: String(m.attemptId),
+            assetId: String(m.assetId),
+          }))
+        : [],
     }));
   }
 
@@ -489,6 +502,12 @@ export class PostgresEpisodeEditData implements EpisodeEditRepository {
         );
       if (performanceChanged) await this.insertPlacements(c, next.projectId, item);
     }
+    // 0075: written only when it changes, so a database before 0075 keeps working for edits without music
+    if (!same(current.music ?? [], next.music ?? []))
+      await c.query("update episode_edits set music = $2::jsonb where id = $1", [
+        next.id,
+        JSON.stringify(next.music ?? []),
+      ]);
     if (!same(current.titles ?? [], next.titles ?? []))
       await c.query("update episode_edits set titles = $2::jsonb where id = $1", [
         next.id,
@@ -640,7 +659,14 @@ export class PostgresEpisodeEditData implements EpisodeEditRepository {
         editId: input.editId,
         projectId: input.projectId,
         expectedRevision: input.expectedRevision,
-        ops: [{ op: "restore", items: saved.snapshot.items, titles: saved.snapshot.titles }],
+        ops: [
+          {
+            op: "restore",
+            items: saved.snapshot.items,
+            titles: saved.snapshot.titles,
+            music: saved.snapshot.music ?? [],
+          },
+        ],
         userId: input.userId,
         now: input.now,
       });
