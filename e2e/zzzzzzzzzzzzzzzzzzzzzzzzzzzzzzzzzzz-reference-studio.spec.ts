@@ -220,6 +220,10 @@ test("A: the Studio is in the navigation, opens on the first Character and offer
   await nav.getByRole("link", { name: "Clips", exact: true }).click();
   await expect(page.getByRole("heading", { name: /^Film — / })).toBeVisible();
   await expect(page.locator("#clips")).toBeVisible();
+  // 7 · Watch ends with the episode's edit and render
+  await nav.getByRole("link", { name: "Edit & render" }).click();
+  await expect(page).toHaveURL(/\/edit$/);
+  await expect(page.getByText("Episode", { exact: true }).first()).toBeVisible();
   // Next step: seven steps, the last one the clips
   await nav.getByRole("link", { name: "Next step" }).click();
   await expect(page.getByTestId("prep-step")).toHaveCount(7);

@@ -88,6 +88,10 @@ export interface ClipShot {
   /** the Shot's clip (its approved animation), playable */
   clip: { attemptId: string; url: string | null; outOfDate: boolean } | null;
   making: boolean;
+  /** when the clip being made started (its job's start, else when it was asked for); null when none is being made */
+  startedAt: string | null;
+  /** asked for, but no worker has started it yet */
+  queued: boolean;
   /** a clip finished a moment ago and is being put in place (the page keeps refreshing) */
   finishing: boolean;
   failed: string | null;
@@ -107,6 +111,19 @@ export interface EpisodeClipsState {
   suggested: string;
   atOnce: number;
   activeInProject: number;
+  /**
+   * How long a clip usually takes with each engine in this project, in seconds: the median of its finished clips'
+   * start-to-finish times (the last 20). null for an engine with no finished clip yet: no estimate is made up.
+   */
+  typicalSeconds: Record<string, number | null>;
+}
+
+/** The median of a list of numbers (null for none). */
+export function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const v = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 ? v[mid]! : (v[mid - 1]! + v[mid]!) / 2;
 }
 
 const FINISHING_MS = 10 * 60_000;
@@ -115,6 +132,7 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
   const generation = await getGenerationRepo({ startInlineWorker: false });
   const active = await generation.listActiveProjectJobs(data.project.id);
   const jobs = new Set(active.map((j) => j.attemptId));
+  const jobOf = new Map(active.map((j) => [j.attemptId, j]));
   const engines = shotClipEngines();
   const assets = new Map(data.assets.map((a) => [a.id, a]));
   const frames = new Map((data.productionFrames ?? []).map((f) => [f.id, f]));
@@ -130,12 +148,40 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
     .find((v) => engines.some((e) => e.value === v));
   const suggested = used ?? engines.find((e) => e.paid && !e.test)?.value ?? engines[0]?.value ?? "";
 
+  // how long each engine's clips take here: only engines that have finished a clip in this project are asked about
+  const animations = new Set(data.attempts.filter(isAnimationAttempt).map((a) => a.id));
+  const finishedWith = new Set(
+    data.attempts
+      .filter((a) => animations.has(a.id) && a.status === "succeeded")
+      .map((a) => `${a.provider}/${a.model}`),
+  );
+  const typicalSeconds: Record<string, number | null> = {};
+  for (const e of engines) {
+    typicalSeconds[e.value] = null;
+    if (!finishedWith.has(e.value)) continue;
+    const [provider, ...rest] = e.value.split("/");
+    const rows = await generation.listProjectGenerations(data.project.id, {
+      provider,
+      model: rest.join("/"),
+      statuses: ["succeeded"],
+      limit: 20,
+    });
+    const times = rows
+      .filter((x) => animations.has(x.attempt.id) && x.job?.completedAt)
+      .map((x) => (Date.parse(x.job!.completedAt!) - Date.parse(x.job!.startedAt ?? x.job!.createdAt)) / 1000)
+      .filter((t) => Number.isFinite(t) && t >= 0);
+    const m = median(times);
+    typicalSeconds[e.value] = m === null ? null : Math.max(1, Math.round(m));
+  }
+
   const rowOf = (shot: Shot): ClipShot => {
     const ctx = buildShotContext(data, shot.id);
     const tries = clipTries(data, shot.id);
     const newest = tries[0] ?? null;
     const approved = tries.find((a) => a.approved) ?? null;
     const frame = frames.get(chosen.get(shot.id) ?? "");
+    // the try being made now, and its job
+    const live = tries.map((a) => jobOf.get(a.id)).find((j) => !!j) ?? null;
     const pictureCurrent =
       !!ctx.selectedProductionFrame &&
       productionFrameFreshness(ctx, ctx.selectedProductionFrame).status !== "stale";
@@ -153,6 +199,8 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
           }
         : null,
       making: tries.some((a) => jobs.has(a.id) || inFlight(a)),
+      startedAt: live ? (live.startedAt ?? live.createdAt) : null,
+      queued: !!live && !live.startedAt,
       finishing: !approved && !!newest && newest.status === "succeeded" && newest.createdAt >= recent,
       failed:
         newest && !approved && (newest.status === "failed" || newest.status === "cancelled")
@@ -183,6 +231,7 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
     suggested,
     atOnce: getGenerationConfig().limits.maxActivePerProject,
     activeInProject: active.length,
+    typicalSeconds,
   };
 }
 

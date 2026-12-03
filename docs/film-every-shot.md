@@ -57,3 +57,12 @@ Once Shots have clips, the box links to the Episode edit, whose first assembly u
 chosen voice takes under it (`proposeEpisodeAssembly`).
 
 No migration. No worker change.
+
+## Progress
+
+While shots are filmed, a bar shows the run: done, being filmed, queued at the engine, waiting their turn, failed (the
+run is the shots asked for, kept for the browser tab; after a reload without it, the shots being made). Each shot being
+filmed shows the time since it started against how long a clip usually takes with that engine in this project: the
+median start-to-finish time of its last 20 finished clips (`typicalSeconds`). An engine with no finished clip here has
+no estimate, and none is made up. On the live site, Runway Gen-4.5 took 78 to 231 s per 4-second clip (scene 1,
+2026-12-03), apparently filming them one after another.

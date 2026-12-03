@@ -83,7 +83,7 @@ import {
   type ClipsQuote,
   type FilmResult,
 } from "../episode-clip-actions";
-import { autoUseShotClips, episodeClipsState } from "../episode-clips";
+import { autoUseShotClips, episodeClipsState, median } from "../episode-clips";
 import { isAnimationAttempt } from "@/domain/generation/schemas";
 import { SILENT_MS } from "@/domain/clip-length";
 import { buildShotContext } from "@/domain/context";
@@ -348,6 +348,44 @@ describe("clips for every shot", () => {
       waiting: [],
       message: "Nothing to film.",
     });
+  });
+
+  it("shows progress: each shot being filmed says when it started; an engine's usual time comes only from its finished clips", async () => {
+    await pictureEveryShot();
+    await approve();
+    // no clip finished with this engine yet: no time is made up
+    const before = await episodeClipsState(await load(), episodeOf(await load()));
+    expect(before.typicalSeconds[VIDEO]).toBeNull();
+    expect(before.scenes.flatMap((s) => s.shots).every((r) => r.startedAt === null && !r.queued)).toBe(true);
+
+    // asked for, not yet picked up by a worker: being made, queued, with the time it was asked for
+    const asked = Date.now();
+    const r = await film(VIDEO);
+    expect(r.started.length).toBeGreaterThan(0);
+    const during = (await episodeClipsState(await load(), episodeOf(await load()))).scenes.flatMap(
+      (s) => s.shots,
+    );
+    for (const id of r.started) {
+      const row = during.find((x) => x.id === id)!;
+      expect(row).toMatchObject({ making: true, queued: true });
+      expect(Date.parse(row.startedAt!)).toBeGreaterThanOrEqual(asked - 1000);
+    }
+    // a shot not asked for has no start time
+    expect(during.filter((x) => !r.started.includes(x.id)).every((x) => x.startedAt === null)).toBe(true);
+
+    // once clips finished with it, the engine has a usual time (whole seconds, at least 1); others still have none
+    await filmAll(VIDEO);
+    const after = await episodeClipsState(await load(), episodeOf(await load()));
+    expect(after.typicalSeconds[VIDEO]).toBeGreaterThanOrEqual(1);
+    expect(Number.isInteger(after.typicalSeconds[VIDEO])).toBe(true);
+    expect(after.typicalSeconds[PAID_VIDEO]).toBeNull();
+    expect(after.scenes.flatMap((s) => s.shots).every((x) => !x.making && x.startedAt === null)).toBe(true);
+  });
+
+  it("median: the middle value, the mean of the two middle ones, none for none", () => {
+    expect(median([])).toBeNull();
+    expect(median([78, 231, 153])).toBe(153);
+    expect(median([78, 153, 231, 229])).toBe(191);
   });
 
   it("a shot whose lines are not recorded waits for its voices; once recorded, it is filmed at their length", async () => {
