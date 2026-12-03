@@ -32,6 +32,28 @@ import { ELEVENLABS_REFUSED, voiceRefusalText } from "@/domain/voices";
 const REFUSED_CODES = new Set([ELEVENLABS_REFUSED, "elevenlabs_http_403"]);
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { getRepo } from "./repo";
+import { viewSlots } from "./auto-add-views";
+import { visualRoleOf } from "@/domain/visual-bible";
+import { previewUrl } from "@/lib/utils";
+
+/** The picture that shows who a Character is: its canonical identity, else its front view, else any of its pictures. */
+function pictureOf(data: ProjectData, characterId: string): string | null {
+  const assets = new Map(data.assets.map((a) => [a.id, a]));
+  const canonical = data.identityRefs.find(
+    (r) => r.characterId === characterId && visualRoleOf(r) === "canonical",
+  )?.assetId;
+  const front = viewSlots(data, characterId).front?.asset?.id;
+  for (const id of [canonical, front]) {
+    const url = id ? previewUrl(assets.get(id)) : null;
+    if (url) return url;
+  }
+  // else the first of its pictures that can be shown
+  for (const r of data.identityRefs) {
+    const url = r.characterId === characterId && r.assetId ? previewUrl(assets.get(r.assetId)) : null;
+    if (url) return url;
+  }
+  return null;
+}
 
 /**
  * VOICES FOR EVERY LINE (docs/voices.md), read side: who speaks in an episode and with which voice, which lines have a
@@ -55,6 +77,11 @@ export interface EpisodeVoiceSpeaker {
   sceneNumber: string | null;
   /** "Yumeko", or "Student 2" */
   name: string;
+  /** the Character's picture (its canonical identity, else its front view, else its first reference), to see who
+   * the voice is for */
+  pictureUrl: string | null;
+  /** the Character's own page */
+  characterHref: string;
   /** an extra: the other speakers of the same part that have a voice, to give this one the same voice */
   sameAs: Array<{ key: string; name: string }>;
   lineCount: number;
@@ -218,6 +245,8 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
     const language = own[0]?.line.language ?? "ja";
     speakers.push({
       key: slot.key,
+      pictureUrl: pictureOf(data, characterId),
+      characterHref: `/projects/${data.project.slug}/characters/${characterId}`,
       characterId,
       sceneId,
       sceneNumber: slot.sceneNumber,
