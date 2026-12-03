@@ -24,11 +24,50 @@ export function getPool(): pg.Pool {
   if (!connectionTargetsRef(url, deploymentTarget().ref)) {
     throw new Error("SUPABASE_DB_URL does not target the Prism Studio project; refusing to connect.");
   }
-  globalThis.__prismPool ??= new pg.Pool({
-    connectionString: url,
-    ssl: { rejectUnauthorized: false },
-    max: 10,
-    idleTimeoutMillis: 30_000,
-  });
+  globalThis.__prismPool ??= withConnectRetry(
+    new pg.Pool({
+      connectionString: url,
+      ssl: { rejectUnauthorized: false },
+      // few connections per server instance, let go quickly: a page that loads many pictures at once spreads over
+      // many instances, and the database's pooler admits a fixed number of clients across all of them
+      max: POOL_MAX,
+      idleTimeoutMillis: POOL_IDLE_MS,
+    }),
+  );
   return globalThis.__prismPool;
+}
+
+export const POOL_MAX = 4;
+export const POOL_IDLE_MS = 10_000;
+/** waits before each new try when the pooler is full (about 3.5 s in all) */
+export const CONNECT_RETRY_MS = [250, 750, 2500] as const;
+
+/** The pooler refused a new client because it is full: nothing was run, so trying again is safe. */
+export const poolerFull = (err: unknown) =>
+  /EMAXCONN|max client connections reached|too many clients already|remaining connection slots are reserved/i.test(
+    String((err as { message?: unknown })?.message ?? ""),
+  );
+
+/**
+ * `pool.connect()` that waits and tries again (a few times) when the database's pooler is full for a moment, instead
+ * of failing the page or action at once. Only a refused connection is retried: no statement has run yet.
+ */
+export function withConnectRetry(pool: pg.Pool, waits: readonly number[] = CONNECT_RETRY_MS): pg.Pool {
+  const connect = pool.connect.bind(pool) as () => Promise<pg.PoolClient>;
+  const retrying = async (): Promise<pg.PoolClient> => {
+    for (let i = 0; ; i++) {
+      try {
+        return await connect();
+      } catch (err) {
+        if (i >= waits.length || !poolerFull(err)) throw err;
+        await new Promise((r) => setTimeout(r, waits[i]));
+      }
+    }
+  };
+  // the callback form (pool.query uses it) is left as it is
+  pool.connect = ((cb?: unknown) =>
+    typeof cb === "function"
+      ? (connect as unknown as (c: unknown) => void).call(pool, cb)
+      : retrying()) as typeof pool.connect;
+  return pool;
 }
