@@ -80,6 +80,7 @@ import { autoUseShotPictures, episodeFramesState } from "../episode-frames";
 import {
   approveForFilming,
   filmShots,
+  stopFilming,
   quoteClips,
   type ClipsQuote,
   type FilmResult,
@@ -1225,5 +1226,42 @@ describe("shot lengths from the story", () => {
     const cleared = await load();
     for (const r of open) expect(cleared.shots.find((s) => s.id === r.id)!.targetDurationMs).toBeNull();
     expect(cleared.shots.find((s) => s.id === first.id)!.targetDurationMs).toBe(filmedTarget);
+  });
+});
+
+describe("stop filming", () => {
+  it("stops every clip of the episode not started yet (never charged), or only the shots named", async () => {
+    await pictureEveryShot();
+    await approve();
+    const ep = episodeOf(await load()).id;
+    // asked for, not yet picked up by a worker
+    const r = await film(VIDEO);
+    expect(r.started.length).toBeGreaterThan(1);
+    const pid = (await load()).project.id;
+    const active = async () => (await repo.generation.listActiveProjectJobs(pid)).length;
+    expect(await active()).toBe(r.started.length);
+
+    // one shot first
+    const one = r.started[0]!;
+    const first = await stopFilming(form({ episodeId: ep, shotIds: one }));
+    expect(first).toMatchObject({ ok: true, message: "1 clip not started yet: stopped, never charged." });
+    expect(await active()).toBe(r.started.length - 1);
+    // then the rest
+    const rest = await stopFilming(form({ episodeId: ep }));
+    expect(rest.ok && rest.message).toContain(`${r.started.length - 1} clips not started yet`);
+    expect(await active()).toBe(0);
+    expect(await stopFilming(form({ episodeId: ep }))).toMatchObject({
+      ok: true,
+      message: "Nothing is being filmed.",
+    });
+    // shown as stopped, never as failed
+    const rows = (await episodeClipsState(await load(), episodeOf(await load()))).scenes.flatMap(
+      (x) => x.shots,
+    );
+    const stoppedRows = rows.filter((x) => r.started.includes(x.id));
+    expect(stoppedRows.every((x) => x.stopped && x.failed === null)).toBe(true);
+    // the worker never runs them
+    await work();
+    expect(clipsOf(await load()).filter((a) => a.status === "succeeded")).toHaveLength(0);
   });
 });

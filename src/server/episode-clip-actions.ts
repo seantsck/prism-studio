@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { CandidateError } from "@/data/candidates-repository";
 import { buildShotContext } from "@/domain/context";
 import { clipLengthFor, spokenLength, type ClipLength } from "@/domain/clip-length";
+import { isAnimationAttempt } from "@/domain/generation/schemas";
 import { productionFrameFreshness } from "@/domain/production-frame";
 import { userPrice } from "@/domain/pricing/user-price";
 import { shotSchema, type Episode, type ProjectData, type Shot } from "@/domain/schemas";
@@ -363,6 +364,59 @@ async function approveForFilming_impl(form: FormData): Promise<ActionResult> {
     ok: true,
     message: `Approved ${unapproved.length} shot${unapproved.length === 1 ? "" : "s"} for filming.`,
   };
+}
+
+/**
+ * STOP (docs/film-every-shot.md): every clip of the episode still being made (or only the shots named) is stopped.
+ * One not sent yet is cancelled here and never charged; one already with the engine is asked to stop there (the
+ * worker asks the provider; the engine may still charge for what it has already done).
+ */
+async function stopFilming_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const episode = episodeOf(data, form);
+  const only = new Set(str(form, "shotIds").split(",").filter(Boolean));
+  const shots = new Set(
+    episodeShots(data, episode.id)
+      .map((s) => s.id)
+      .filter((id) => only.size === 0 || only.has(id)),
+  );
+  const clips = new Set(
+    data.attempts.filter((a) => a.shotId && shots.has(a.shotId) && isAnimationAttempt(a)).map((a) => a.id),
+  );
+  const generation = await getGenerationRepo();
+  const active = (await generation.listActiveProjectJobs(data.project.id)).filter((j) =>
+    clips.has(j.attemptId),
+  );
+  const now = new Date().toISOString();
+  let unsent = 0;
+  let sent = 0;
+  for (const job of active) {
+    if (job.status === "cancel_requested") continue;
+    const after = await generation.requestCancel(job.id, now);
+    if (after?.status === "cancelled") unsent++;
+    else sent++;
+  }
+  revalidatePath(`/projects/${slug}`, "layout");
+  const s = (n: number) => (n === 1 ? "" : "s");
+  return {
+    ok: true,
+    message:
+      unsent + sent === 0
+        ? "Nothing is being filmed."
+        : [
+            unsent ? `${unsent} clip${s(unsent)} not started yet: stopped, never charged.` : "",
+            sent
+              ? `${sent} clip${s(sent)} already with the engine: asked to stop (the engine may charge for what it has done).`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+  };
+}
+
+export async function stopFilming(form: FormData): Promise<ActionResult> {
+  return runAction(() => stopFilming_impl(form), { name: "stopFilming" });
 }
 
 export async function approveForFilming(form: FormData): Promise<ActionResult> {
