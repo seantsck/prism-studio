@@ -167,6 +167,23 @@ describe("5B-V4 render plan", () => {
     expect(buildRenderPlan(silent, deliveryProfile(silent.target)).hasAudio).toBe(false);
   });
 
+  it("sound (0074): a Shot's sound plays from its item's start for the item's length, beside the lines", () => {
+    const e = ojou();
+    e.items[0] = { ...e.items[0]!, sound: { attemptId: "snd", assetId: "tone" } };
+    const m = buildRenderManifest(data(), e);
+    expect(m.audio.sound).toEqual([{ itemId: "i1", assetId: "tone", startMs: 4000, durationMs: 4000 }]);
+    const plan = buildRenderPlan(m, deliveryProfile(m.target), fonts);
+    const a = plan.pieces[1]!;
+    expect(a.audio).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "take", offsetMs: 800 }),
+        expect.objectContaining({ kind: "sound", assetId: "tone", offsetMs: 0, sourceStartMs: 0 }),
+      ]),
+    );
+    // a sound adds no manifest key to an edit without one
+    expect(buildRenderManifest(data(), ojou()).audio).not.toHaveProperty("sound");
+  });
+
   it("1. a final render refuses missing media, naming the Shots", () => {
     const m = buildRenderManifest(
       data(),

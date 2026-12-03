@@ -188,7 +188,7 @@ describe("ElevenLabs voices", () => {
       p.validateRequest(req({ purpose: "voice_design", providerOptions: { sampleText: "短い" } })).ok,
     ).toBe(false);
     expect(p.validateRequest(req({ purpose: "production_frame" })).errors).toContain(
-      "ElevenLabs is used only for voices.",
+      "ElevenLabs is used only for voices and sound.",
     );
   });
 
@@ -307,5 +307,76 @@ describe("ElevenLabs voices", () => {
     expect(last.init.body).toBeInstanceOf(FormData);
     expect((last.init.body as FormData).get("name")).toBe("Sean");
     expect((last.init.headers as Record<string, string>)["content-type"]).toBeUndefined();
+  });
+});
+
+describe("ElevenLabs sound", () => {
+  const sound = (over: Partial<GenerationRequest> = {}) =>
+    req({
+      purpose: "shot_sound",
+      prompt: { positive: "Rain on a roof.", negative: "" },
+      durationMs: 4_000,
+      providerOptions: {},
+      ...over,
+    });
+
+  it("makes one sound exactly as long as asked, priced per second at $0.12 a minute", async () => {
+    const { fake, p } = provider();
+    expect(p.estimateCost(sound())).toMatchObject({ amount: 0.008, currency: "USD", units: 4 });
+    const sub = await p.submit(sound(), plan, ctx());
+    expect(fake.calls).toEqual([{ op: "sound", text: "Rain on a roof.", durationSeconds: 4 }]);
+    const res = await p.fetchResult(
+      {
+        providerJobId: sub.providerJobId,
+        model: "eleven-v4",
+        pollCount: 0,
+        submittedAt: null,
+        idempotencyKey: "k",
+      },
+      sound(),
+    );
+    expect(res.outputs).toHaveLength(1);
+    expect(res.outputs[0]).toMatchObject({ role: "primary", kind: "audio", filename: "sound-1.wav" });
+    expect(res.cost).toMatchObject({ amount: 0.008 });
+  });
+
+  it("refuses a sound with no words, or shorter than half a second or longer than 30", () => {
+    const { p } = provider();
+    expect(p.validateRequest(sound({ prompt: { positive: " ", negative: "" } })).errors).toEqual([
+      "Describe what the shot sounds like.",
+    ]);
+    expect(p.validateRequest(sound({ durationMs: 400 })).ok).toBe(false);
+    expect(p.validateRequest(sound({ durationMs: 31_000 })).ok).toBe(false);
+    expect(p.validateRequest(sound({ durationMs: 30_000 })).ok).toBe(true);
+  });
+
+  it("HTTP: the documented path and body", async () => {
+    const seen: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      seen.push({ url, init });
+      return new Response(new Uint8Array([1, 2]), { status: 200, headers: { "content-type": "audio/mpeg" } });
+    }) as unknown as typeof fetch;
+    const t = new HttpElevenLabsTransport({ apiKey: "secret-key", fetchImpl });
+    const r = await t.sound({
+      text: "Rain",
+      durationSeconds: 4.2,
+      promptInfluence: 0.5,
+      outputFormat: "mp3_44100_128",
+      timeoutMs: 1000,
+    });
+    expect(r.bytes).toEqual(new Uint8Array([1, 2]));
+    expect(seen[0]!.url).toBe("https://api.elevenlabs.io/v1/sound-generation?output_format=mp3_44100_128");
+    expect(JSON.parse(String(seen[0]!.init.body))).toEqual({
+      text: "Rain",
+      duration_seconds: 4.2,
+      prompt_influence: 0.5,
+    });
+  });
+
+  it("a key without the Sound Effects permission is named as such", () => {
+    const e = mapElevenLabsError(
+      new ElevenLabsTransportError(401, "http_401", "missing_permissions", false, "missing_permissions"),
+    );
+    expect(e.message).toContain("Sound Effects");
   });
 });

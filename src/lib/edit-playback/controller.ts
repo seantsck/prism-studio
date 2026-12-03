@@ -32,6 +32,8 @@ export interface MediaPort {
   play(): Promise<void>;
   pause(): void;
   setMuted(muted: boolean): void;
+  /** 0..1; optional (a port without it plays at full volume) */
+  setVolume?(volume: number): void;
   /** the element reports its media cannot be loaded or decoded */
   onError(cb: () => void): void;
   dispose(): void;
@@ -70,7 +72,7 @@ export interface PlaybackSnapshot {
   underSourceMs: number | null;
   videoMuted: boolean;
   /** the placements sounding now, with where in its take each should be */
-  placements: Array<{ key: string; sourceMs: number; audible: boolean }>;
+  placements: Array<{ key: string; sourceMs: number; audible: boolean; sound?: boolean }>;
   failedPictures: ReadonlySet<string>;
   failedTakes: ReadonlySet<string>;
   /** the browser refused to start media (e.g. no user gesture); the clock still runs */
@@ -133,6 +135,7 @@ export class RoughCutController {
         key: p.key,
         sourceMs: placementSourceMs(p, this.t),
         audible: Boolean(p.audioUrl) && !this.failedTakes.has(p.key),
+        ...(p.sound ? { sound: true } : {}),
       })),
       failedPictures: this.failedPictures,
       failedTakes: this.failedTakes,
@@ -264,6 +267,7 @@ export class RoughCutController {
           this.emit();
         });
         port.load(p.audioUrl);
+        if (p.volume !== undefined) port.setVolume?.(p.volume);
         port.seekMs(expected);
         entry = { port, started: false };
         this.audio.set(p.key, entry);

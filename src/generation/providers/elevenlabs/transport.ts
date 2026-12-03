@@ -43,6 +43,15 @@ export interface ElevenLabsTransport {
   keep(
     call: CallOptions & { name: string; description: string; generatedVoiceId: string },
   ): Promise<{ voiceId: string }>;
+  /** Sound effects (docs/sound.md): a sound made from a description, exactly as long as asked. */
+  sound(
+    call: CallOptions & {
+      text: string;
+      durationSeconds: number;
+      promptInfluence: number;
+      outputFormat: string;
+    },
+  ): Promise<ElevenLabsAudio>;
   /** Instant Voice Cloning: a voice made from the creator's own recording. */
   clone(
     call: CallOptions & {

@@ -6,6 +6,7 @@ import {
   pinEditItemTake,
   removeEditItem,
   repinSelectedTakes,
+  removeEditItemSound,
   setEditItemClipAudio,
   setEditItemHold,
   setEditItemSource,
@@ -245,6 +246,19 @@ export function ItemEditor({ target, editor }: { target: EditTarget; editor: Ite
             </ActionForm>
           </div>
         </div>
+
+        {editor.sound ? (
+          <ActionForm action={removeEditItemSound} successMessage="" data-testid="item-sound-form">
+            <Hidden target={target} itemId={editor.itemId} />
+            <div className={sectionTitle}>Shot&apos;s sound</div>
+            <p className="text-[11px] text-muted">
+              Its ambience and effects play under this clip, below the lines (made on the Sound page).
+            </p>
+            <Button type="submit" size="sm" variant="ghost" className="mt-1" data-testid="remove-item-sound">
+              Remove the sound from this item
+            </Button>
+          </ActionForm>
+        ) : null}
 
         {editor.clipAudio ? (
           <ActionForm

@@ -237,7 +237,8 @@ export class MemoryEpisodeEditService implements EpisodeEditRepository {
         p.item.sourceAudio !== item.sourceAudio ||
         !same(p.item.performanceBasis, item.performanceBasis) ||
         !same(p.item.incomingCutIntent ?? null, item.incomingCutIntent ?? null) ||
-        !same(p.item.incomingTransition ?? null, item.incomingTransition ?? null)
+        !same(p.item.incomingTransition ?? null, item.incomingTransition ?? null) ||
+        !same(p.item.sound ?? null, item.sound ?? null)
       )
         this.itemStamps.set(item.id, now);
     });

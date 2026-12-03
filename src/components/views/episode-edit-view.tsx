@@ -4,7 +4,12 @@ import { ActionForm } from "@/components/action-form";
 import { Badge, Button, Empty, PageHeader } from "@/components/ui";
 import type { Episode, ProjectData } from "@/domain/schemas";
 import type { EpisodeEditPage } from "@/server/episode-edit-page";
-import { createEpisodeEdit, resetEditToStoryOrder, useCurrentShotMedia } from "@/server/episode-edit-actions";
+import {
+  createEpisodeEdit,
+  resetEditToStoryOrder,
+  useCurrentShotMedia,
+  useCurrentSounds,
+} from "@/server/episode-edit-actions";
 import { AddShotPanel, ItemEditor, ItemOrderControls, type EditTarget } from "./episode-edit-controls";
 import { EditPlayer, SeekButton } from "./episode-edit-player";
 import { ManifestPanel, RevisionPanel, TitlePanel, TransitionControl } from "./episode-edit-v3-controls";
@@ -169,6 +174,17 @@ export function EpisodeEditView({
                 : `Use current Shot Clips and frames (${page.currentMediaChanges})`}
             </Button>
           </ActionForm>
+          {/* Sound (docs/sound.md): each Shot's sound under its clip, one explicit revision */}
+          {page.soundChanges || page.soundItems ? (
+            <ActionForm action={useCurrentSounds} quiet>
+              <EditTargetFields target={target} />
+              <Button size="sm" type="submit" disabled={!page.soundChanges} data-testid="use-current-sounds">
+                {page.soundChanges
+                  ? `Put each shot's sound under its clip (${page.soundChanges})`
+                  : `Sound under ${page.soundItems} item${page.soundItems === 1 ? "" : "s"}`}
+              </Button>
+            </ActionForm>
+          ) : null}
         </div>
         {/* keyed on the revision: a saved change rebuilds playback from the new edit (paused at 0) */}
         <EditPlayer key={page.revision} playback={page.playback} />

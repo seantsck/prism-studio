@@ -28,6 +28,13 @@ import {
   ELEVENLABS_MODEL_ID,
   ELEVENLABS_OUTPUT_FORMAT,
   ELEVENLABS_PRICING_VERSION,
+  ELEVENLABS_SOUND_MAX_S,
+  ELEVENLABS_SOUND_MIN_S,
+  ELEVENLABS_SOUND_PRICING_VERSION,
+  ELEVENLABS_SOUND_PROMPT_INFLUENCE,
+  ELEVENLABS_SOUND_TEXT_MAX,
+  elevenLabsSoundUsdFor,
+  elevenLabsSoundUsdPerMin,
   ELEVENLABS_PROVIDER_ID,
   ELEVENLABS_SECRET_ENV,
   ELEVENLABS_TTS_MODEL,
@@ -108,6 +115,10 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
     return elevenLabsUsdPer1kChars(this.env);
   }
 
+  private soundUsdPerMin(): number {
+    return elevenLabsSoundUsdPerMin(this.env);
+  }
+
   listModels(): GenerationModel[] {
     return [
       {
@@ -181,7 +192,9 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
             ? "POST /v1/text-to-voice"
             : op === "voice_clone"
               ? "POST /v1/voices/add"
-              : "POST /v1/text-to-speech/{voice_id}",
+              : op === "shot_sound"
+                ? "POST /v1/sound-generation"
+                : "POST /v1/text-to-speech/{voice_id}",
       fields: {
         operation: op ?? null,
         model:
@@ -221,11 +234,29 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
     } else if (request.purpose === "voice_clone") {
       if (!str(o.voiceName)) errors.push("The voice needs a name.");
       if (request.references.length !== 1) errors.push("A voice is copied from one recording.");
-    } else errors.push("ElevenLabs is used only for voices.");
+    } else if (request.purpose === "shot_sound") {
+      const n = chars(request.prompt.positive.trim());
+      if (n === 0) errors.push("Describe what the shot sounds like.");
+      if (n > ELEVENLABS_SOUND_TEXT_MAX)
+        errors.push(`A sound description can be at most ${ELEVENLABS_SOUND_TEXT_MAX} characters.`);
+      const sec = (request.durationMs ?? 0) / 1000;
+      if (!(sec >= ELEVENLABS_SOUND_MIN_S && sec <= ELEVENLABS_SOUND_MAX_S))
+        errors.push(`A sound is ${ELEVENLABS_SOUND_MIN_S} to ${ELEVENLABS_SOUND_MAX_S} seconds long.`);
+    } else errors.push("ElevenLabs is used only for voices and sound.");
     return { ok: errors.length === 0, errors };
   }
 
   estimateCost(request: GenerationRequest): CostEstimate {
+    if (request.purpose === "shot_sound") {
+      const perMin = this.soundUsdPerMin();
+      const sec = Math.max(0, (request.durationMs ?? 0) / 1000);
+      return {
+        amount: elevenLabsSoundUsdFor(sec, perMin),
+        currency: "USD",
+        basis: `ElevenLabs sound: ${sec} s at $${perMin} per minute (${ELEVENLABS_SOUND_PRICING_VERSION})`,
+        units: sec,
+      };
+    }
     const rate = this.usdPer1k();
     if (request.purpose === "voice_keep" || request.purpose === "voice_clone")
       return {
@@ -284,7 +315,22 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
       startedAt,
     };
     try {
-      if (request.purpose === "line_voice") {
+      if (request.purpose === "shot_sound") {
+        const r = await transport.sound({
+          ...call,
+          text: request.prompt.positive.trim(),
+          durationSeconds: (request.durationMs ?? 0) / 1000,
+          promptInfluence: ELEVENLABS_SOUND_PROMPT_INFLUENCE,
+          outputFormat: ELEVENLABS_OUTPUT_FORMAT,
+        });
+        held.outputs.push({
+          bytes: r.bytes,
+          mime: audioMime(r.contentType),
+          durationMs: request.durationMs,
+          facts: {},
+        });
+        held.requestId = r.requestId;
+      } else if (request.purpose === "line_voice") {
         const r = await transport.speak({
           ...call,
           voiceId: str(o.voiceId, 200),
@@ -421,7 +467,9 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
         ? "voice-sample"
         : request.purpose === "voice_keep" || request.purpose === "voice_clone"
           ? "voice"
-          : "line";
+          : request.purpose === "shot_sound"
+            ? "sound"
+            : "line";
     const outputs: ProviderOutput[] = held.outputs.map((o, i) => ({
       role: i === 0 ? "primary" : "variant",
       position: i,
@@ -454,7 +502,11 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
         finishReason: "completed",
         usedInputs: request.references.map((r) => r.assetId),
         settings: { operation: request.purpose ?? null, outputFormat: ELEVENLABS_OUTPUT_FORMAT },
-        metadata: { pricingVersion: ELEVENLABS_PRICING_VERSION, characterCost: held.characterCost },
+        metadata: {
+          pricingVersion:
+            request.purpose === "shot_sound" ? ELEVENLABS_SOUND_PRICING_VERSION : ELEVENLABS_PRICING_VERSION,
+          characterCost: held.characterCost,
+        },
       },
       // ElevenLabs reports the characters it billed (`character-cost`) on speech; otherwise the estimate stands
       cost:
@@ -525,7 +577,7 @@ export function mapElevenLabsError(err: unknown): GenerationProviderError {
     return new GenerationProviderError(
       "auth",
       `elevenlabs_http_${s}`,
-      `ElevenLabs refused the key, or the key lacks a permission (Text to Speech, Voices, Voice Generation). ${ps ? `${ps}: ` : ""}${err.message}`.slice(
+      `ElevenLabs refused the key, or the key lacks a permission (Text to Speech, Voices, Voice Generation, Sound Effects). ${ps ? `${ps}: ` : ""}${err.message}`.slice(
         0,
         300,
       ),

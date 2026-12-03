@@ -3,6 +3,7 @@ import path from "node:path";
 import { execMediaTool } from "@/media/ffmpeg";
 import { MediaError } from "@/media/types";
 import type { ResolvedFont } from "./fonts";
+import { SOUND_VOLUME } from "@/domain/edit/playback";
 import type { AudioSource, PictureSource, RenderPiece } from "./plan";
 import { AUDIO_SAMPLE_RATE, type RenderProfile } from "./profile";
 
@@ -278,6 +279,8 @@ export class FfmpegEpisodeRenderer {
         chains.push(
           `[${k}:a]atrim=start=${sec(a.sourceStartMs)}:duration=${sec(a.durationMs)},asetpts=PTS-STARTPTS,` +
             `aresample=${AUDIO_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,` +
+            // a Shot's sound plays below the lines (docs/sound.md)
+            (a.kind === "sound" ? `volume=${SOUND_VOLUME},` : "") +
             `adelay=delays=${delay}S:all=1[s${k}]`,
         );
       });

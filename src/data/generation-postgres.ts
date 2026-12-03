@@ -437,28 +437,35 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       // the subject must exist IN THIS PROJECT (the composite foreign key enforces it too)
       const subject = a.projectCover
         ? { rowCount: 1 }
-        : a.dialogueLineId
-          ? await c.query("select 1 from dialogue_lines where id = $1 and project_id = $2", [
-              a.dialogueLineId,
+        : a.soundShotId
+          ? await c.query("select 1 from shots where id = $1 and project_id = $2", [
+              a.soundShotId,
               a.projectId,
             ])
-          : a.characterId
-            ? await c.query("select 1 from characters where id = $1 and project_id = $2", [
-                a.characterId,
+          : a.dialogueLineId
+            ? await c.query("select 1 from dialogue_lines where id = $1 and project_id = $2", [
+                a.dialogueLineId,
                 a.projectId,
               ])
-            : await c.query("select 1 from locations where id = $1 and project_id = $2", [
-                a.locationId,
-                a.projectId,
-              ]);
+            : a.characterId
+              ? await c.query("select 1 from characters where id = $1 and project_id = $2", [
+                  a.characterId,
+                  a.projectId,
+                ])
+              : await c.query("select 1 from locations where id = $1 and project_id = $2", [
+                  a.locationId,
+                  a.projectId,
+                ]);
       if (subject.rowCount === 0)
         throw new GenerationSubmitError(
           "not_found",
-          a.dialogueLineId
-            ? "That line no longer exists."
-            : a.characterId
-              ? "That character no longer exists."
-              : "That location no longer exists.",
+          a.soundShotId
+            ? "That shot no longer exists."
+            : a.dialogueLineId
+              ? "That line no longer exists."
+              : a.characterId
+                ? "That character no longer exists."
+                : "That location no longer exists.",
         );
 
       const open = await c.query(
@@ -488,12 +495,14 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       const num = await c.query(
         a.projectCover
           ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where project_id = $1 and project_cover"
-          : a.dialogueLineId
-            ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where dialogue_line_id = $1"
-            : a.characterId
-              ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where character_id = $1"
-              : "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where location_id = $1",
-        [a.projectCover ? a.projectId : (a.dialogueLineId ?? a.characterId ?? a.locationId)],
+          : a.soundShotId
+            ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where sound_shot_id = $1"
+            : a.dialogueLineId
+              ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where dialogue_line_id = $1"
+              : a.characterId
+                ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where character_id = $1"
+                : "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where location_id = $1",
+        [a.projectCover ? a.projectId : (a.soundShotId ?? a.dialogueLineId ?? a.characterId ?? a.locationId)],
       );
       const attempt: SubjectImageAttempt = subjectImageAttemptSchema.parse({
         ...a,
@@ -601,6 +610,24 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       const rows = (
         await c.query(
           `select * from generation_attempts where project_id = $1 and shot_id is null and modality = 'audio'
+            order by created_at desc, attempt_number desc`,
+          [projectId],
+        )
+      ).rows;
+      // a Shot's sound (0074) is not a voice; a database without the column has none
+      return this.viewsOf(
+        c,
+        rows.filter((r) => r.sound_shot_id == null),
+        parseSubjectAttempt,
+      );
+    });
+  }
+
+  async listSoundAttempts(projectId: string) {
+    return this.tx(async (c) => {
+      const rows = (
+        await c.query(
+          `select * from generation_attempts where project_id = $1 and sound_shot_id is not null
             order by created_at desc, attempt_number desc`,
           [projectId],
         )

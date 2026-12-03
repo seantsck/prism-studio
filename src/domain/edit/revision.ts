@@ -4,7 +4,7 @@ import type { EditItem, EditTitleCard, EpisodeEdit } from "./model";
 /**
  * Phase 5B-V3: the editorial STATE of an edit, as a saved revision freezes it and as its fingerprint identifies it:
  * edit rate, items in order (each with its own id, pinned picture and trim / hold, clip-audio policy, placements,
- * placement basis, cut intent, transition) and title cards. Not part of it: the edit's id / Project / Episode (the
+ * placement basis, cut intent, transition, sound) and title cards. Not part of it: the edit's id / Project / Episode (the
  * container) and the working revision counter (bumped by every change, including a change and its undo).
  */
 export interface EditState {
@@ -26,6 +26,8 @@ export function editState(edit: Pick<EpisodeEdit, "editRate" | "items" | "titles
       performanceBasis: i.performanceBasis ? { ...i.performanceBasis } : null,
       incomingCutIntent: i.incomingCutIntent ? structuredClone(i.incomingCutIntent) : null,
       incomingTransition: i.incomingTransition ? { ...i.incomingTransition } : null,
+      // 0074: only when there is one, so an edit with no sound fingerprints exactly as before sound existed
+      ...(i.sound ? { sound: { attemptId: i.sound.attemptId, assetId: i.sound.assetId } } : {}),
     })),
     titles: [...(edit.titles ?? [])]
       .sort((a, b) => (a.placement < b.placement ? -1 : a.placement > b.placement ? 1 : 0))

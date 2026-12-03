@@ -8,6 +8,7 @@ import {
   playheadLabel,
   videoSourceMs,
   type PlaybackPlan,
+  SOUND_VOLUME,
 } from "@/domain/edit/playback";
 import { DRIFT_MS, RoughCutController, type MediaPort, type PlaybackSnapshot } from "../controller";
 
@@ -138,6 +139,7 @@ class FakePort implements MediaPort {
   t = 0;
   playing = false;
   muted = true;
+  volume = 1;
   seeks: number[] = [];
   disposed = false;
   rejectWith: string | null = null;
@@ -162,6 +164,9 @@ class FakePort implements MediaPort {
   }
   setMuted(m: boolean) {
     this.muted = m;
+  }
+  setVolume(v: number) {
+    this.volume = v;
   }
   onError(cb: () => void) {
     this.err = cb;
@@ -250,6 +255,23 @@ describe("rough-cut controller (one master clock)", () => {
     expect(audios[0]!.seeks[0]).toBe(200); // activated on the 300 ms frame: exactly its take in
     advance(1000); // past 1300 ms: the placement ended
     expect(audios[0]!.disposed).toBe(true);
+  });
+
+  it("sound (0074): a Shot's sound plays under its item from its start, turned down, and is never a caption", () => {
+    const withSound: EpisodeEdit = {
+      ...edit,
+      items: edit.items.map((i) => (i.id === "B" ? { ...i, sound: { attemptId: "snd", assetId: "sB" } } : i)),
+    };
+    const c = make(buildPlaybackPlan(withSound, media));
+    c.play();
+    advance(2020); // into B (2000 → 3500 ms)
+    const port = audios.find((a) => a.url === "/api/assets/sB")!;
+    expect(port).toBeDefined();
+    expect(port.volume).toBe(SOUND_VOLUME);
+    expect(port.seeks[0]).toBe(0);
+    expect(last!.placements).toEqual([expect.objectContaining({ key: "B:sound", sound: true })]);
+    advance(1500); // past B's end: the sound stops with its item
+    expect(port.disposed).toBe(true);
   });
 
   it("switches deterministically at the trim's end: the video stops, the still holds, no take plays (silence)", () => {

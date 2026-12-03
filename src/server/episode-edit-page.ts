@@ -12,6 +12,7 @@ import {
 import { loadEditMediaFacts } from "./episode-edit-media";
 import { getEpisodeEditRepo } from "./episode-edits";
 import { getEpisodeRenderRepo } from "./episode-renders";
+import { currentSoundsOf, soundOps } from "./episode-sounds";
 
 export type EpisodeEditPage = ProposalPageVM | EditPageVM | { state: "error"; message: string };
 
@@ -29,14 +30,21 @@ export async function loadEpisodeEditPage(data: ProjectData, episodeId: string):
       i.visual.kind === "video" ? [i.visual.attemptId] : [],
     );
     const media = await loadEditMediaFacts(data, episodeId, pinnedAttempts);
-    if (edit)
-      return editPage(
+    if (edit) {
+      const page = editPage(
         data,
         edit,
         media,
         await repo.listRevisions(data.project.id, edit.id),
         await (await getEpisodeRenderRepo()).listForEpisode(data.project.id, episodeId),
       );
+      // Sound (docs/sound.md): what "Use current sounds" would pin (nothing before migration 0074)
+      return {
+        ...page,
+        soundChanges: soundOps(edit, await currentSoundsOf(data)).length,
+        soundItems: edit.items.filter((i) => i.sound).length,
+      };
+    }
     return proposalPage(data, proposeEpisodeAssembly(data, episodeId, media), media);
   } catch (err) {
     if (err instanceof EpisodeEditError) return { state: "error", message: err.message };

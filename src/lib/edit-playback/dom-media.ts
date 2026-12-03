@@ -41,6 +41,10 @@ export class DomMediaPort implements MediaPort {
     this.el.muted = muted;
   }
 
+  setVolume(volume: number): void {
+    this.el.volume = Math.min(1, Math.max(0, volume));
+  }
+
   onError(cb: () => void): void {
     // an element with no source is not a failure (it is simply idle)
     this.el.addEventListener("error", () => {

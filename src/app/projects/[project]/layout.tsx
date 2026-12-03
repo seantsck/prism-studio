@@ -34,8 +34,9 @@ const AREAS = [
   { title: "4 · Shots", items: [["/shots", "Shots & pictures"]] },
   { title: "5 · Voices", items: [["/voices", "Voices"]] },
   { title: "6 · Film", items: [["/film", "Clips"]] },
+  { title: "7 · Sound", items: [["/sound", "Sound"]] },
   {
-    title: "7 · Watch",
+    title: "8 · Watch",
     items: [
       ["/storyboard", "Storyboard"],
       ["/sequence", "Sequence"],
