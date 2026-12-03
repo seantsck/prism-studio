@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
+import { RunProgress, useRun } from "@/components/images/run-progress";
 import { Button } from "@/components/ui";
 import { MUSIC_DESCRIPTION_MAX } from "@/domain/music";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
@@ -51,6 +52,12 @@ export function MusicPanel({
     extra: Record<string, string>;
   } | null>(null);
   const making = scenes.some((s) => s.making);
+  // this run's pieces, in one bar (docs/run-progress.md)
+  const musicRun = useRun(`prism-music-run:${episodeId}`);
+  const musicRunCounts = musicRun.tally((id) => {
+    const s = scenes.find((x) => x.id === id);
+    return s ? { working: s.making, waiting: false, failed: !!s.failed } : null;
+  });
   const withMusic = scenes.filter((s) => s.current).length;
 
   const formOf = (extra: Record<string, string>) => {
@@ -101,6 +108,7 @@ export function MusicPanel({
     try {
       const r = await makeMusic(formOf({ ...a.extra, confirmedTotalUsd: a.cost.toFixed(4) }));
       if (!r.ok) return setMessage({ ok: false, text: r.error });
+      if ("started" in r && r.started.length) musicRun.start(r.started);
       if ("message" in r && r.message)
         setMessage({ ok: !("skipped" in r) || r.skipped.length === 0, text: r.message });
       router.refresh();
@@ -205,6 +213,15 @@ export function MusicPanel({
             </Button>
           </div>
         </div>
+      ) : null}
+      {musicRunCounts ? (
+        <RunProgress
+          counts={musicRunCounts}
+          doing="Composing"
+          noun="piece"
+          onClear={musicRun.clear}
+          testId="musicRun-progress"
+        />
       ) : null}
       {message ? (
         <p

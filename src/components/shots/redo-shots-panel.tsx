@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
+import { RunProgress, useRun } from "@/components/images/run-progress";
 import { Button } from "@/components/ui";
 import { ZoomImage } from "@/components/zoom-image";
 import { MAX_REDO_NOTE, shotsByCode } from "@/domain/picture-redo";
@@ -55,6 +56,17 @@ export function RedoShotsPanel({
   const [waiting, setWaiting] = useState<Waiting | null>(null);
   const redoing = shots.filter((s) => s.redoing || s.finishing).length;
   const active = redoing > 0 || !!waiting?.items.length;
+  const redoRun = useRun(`prism-redo-run:${episodeId}`);
+  const redoRunCounts = redoRun.tally((id) => {
+    const s = byId.get(id);
+    return s
+      ? {
+          working: s.redoing || s.finishing,
+          waiting: !!waiting?.items.some((x) => x.shotId === id),
+          failed: !!s.failed,
+        }
+      : null;
+  });
 
   const toggle = (id: string) =>
     setChosen((m) => {
@@ -145,6 +157,7 @@ export function RedoShotsPanel({
     setAsking(null);
     lastTry.current = 0;
     setWaiting({ model, fresh, items });
+    redoRun.start(items.map((i) => i.shotId));
     setChosen(new Map());
     setMessage({
       ok: true,
@@ -373,6 +386,16 @@ export function RedoShotsPanel({
         </div>
       ) : null}
 
+      {redoRunCounts ? (
+        <RunProgress
+          counts={redoRunCounts}
+          doing="Redoing"
+          noun="picture"
+          onClear={redoRun.clear}
+          onStop={() => setWaiting(null)}
+          testId="redoRun-progress"
+        />
+      ) : null}
       {message ? (
         <p
           className={message.ok ? "text-pass" : "text-fail"}

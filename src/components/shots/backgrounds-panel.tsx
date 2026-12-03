@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
+import { RunProgress, useRun } from "@/components/images/run-progress";
 import { Button } from "@/components/ui";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { SOUND_DESCRIPTION_MAX } from "@/domain/sound";
@@ -42,6 +43,12 @@ export function BackgroundsPanel({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const making = scenes.some((s) => s.making);
+  // this run's backgrounds, in one bar (docs/run-progress.md)
+  const bgRun = useRun(`prism-background-run:${episodeId}`);
+  const bgRunCounts = bgRun.tally((id) => {
+    const s = scenes.find((x) => x.id === id);
+    return s ? { working: s.making, waiting: false, failed: !!s.failed } : null;
+  });
   const done = scenes.filter((s) => s.current).length;
   const toMake = scenes.filter((s) => s.filmed && !s.current && !s.making);
   const edited = (ids: string[]) =>
@@ -96,6 +103,7 @@ export function BackgroundsPanel({
         formOf({ sceneIds: a.ids.join(","), texts: edited(a.ids), confirmedTotalUsd: a.cost.toFixed(4) }),
       );
       if (!r.ok) return setMessage({ ok: false, text: r.error });
+      if ("started" in r && r.started.length) bgRun.start(r.started);
       if ("started" in r)
         setMessage({ ok: r.skipped.length === 0 && r.waiting.length === 0, text: r.message });
       router.refresh();
@@ -163,6 +171,15 @@ export function BackgroundsPanel({
             </Button>
           </div>
         </div>
+      ) : null}
+      {bgRunCounts ? (
+        <RunProgress
+          counts={bgRunCounts}
+          doing="Making"
+          noun="background"
+          onClear={bgRun.clear}
+          testId="bgRun-progress"
+        />
       ) : null}
       {message ? (
         <p
