@@ -20,7 +20,9 @@ describe("migration 0076: scene backgrounds and the music style", () => {
   });
 
   it("adds the background subject in the same project, as audio; still exactly one subject, or the cover", () => {
-    expect(code).toContain("alter table generation_attempts add column if not exists ambience_scene_id uuid;");
+    expect(code).toContain(
+      "alter table generation_attempts add column if not exists ambience_scene_id uuid;",
+    );
     expect(code).toContain(
       "foreign key (ambience_scene_id, project_id) references scenes (id, project_id) on delete cascade",
     );
@@ -47,7 +49,9 @@ describe("migration 0076: scene backgrounds and the music style", () => {
   });
 
   it("adds the episode's style (bounded, empty by default) and checks the edit's backgrounds", () => {
-    expect(code).toContain("alter table episodes add column if not exists music_style text not null default '';");
+    expect(code).toContain(
+      "alter table episodes add column if not exists music_style text not null default '';",
+    );
     expect(code).toContain("check (char_length(music_style) <= 300)");
     expect(code).toContain(
       "alter table episode_edits add column if not exists ambience jsonb not null default '[]'::jsonb;",
