@@ -34,8 +34,11 @@ const client = (setAll?: (c: Array<{ name: string; value: string; options: objec
   },
 });
 vi.mock("@supabase/ssr", () => ({
-  createServerClient: (_u: string, _k: string, o: { cookies: { setAll: (c: never) => void } }) =>
-    client(o.cookies.setAll),
+  createServerClient: (
+    _u: string,
+    _k: string,
+    o: { cookies: { setAll: (c: Array<{ name: string; value: string; options: object }>) => void } },
+  ) => client(o.cookies.setAll),
 }));
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => client() }));
 
