@@ -10,7 +10,7 @@ import { ZoomImage } from "@/components/zoom-image";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
 import { cn } from "@/lib/utils";
-import { approveForFilming, filmShots, quoteClips } from "@/server/episode-clip-actions";
+import { approveForFilming, filmShots, quoteClips, stopFilming } from "@/server/episode-clip-actions";
 import type { ClipShot, EpisodeClipsState } from "@/server/episode-clips";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -185,6 +185,27 @@ export function ClipsPanel({
       sessionStorage.setItem(runKey(episodeId), JSON.stringify(ids));
     } catch {
       /* the run is still shown until the page is left */
+    }
+  };
+  // STOP: what waits its turn here is dropped (never sent, never charged); what the server has is cancelled there
+  const [stopping, setStopping] = useState(false);
+  const stop = async (shotIds: string[] | null) => {
+    setStopping(true);
+    setWaiting((w) =>
+      !w || !shotIds ? null : { ...w, items: w.items.filter((x) => !shotIds.includes(x.id)) },
+    );
+    try {
+      const form = new FormData();
+      form.set("projectSlug", slug);
+      form.set("episodeId", episodeId);
+      if (shotIds) form.set("shotIds", shotIds.join(","));
+      const r = await stopFilming(form);
+      setMessage(r.ok ? { ok: true, text: r.message ?? "Stopped." } : { ok: false, text: r.error });
+      router.refresh();
+    } catch {
+      setMessage({ ok: false, text: "The request did not go through. Try again." });
+    } finally {
+      setStopping(false);
     }
   };
   // a clock for the elapsed times while something is being filmed
@@ -514,6 +535,11 @@ export function ClipsPanel({
           onClear={
             progress.done + progress.failed === progress.total && run.length ? () => remember([]) : null
           }
+          onStop={
+            progress.filming + progress.queued + progress.waiting > 0 && !stopping
+              ? () => void stop(null)
+              : null
+          }
         />
       ) : null}
 
@@ -602,6 +628,18 @@ export function ClipsPanel({
                               : ""
                             : ""}
                         </span>
+                        {s.making || waiting?.items.some((x) => x.id === s.id) ? (
+                          <button
+                            type="button"
+                            className="text-fail hover:underline disabled:opacity-40"
+                            disabled={stopping}
+                            onClick={() => void stop([s.id])}
+                            aria-label={`Stop filming ${s.code}`}
+                            data-testid="clips-stop-shot"
+                          >
+                            Stop
+                          </button>
+                        ) : null}
                       </div>
                     </div>
                   );
@@ -627,6 +665,7 @@ function FilmProgress({
   failed,
   typical,
   onClear,
+  onStop,
 }: {
   total: number;
   done: number;
@@ -636,6 +675,8 @@ function FilmProgress({
   failed: number;
   typical: number | null;
   onClear: (() => void) | null;
+  /** stops every clip of the run still being filmed or waiting (null: nothing to stop) */
+  onStop: (() => void) | null;
 }) {
   const finished = done + failed === total;
   const pct = (n: number) => `${(n / total) * 100}%`;
@@ -663,6 +704,11 @@ function FilmProgress({
               : `✓ ${plural(total, "shot")} filmed.`
             : `Filming ${plural(total, "shot")}: ${done} of ${total} done`}
         </span>
+        {onStop ? (
+          <Button type="button" size="sm" variant="ghost" onClick={onStop} data-testid="clips-stop">
+            Stop filming
+          </Button>
+        ) : null}
         {onClear ? (
           <button type="button" className="text-[11.5px] text-accent hover:underline" onClick={onClear}>
             Hide
@@ -686,7 +732,7 @@ function FilmProgress({
         {parts.join(" · ")}
         {!finished
           ? typical
-            ? `. A clip usually takes ${roughly(typical)} with this engine; the engine may film them one after another. You can leave this page: what was started keeps going, and what waits its turn is sent while the page is open.`
+            ? `. A clip usually takes ${roughly(typical)} with this engine; the engine may film them one after another. You can leave this page: what was started keeps going, and what waits its turn is sent while the page is open. Stop filming drops what has not started (never charged) and asks the engine to stop the rest (it may charge for what it has done).`
             : ". No clip has been filmed with this engine here yet, so there is no time estimate. Keep this page open until every shot has started."
           : failed
             ? ". Press Film again to retry the failed ones."
