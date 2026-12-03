@@ -77,6 +77,7 @@ export const GENERATION_PURPOSES = [
   "shot_sound",
   /** A scene's music (docs/music.md, migration 0075): an instrumental underscore made for the scene from a mood. */
   "scene_music",
+  "scene_ambience",
 ] as const;
 export type GenerationPurpose = (typeof GENERATION_PURPOSES)[number];
 

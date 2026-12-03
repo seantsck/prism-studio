@@ -8,6 +8,7 @@ import {
   createEpisodeEdit,
   resetEditToStoryOrder,
   useCurrentShotMedia,
+  useCurrentBackgrounds,
   useCurrentMusic,
   useCurrentSounds,
 } from "@/server/episode-edit-actions";
@@ -183,6 +184,22 @@ export function EpisodeEditView({
                 {page.soundChanges
                   ? `Put each shot's sound under its clip (${page.soundChanges})`
                   : `Sound under ${page.soundItems} item${page.soundItems === 1 ? "" : "s"}`}
+              </Button>
+            </ActionForm>
+          ) : null}
+          {/* Backgrounds (docs/sound.md): each scene's looping background under it, one explicit revision */}
+          {page.backgroundChanged || page.backgroundScenes ? (
+            <ActionForm action={useCurrentBackgrounds} quiet>
+              <EditTargetFields target={target} />
+              <Button
+                size="sm"
+                type="submit"
+                disabled={!page.backgroundChanged}
+                data-testid="use-current-backgrounds"
+              >
+                {page.backgroundChanged
+                  ? "Put each scene's background under it"
+                  : `Background under ${page.backgroundScenes} scene${page.backgroundScenes === 1 ? "" : "s"}`}
               </Button>
             </ActionForm>
           ) : null}

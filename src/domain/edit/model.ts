@@ -139,6 +139,14 @@ export interface EditMusic {
   assetId: string;
 }
 
+/**
+ * A scene's background (migration 0076, docs/sound.md): the looping ambience pinned under a scene of the edit, with
+ * its piece's length (it is repeated end to end under each run of the scene's items).
+ */
+export interface EditBackground extends EditMusic {
+  durationMs: number;
+}
+
 export interface EditItem {
   id: string;
   shotId: string;
@@ -173,6 +181,8 @@ export interface EpisodeEdit {
   titles?: EditTitleCard[];
   /** Music under the scenes (absent / empty = none), at most one per scene. */
   music?: EditMusic[];
+  /** Backgrounds under the scenes (absent / empty = none), at most one per scene. */
+  ambience?: EditBackground[];
 }
 
 /** Phase 2I.1 invariants that a later phase may relax (each names exactly one check below). */

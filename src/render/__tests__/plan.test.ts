@@ -206,6 +206,25 @@ describe("5B-V4 render plan", () => {
     expect(buildRenderManifest(data(), ojou()).audio).not.toHaveProperty("music");
   });
 
+  it("backgrounds (0076): a scene's looping piece laid end to end over its run; only the last copy fades", () => {
+    const e = ojou();
+    e.ambience = [{ sceneId: "sc", attemptId: "b", assetId: "tone", durationMs: 5000 }];
+    const d = data();
+    (d.shots as unknown as Array<{ id: string; sceneId?: string }>).forEach((s) => (s.sceneId = "sc"));
+    const m = buildRenderManifest(d, e);
+    // the run is 4000..15750: two whole 5 s copies, then 1.75 s, fading over the last 0.4 s
+    expect(m.audio.background).toEqual([
+      { sceneId: "sc", assetId: "tone", startMs: 4000, durationMs: 5000, fadeMs: 0 },
+      { sceneId: "sc", assetId: "tone", startMs: 9000, durationMs: 5000, fadeMs: 0 },
+      { sceneId: "sc", assetId: "tone", startMs: 14_000, durationMs: 1750, fadeMs: 400 },
+    ]);
+    const plan = buildRenderPlan(m, deliveryProfile(m.target), fonts);
+    const bg = plan.pieces.flatMap((p) => p.audio.filter((a) => a.kind === "background"));
+    expect(bg.length).toBeGreaterThanOrEqual(3);
+    expect(bg.filter((a) => a.fadeOut)).toHaveLength(1);
+    expect(buildRenderManifest(data(), ojou()).audio).not.toHaveProperty("background");
+  });
+
   it("1. a final render refuses missing media, naming the Shots", () => {
     const m = buildRenderManifest(
       data(),

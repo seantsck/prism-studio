@@ -134,6 +134,7 @@ const mapRevision = (r: Row): SavedEditRevision => {
       items: snap.items,
       titles: snap.titles,
       ...(snap.music?.length ? { music: snap.music } : {}),
+      ...(snap.ambience?.length ? { ambience: snap.ambience } : {}),
     },
     fingerprint: String(r.fingerprint),
     restoredFromId: str(r.restored_from),
@@ -252,6 +253,15 @@ export class PostgresEpisodeEditData implements EpisodeEditRepository {
             sceneId: String(m.sceneId),
             attemptId: String(m.attemptId),
             assetId: String(m.assetId),
+          }))
+        : [],
+      // 0076: absent before the migration (no column): no background
+      ambience: Array.isArray(r.ambience)
+        ? (r.ambience as Array<Record<string, unknown>>).map((m) => ({
+            sceneId: String(m.sceneId),
+            attemptId: String(m.attemptId),
+            assetId: String(m.assetId),
+            durationMs: Number(m.durationMs) || 0,
           }))
         : [],
     }));
@@ -508,6 +518,12 @@ export class PostgresEpisodeEditData implements EpisodeEditRepository {
         next.id,
         JSON.stringify(next.music ?? []),
       ]);
+    // 0076: written only when it changes, so a database before 0076 keeps working for edits without a background
+    if (!same(current.ambience ?? [], next.ambience ?? []))
+      await c.query("update episode_edits set ambience = $2::jsonb where id = $1", [
+        next.id,
+        JSON.stringify(next.ambience ?? []),
+      ]);
     if (!same(current.titles ?? [], next.titles ?? []))
       await c.query("update episode_edits set titles = $2::jsonb where id = $1", [
         next.id,
@@ -665,6 +681,7 @@ export class PostgresEpisodeEditData implements EpisodeEditRepository {
             items: saved.snapshot.items,
             titles: saved.snapshot.titles,
             music: saved.snapshot.music ?? [],
+            ambience: saved.snapshot.ambience ?? [],
           },
         ],
         userId: input.userId,

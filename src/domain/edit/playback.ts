@@ -1,4 +1,4 @@
-import { MUSIC_VOLUME, musicRuns } from "./music";
+import { BACKGROUND_VOLUME, MUSIC_VOLUME, backgroundCopies, backgroundRuns, musicRuns } from "./music";
 import { frameAtMs, frameTimecode, type EditRate } from "./edit-rate";
 import {
   placementDurationMs,
@@ -21,7 +21,7 @@ import { editTimeline } from "./timeline";
 export interface PlaybackMedia {
   pictureUrl(item: EpisodeEdit["items"][number]): string | null;
   takeUrl(takeId: string): string | null;
-  /** Music (docs/music.md): the scene of a shot, to find each scene's runs (absent: no music plays) */
+  /** Music and backgrounds: the scene of a shot, to find each scene's runs (absent: neither plays) */
   sceneOf?(shotId: string): string | null;
 }
 
@@ -153,6 +153,24 @@ export function buildPlaybackPlan(
         volume: SOUND_VOLUME,
       });
   }
+  // each scene's background, repeated end to end over each run of its items (docs/sound.md)
+  if (media.sceneOf)
+    for (const run of backgroundRuns(edit, (shotId) => media.sceneOf!(shotId)))
+      for (const c of backgroundCopies(run))
+        placements.push({
+          key: `background:${run.sceneId}:${c.startMs}`,
+          itemId: "",
+          dialogueLineId: "",
+          takeId: "",
+          startMs: c.startMs,
+          endMs: c.endMs,
+          takeInMs: 0,
+          takeOutMs: c.endMs - c.startMs,
+          audioUrl: `/api/assets/${run.assetId}`,
+          sound: true,
+          volume: BACKGROUND_VOLUME,
+          ...(c.fadeMs ? { fadeMs: c.fadeMs } : {}),
+        });
   // each scene's music over each run of its items (docs/music.md)
   if (media.sceneOf)
     for (const run of musicRuns(edit, (shotId) => media.sceneOf!(shotId)))

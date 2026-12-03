@@ -326,6 +326,7 @@ export class MemoryEpisodeEditService implements EpisodeEditRepository {
           items: clone(saved.snapshot.items),
           titles: clone(saved.snapshot.titles),
           music: clone(saved.snapshot.music ?? []),
+          ambience: clone(saved.snapshot.ambience ?? []),
         },
       ],
       userId: input.userId,

@@ -52,6 +52,8 @@ export interface ElevenLabsTransport {
     call: CallOptions & {
       text: string;
       durationSeconds: number;
+      /** made to repeat without a seam (a scene's background) */
+      loop?: boolean;
       promptInfluence: number;
       outputFormat: string;
     },

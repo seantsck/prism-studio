@@ -362,6 +362,11 @@ export const episodeSchema = z.object({
    * or the column is not there yet): never written. null = no length.
    */
   targetMinutes: z.number().int().min(1).max(600).nullable().optional(),
+  /**
+   * One line of style added to every piece of music composed for the episode (migration 0076, docs/music.md), so
+   * pieces made separately sound like one score. Absent = not stored (never written); "" = no style.
+   */
+  musicStyle: z.string().max(300).optional(),
   createdAt: iso,
   updatedAt: iso,
 });
@@ -728,6 +733,8 @@ export const subjectImageAttemptSchema = generationAttemptSchema
     soundShotId: nullableId.optional(),
     /** Music (migration 0075, docs/music.md): an attempt that is music made for one scene. Absent on every other. */
     musicSceneId: nullableId.optional(),
+    /** A scene's background (migration 0076, docs/sound.md): one looping ambience under the whole scene. */
+    ambienceSceneId: nullableId.optional(),
   })
   .refine(
     (a) => {
@@ -737,14 +744,13 @@ export const subjectImageAttemptSchema = generationAttemptSchema
         a.dialogueLineId ?? null,
         a.soundShotId ?? null,
         a.musicSceneId ?? null,
-      ].filter(
-        (x) => x !== null,
-      ).length;
+        a.ambienceSceneId ?? null,
+      ].filter((x) => x !== null).length;
       return a.projectCover ? subjects === 0 : subjects === 1;
     },
     {
       message:
-        "a subject attempt names exactly one Character, Location, dialogue line, Shot sound or scene music, or is the project's cover art",
+        "a subject attempt names exactly one Character, Location, dialogue line, Shot sound, scene music or scene background, or is the project's cover art",
     },
   );
 export type SubjectImageAttempt = z.infer<typeof subjectImageAttemptSchema>;

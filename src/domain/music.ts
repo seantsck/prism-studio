@@ -58,7 +58,15 @@ export function sceneLengthFor(
   data: ProjectData,
   sceneId: string,
 ): { ms: number; filmed: boolean; cut: boolean } {
-  const shots = data.shots.filter((s) => s.sceneId === sceneId);
+  return scenesLengthFor(data, [sceneId]);
+}
+
+/** How long a run of scenes is, played one after another (as one piece of music is made for them). */
+export function scenesLengthFor(
+  data: ProjectData,
+  sceneIds: readonly string[],
+): { ms: number; filmed: boolean; cut: boolean } {
+  const shots = data.shots.filter((s) => sceneIds.includes(s.sceneId));
   let total = 0;
   let filmed = shots.length > 0;
   for (const shot of shots) {

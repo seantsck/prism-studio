@@ -1,5 +1,5 @@
 import { fingerprint } from "@/domain/hash";
-import type { EditItem, EditMusic, EditTitleCard, EpisodeEdit } from "./model";
+import type { EditBackground, EditItem, EditMusic, EditTitleCard, EpisodeEdit } from "./model";
 
 /**
  * Phase 5B-V3: the editorial STATE of an edit, as a saved revision freezes it and as its fingerprint identifies it:
@@ -13,10 +13,14 @@ export interface EditState {
   titles: EditTitleCard[];
   /** 0075: only when there is some, so an edit with no music fingerprints exactly as before music existed */
   music?: EditMusic[];
+  /** 0076: only when there is some, so an edit with no background fingerprints exactly as before backgrounds existed */
+  ambience?: EditBackground[];
 }
 
 /** The state in one canonical shape: every optional field present (null) so absent and null fingerprint alike. */
-export function editState(edit: Pick<EpisodeEdit, "editRate" | "items" | "titles" | "music">): EditState {
+export function editState(
+  edit: Pick<EpisodeEdit, "editRate" | "items" | "titles" | "music" | "ambience">,
+): EditState {
   return {
     editRate: { num: edit.editRate.num, den: edit.editRate.den },
     items: edit.items.map((i) => ({
@@ -41,10 +45,22 @@ export function editState(edit: Pick<EpisodeEdit, "editRate" | "items" | "titles
             .map((m) => ({ sceneId: m.sceneId, attemptId: m.attemptId, assetId: m.assetId })),
         }
       : {}),
+    ...(edit.ambience?.length
+      ? {
+          ambience: [...edit.ambience]
+            .sort((a, b) => (a.sceneId < b.sceneId ? -1 : a.sceneId > b.sceneId ? 1 : 0))
+            .map((m) => ({
+              sceneId: m.sceneId,
+              attemptId: m.attemptId,
+              assetId: m.assetId,
+              durationMs: m.durationMs,
+            })),
+        }
+      : {}),
   };
 }
 
 /** Equal fingerprints = the same edit (same order, media, trims, holds, audio, transitions, titles). */
 export const editStateFingerprint = (
-  edit: Pick<EpisodeEdit, "editRate" | "items" | "titles" | "music">,
+  edit: Pick<EpisodeEdit, "editRate" | "items" | "titles" | "music" | "ambience">,
 ): string => fingerprint(editState(edit));

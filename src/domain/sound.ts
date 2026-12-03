@@ -1,10 +1,13 @@
 import { isAnimationAttempt } from "./generation/schemas";
-import type { ProjectData, Shot } from "./schemas";
+import type { ProjectData, Scene, Shot } from "./schemas";
 
 /**
- * SOUND FOR EVERY SHOT (docs/sound.md): a Shot's ambience and effects, made from its written sound notes, exactly as
- * long as its clip, and laid under it in the Episode Edit below the recorded lines. Voices and music are never in it:
- * the lines are the recorded takes, and music is the episode's own.
+ * SOUND (docs/sound.md), in two layers so nothing jumps at a cut:
+ *   * a SCENE's BACKGROUND: its room tone, crowd or weather, made once as a smoothly looping sound and laid under the
+ *     whole scene in the Episode Edit, repeating when the scene is longer than the piece;
+ *   * each SHOT's EFFECTS: what happens in the shot (footsteps, a ball, a door), exactly as long as its clip, with no
+ *     background of its own.
+ * Voices and music are never in either: the lines are the recorded takes, and music is the episode's own.
  */
 
 /** ElevenLabs makes 0.5 to 30 seconds of sound per request. */
@@ -16,20 +19,12 @@ const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").t
 const sentence = (s: string) => (s && !/[.!?]$/.test(s) ? `${s}.` : s);
 
 /**
- * What a Shot sounds like when the creator has written nothing else: its own ambience and effects notes when it has
- * them, else the sound of its place at that time of day and of its action; always without speech or music (the
- * recorded lines and the episode's music are laid separately).
+ * What a Shot's EFFECTS are when the creator has written nothing else: its own effects notes when it has them, else the
+ * sounds of its action; never its background (the scene's background runs under every shot) and never speech or music.
  */
 export function soundDescriptionFor(data: ProjectData, shot: Shot): string {
-  const ambience = clean(shot.audio.ambience);
   const foley = clean(shot.audio.foley);
-  const scene = data.scenes.find((s) => s.id === shot.sceneId) ?? null;
-  const location = data.locations.find((l) => l.id === scene?.locationId) ?? null;
-  const place = clean(location?.name) || clean(scene?.slugline);
-  const time = clean(scene?.timeOfDay).toLowerCase();
   const parts: string[] = [];
-  if (ambience) parts.push(sentence(ambience));
-  else if (place) parts.push(`Natural ambient sound of ${place}${time ? `, ${time}` : ""}.`);
   if (foley) parts.push(sentence(foley));
   else {
     // never a spoken line: a beat or story beat that repeats one of the shot's own lines is left out (words in a sound
@@ -45,9 +40,37 @@ export function soundDescriptionFor(data: ProjectData, shot: Shot): string {
     const action = [clean(shot.action.beats[0]?.description), clean(shot.storyBeat)].find(
       (t) => t && !speaks(t),
     );
-    if (action) parts.push(`Sounds of the action: ${sentence(action.slice(0, 300))}`);
+    parts.push(
+      action
+        ? `Sounds of the action: ${sentence(action.slice(0, 300))}`
+        : "Small natural sounds of movement.",
+    );
   }
-  parts.push("No speech, no voices, no music.");
+  parts.push("Only these sounds: no background ambience, no speech, no voices, no music.");
+  return parts.join(" ").slice(0, SOUND_DESCRIPTION_MAX);
+}
+
+/**
+ * What a scene's BACKGROUND is when the creator has written nothing else: the ambience notes of its shots (in order,
+ * each once, at most three), else the sound of its place at that time of day; steady, looping, and never speech or
+ * music.
+ */
+export function backgroundDescriptionFor(data: ProjectData, scene: Scene): string {
+  const notes = data.shots
+    .filter((s) => s.sceneId === scene.id)
+    .sort((a, b) => a.order - b.order)
+    .map((s) => clean(s.audio.ambience))
+    .filter(Boolean);
+  const location = data.locations.find((l) => l.id === scene.locationId) ?? null;
+  const place = clean(location?.name) || clean(scene.slugline);
+  const time = clean(scene.timeOfDay).toLowerCase();
+  const parts: string[] = [];
+  const own = [...new Set(notes)].slice(0, 3).map(sentence).join(" ");
+  if (own) parts.push(own);
+  else parts.push(`Natural background sound of ${place || "the place"}${time ? `, ${time}` : ""}.`);
+  parts.push(
+    "A steady, continuous background that loops smoothly. No speech, no voices, no music, no sudden sounds.",
+  );
   return parts.join(" ").slice(0, SOUND_DESCRIPTION_MAX);
 }
 
@@ -70,4 +93,12 @@ export function soundLengthFor(clipMs: number | null): { ms: number; cut: boolea
   if (!clipMs || clipMs <= 0) return null;
   const ms = Math.min(SOUND_MAX_MS, Math.max(SOUND_MIN_MS, Math.round(clipMs / 100) * 100));
   return { ms, cut: clipMs > SOUND_MAX_MS };
+}
+
+/**
+ * How long a scene's background piece is: the scene's length, at most what one request makes (30 s); a longer scene
+ * repeats the piece, which is made to loop without a seam.
+ */
+export function backgroundLengthFor(sceneMs: number): number {
+  return Math.min(SOUND_MAX_MS, Math.max(SOUND_MIN_MS * 6, Math.round(sceneMs / 100) * 100));
 }

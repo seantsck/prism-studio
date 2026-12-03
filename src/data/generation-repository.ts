@@ -240,6 +240,8 @@ export interface GenerationRepository {
   listSoundAttempts(projectId: string): Promise<SubjectAttemptView[]>;
   /** Music (docs/music.md, migration 0075): every scene music attempt of the project, newest first. Throws before 0075. */
   listMusicAttempts(projectId: string): Promise<SubjectAttemptView[]>;
+  /** Every scene background of the project (docs/sound.md), newest first. */
+  listAmbienceAttempts(projectId: string): Promise<SubjectAttemptView[]>;
   /**
    * Narrow review write for a Character / Location image (never rewrites the creative request; never approves).
    * Null when the id is not a subject attempt.

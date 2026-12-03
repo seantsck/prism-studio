@@ -114,6 +114,7 @@ export class HttpElevenLabsTransport implements ElevenLabsTransport {
       {
         text: call.text,
         duration_seconds: call.durationSeconds,
+        ...(call.loop ? { loop: true } : {}),
         prompt_influence: call.promptInfluence,
       },
       call,

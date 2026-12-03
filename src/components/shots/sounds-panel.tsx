@@ -26,7 +26,7 @@ interface Asking {
 }
 
 /**
- * SOUND FOR EVERY SHOT (docs/sound.md): each filmed shot's ambience and effects, from its written sound notes (edit
+ * SOUND FOR EVERY SHOT (docs/sound.md): each filmed shot's effects (its scene's background runs under it), from its notes (edit
  * them here), exactly as long as its clip. One price, one confirmation; each can be played and made again.
  */
 export function SoundsPanel({
@@ -155,9 +155,10 @@ export function SoundsPanel({
     <div className="space-y-3 text-[12.5px]" data-testid="sounds">
       <RefreshWhileActive active={active} intervalMs={3000} />
       <p className="max-w-[80ch] text-muted">
-        Each filmed shot gets its own ambience and sound effects, exactly as long as its clip, from what is
-        written below (Prism starts from the shot&apos;s sound notes and its place; change the words to change
-        the sound). Voices are not in it: your recorded lines are laid over it in the episode edit.
+        Each filmed shot gets its own sound effects (footsteps, the ball, a door), exactly as long as its clip,
+        from what is written below (Prism starts from the shot&apos;s effects notes and its action; change the
+        words to change the sound). No background and no voices: the scene&apos;s background runs under every
+        shot, and your recorded lines are laid over both in the episode edit.
       </p>
       {unavailable ? (
         <p className="text-warn" data-testid="sounds-unavailable">

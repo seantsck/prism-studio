@@ -48,7 +48,12 @@ export class FakeElevenLabsTransport implements ElevenLabsTransport {
 
   /** A sound exactly as long as asked: a soft low tone (no network, no key). */
   async sound(call: Parameters<ElevenLabsTransport["sound"]>[0]): Promise<ElevenLabsAudio> {
-    this.calls.push({ op: "sound", text: call.text, durationSeconds: call.durationSeconds });
+    this.calls.push({
+      op: "sound",
+      text: call.text,
+      durationSeconds: call.durationSeconds,
+      loop: call.loop ?? false,
+    });
     this.fail();
     return {
       bytes: toneWav(call.durationSeconds, 110),

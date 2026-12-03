@@ -39,8 +39,11 @@ export interface PictureSource {
 
 /** One sound inside a piece: `durationMs` of `assetId` from `sourceStartMs`, starting `offsetMs` after the piece start. */
 export interface AudioSource {
-  /** `sound`: a Shot's sound (docs/sound.md), mixed at SOUND_VOLUME below the lines; `music`: a scene's music */
-  kind: "clip" | "take" | "sound" | "music";
+  /**
+   * `sound`: a Shot's effects (docs/sound.md), mixed at SOUND_VOLUME below the lines; `background`: a copy of a scene's
+   * looping background, at BACKGROUND_VOLUME; `music`: a scene's music
+   */
+  kind: "clip" | "take" | "sound" | "music" | "background";
   assetId: string;
   checksum: string | null;
   sourceStartMs: number;
@@ -231,6 +234,19 @@ export function buildRenderPlan(
       endMs: m.startMs + m.durationMs,
       sourceAtStartMs: 0,
       fadeMs: m.fadeMs,
+    });
+  }
+  for (const b of manifest.audio.background ?? []) {
+    if (!b.assetId) continue; // a background whose file is missing is silence
+    sounds.push({
+      kind: "background",
+      assetId: b.assetId,
+      checksum: null,
+      itemId: "",
+      startMs: b.startMs,
+      endMs: b.startMs + b.durationMs,
+      sourceAtStartMs: 0,
+      ...(b.fadeMs ? { fadeMs: b.fadeMs } : {}),
     });
   }
   const hasAudio = sounds.length > 0;

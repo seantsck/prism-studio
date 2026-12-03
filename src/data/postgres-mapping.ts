@@ -77,7 +77,7 @@ export const COLLECTIONS: Record<CollectionName, CollectionSpec> = {
     optional: ["trashedAt"],
   }),
   props: spec("props", propSchema),
-  episodes: spec("episodes", episodeSchema, { optional: ["targetMinutes"] }),
+  episodes: spec("episodes", episodeSchema, { optional: ["targetMinutes", "musicStyle"] }),
   scenes: spec("scenes", sceneSchema, {
     virtual: ["scriptRange", "characterIds", "propIds"],
     // 0075: written only when set (a scene built without them keeps what is stored)
