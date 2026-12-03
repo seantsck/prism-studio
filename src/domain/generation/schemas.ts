@@ -70,6 +70,11 @@ export const GENERATION_PURPOSES = [
   "line_voice",
   /** a voice copied from the creator's own recording (ElevenLabs Instant Voice Cloning), kept as the Character's voice */
   "voice_clone",
+  /**
+   * A Shot's sound (docs/sound.md): its ambience and effects, made from its written sound notes (migration 0074).
+   * Audio whose subject is the Shot's SOUND, never the Shot itself: never a Shot output, never its approval.
+   */
+  "shot_sound",
 ] as const;
 export type GenerationPurpose = (typeof GENERATION_PURPOSES)[number];
 

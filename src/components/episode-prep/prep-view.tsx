@@ -11,12 +11,13 @@ import { canonicalRefOf } from "@/domain/visual-bible";
 import { cn } from "@/lib/utils";
 import { autoUseShotClips, episodeClipsStateOrNull } from "@/server/episode-clips";
 import { autoUseShotPictures } from "@/server/episode-frames";
+import { episodeSoundsStateOrNull } from "@/server/episode-sounds";
 import { PrepForm } from "./prep-form";
 
 /**
  * NEXT STEP, one Episode at a time: 1) its places become Locations and its speakers Characters (free, one click),
  * 2) their pictures, 3) what everyone wears, 4) each scene's shots, 5) a picture of every shot, 6) a voice for every
- * line, 7) a clip of every shot; then it is watched. The step to do next is said at the top, and a step that is done
+ * line, 7) a clip of every shot, 8) the sound of every shot; then it is watched. The step to do next is said at the top, and a step that is done
  * is folded away so the next one is the one in front.
  */
 export async function PrepView({ data: loaded, episode }: { data: ProjectData; episode: Episode }) {
@@ -81,6 +82,10 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
     ? clips.scenes.flatMap((x) => x.shots).filter((x) => x.clip && !x.clip.outOfDate).length
     : 0;
   const filmHref = `${base}/film?ep=${episode.slug}`;
+  // the shots whose sound fits their clip (null: the sounds could not be read, e.g. before migration 0074)
+  const sounds = shots.length ? await episodeSoundsStateOrNull(data, episode) : null;
+  const sounded = sounds ? sounds.scenes.flatMap((x) => x.shots).filter((x) => x.sound?.fits).length : 0;
+  const soundHref = `${base}/sound?ep=${episode.slug}`;
 
   const steps = [
     {
@@ -160,6 +165,17 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
         go: "Film the shots",
       },
     },
+    {
+      n: 8,
+      done: shots.length > 0 && sounded === shots.length,
+      label: "Sound",
+      detail: sounds ? `${sounded}/${shots.length} shots have their sound` : "sound unavailable right now",
+      next: {
+        text: "Make each filmed shot's ambience and sound effects, at the length of its clip.",
+        href: soundHref,
+        go: "Make the sound",
+      },
+    },
   ];
   const next = steps.find((x) => !x.done) ?? null;
   const done = (n: number) => steps[n - 1]!.done;
@@ -198,20 +214,24 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
           ) : (
             <>
               <span>
-                <span className="font-medium text-pass">✓ Every shot of this episode is filmed.</span>{" "}
-                <span className="text-muted">Watch it: the shots in the order they are cut.</span>
+                <span className="font-medium text-pass">
+                  ✓ Every shot of this episode is filmed and has its sound.
+                </span>{" "}
+                <span className="text-muted">
+                  Put it together: the clips in order, with the lines and sound under them.
+                </span>
               </span>
               <Link
-                href={`${base}/episodes/${episode.slug}/animatic`}
+                href={`${base}/edit?ep=${episode.slug}`}
                 className="shrink-0 text-accent hover:underline"
                 data-testid="prep-next-go"
               >
-                Watch the animatic
+                Open Edit &amp; render
               </Link>
             </>
           )}
         </div>
-        <ol className="grid gap-2 text-[12.5px] md:grid-cols-7" data-testid="prep-steps">
+        <ol className="grid gap-2 text-[12.5px] md:grid-cols-4 xl:grid-cols-8" data-testid="prep-steps">
           {steps.map((x) => (
             <StepChip key={x.n} n={x.n} done={x.done} label={x.label} detail={x.detail} />
           ))}
@@ -441,6 +461,34 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
                 {clips
                   ? `${filmed} of ${shots.length} shot${shots.length === 1 ? "" : "s"} ${filmed === 1 ? "is" : "are"} filmed. A shot with lines is filmed once its lines are recorded (step 6).`
                   : "The clips could not be worked out right now. Reload the page to try again."}
+              </p>
+            </>
+          )}
+        </FoldPanel>
+
+        <FoldPanel
+          id="prep-8"
+          title="8 · Sound: each filmed shot's ambience and effects, at the length of its clip"
+          done={done(8)}
+          summary={steps[7]!.detail}
+        >
+          {shots.length === 0 ? (
+            <p className="text-[12.5px] text-muted">Plan the shots first.</p>
+          ) : (
+            <>
+              <p className="mb-2 text-[12.5px]">
+                <Link
+                  href={soundHref}
+                  className="font-medium text-accent hover:underline"
+                  data-testid="prep-sound"
+                >
+                  Make the sound of the filmed shots
+                </Link>
+              </p>
+              <p className="text-[12.5px] text-muted" data-testid="prep-sound-count">
+                {sounds
+                  ? `${sounded} of ${shots.length} shot${shots.length === 1 ? "" : "s"} ${sounded === 1 ? "has" : "have"} their sound. A shot's sound is made once it is filmed (step 7).`
+                  : "The sounds could not be read right now. Reload the page to try again."}
               </p>
             </>
           )}

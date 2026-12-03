@@ -201,7 +201,16 @@ test("A: the Studio is in the navigation, opens on the first Character and offer
   const nav = page.getByRole("navigation");
   await expect(nav.getByRole("link").first()).toHaveText("Home");
   await expect(nav.getByRole("link").nth(1)).toHaveText("Next step");
-  const steps = ["1 · Story", "2 · Cast", "3 · Places", "4 · Shots", "5 · Voices", "6 · Film", "7 · Watch"];
+  const steps = [
+    "1 · Story",
+    "2 · Cast",
+    "3 · Places",
+    "4 · Shots",
+    "5 · Voices",
+    "6 · Film",
+    "7 · Sound",
+    "8 · Watch",
+  ];
   for (const area of steps) await expect(nav.getByText(area, { exact: true })).toBeVisible();
   // in that order: Voices before the Storyboard
   const order = await nav
@@ -220,14 +229,19 @@ test("A: the Studio is in the navigation, opens on the first Character and offer
   await nav.getByRole("link", { name: "Clips", exact: true }).click();
   await expect(page.getByRole("heading", { name: /^Film — / })).toBeVisible();
   await expect(page.locator("#clips")).toBeVisible();
-  // 7 · Watch ends with the episode's edit and render
+  // 7 · Sound: the sound of every shot (the seed's shots have no clips, so none can be made yet)
+  await nav.getByRole("link", { name: "Sound", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /^Sound — / })).toBeVisible();
+  await expect(page.locator("#sounds")).toBeVisible();
+  // 8 · Watch ends with the episode's edit and render
   await nav.getByRole("link", { name: "Edit & render" }).click();
   await expect(page).toHaveURL(/\/edit$/);
   await expect(page.getByText("Episode", { exact: true }).first()).toBeVisible();
-  // Next step: seven steps, the last one the clips
+  // Next step: eight steps, the last two the clips and the sound
   await nav.getByRole("link", { name: "Next step" }).click();
-  await expect(page.getByTestId("prep-step")).toHaveCount(7);
+  await expect(page.getByTestId("prep-step")).toHaveCount(8);
   await expect(page.getByTestId("prep-step").nth(6)).toContainText("Clips");
+  await expect(page.getByTestId("prep-step").nth(7)).toContainText("Sound");
   await page.goto(P);
   await expect(nav.getByRole("link", { name: "Import Story" })).toBeHidden();
   await expect(nav.getByRole("link", { name: "Shot QA" })).toBeHidden();

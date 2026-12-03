@@ -234,6 +234,11 @@ export interface GenerationRepository {
    */
   listVoiceAttempts(projectId: string): Promise<SubjectAttemptView[]>;
   /**
+   * Sound (docs/sound.md, migration 0074): every Shot sound attempt of the project, newest first. Before 0074 is
+   * applied this throws (the column does not exist): callers treat the sounds as unavailable.
+   */
+  listSoundAttempts(projectId: string): Promise<SubjectAttemptView[]>;
+  /**
    * Narrow review write for a Character / Location image (never rewrites the creative request; never approves).
    * Null when the id is not a subject attempt.
    */

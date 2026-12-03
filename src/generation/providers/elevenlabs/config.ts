@@ -37,6 +37,32 @@ export const ELEVENLABS_DESIGN_PREVIEWS = 3;
 export const ELEVENLABS_PRIVACY_SHORT =
   "Spoken by ElevenLabs. The line's text (and, for a new voice, its description) is sent to ElevenLabs.";
 
+/**
+ * Sound (docs/sound.md): POST /v1/sound-generation, JSON {text, duration_seconds (0.5 to 30), loop, prompt_influence
+ * (0 to 1, default 0.3)}, query `output_format`; returns the audio bytes. API price published at $0.12 per minute of
+ * sound (elevenlabs.io/pricing/api, read 2026-12-03); plan credits are spent first. One configuration change
+ * (`PRISM_STUDIO_ELEVENLABS_SOUND_USD_PER_MIN`) if it differs.
+ */
+export const ELEVENLABS_DEFAULT_SOUND_USD_PER_MIN = 0.12;
+export const ELEVENLABS_SOUND_PRICING_VERSION = "elevenlabs-api-sound-2026-12-03";
+export const ELEVENLABS_SOUND_MIN_S = 0.5;
+export const ELEVENLABS_SOUND_MAX_S = 30;
+/** How literally the sound follows its description (ElevenLabs' default is 0.3; a shot's notes are meant literally). */
+export const ELEVENLABS_SOUND_PROMPT_INFLUENCE = 0.5;
+export const ELEVENLABS_SOUND_TEXT_MAX = 1_000;
+
+/** The configured price per minute of sound (USD). Invalid or missing overrides fall back to the published price. */
+export function elevenLabsSoundUsdPerMin(env: Record<string, string | undefined>): number {
+  const raw = env.PRISM_STUDIO_ELEVENLABS_SOUND_USD_PER_MIN?.trim();
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= 10 ? n : ELEVENLABS_DEFAULT_SOUND_USD_PER_MIN;
+}
+
+/** USD for `seconds` of sound, rounded up to a hundredth of a cent. */
+export function elevenLabsSoundUsdFor(seconds: number, usdPerMin: number): number {
+  return Math.ceil((Math.max(0, seconds) / 60) * usdPerMin * 10_000) / 10_000;
+}
+
 /** The configured price per 1,000 characters (USD). Invalid or missing overrides fall back to the published price. */
 export function elevenLabsUsdPer1kChars(env: Record<string, string | undefined>): number {
   const raw = env.PRISM_STUDIO_ELEVENLABS_USD_PER_1K_CHARS?.trim();

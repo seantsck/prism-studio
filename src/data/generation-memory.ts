@@ -228,19 +228,23 @@ export class MemoryGenerationService implements GenerationRepository, Generation
     const a = input.attempt;
     const exists = a.projectCover
       ? true
-      : a.dialogueLineId
-        ? found.dialogueLines.some((l) => l.id === a.dialogueLineId)
-        : a.characterId
-          ? found.characters.some((ch) => ch.id === a.characterId)
-          : found.locations.some((l) => l.id === a.locationId);
+      : a.soundShotId
+        ? found.shots.some((x) => x.id === a.soundShotId)
+        : a.dialogueLineId
+          ? found.dialogueLines.some((l) => l.id === a.dialogueLineId)
+          : a.characterId
+            ? found.characters.some((ch) => ch.id === a.characterId)
+            : found.locations.some((l) => l.id === a.locationId);
     if (!exists)
       throw new GenerationSubmitError(
         "not_found",
-        a.dialogueLineId
-          ? "That line no longer exists."
-          : a.characterId
-            ? "That character no longer exists."
-            : "That location no longer exists.",
+        a.soundShotId
+          ? "That shot no longer exists."
+          : a.dialogueLineId
+            ? "That line no longer exists."
+            : a.characterId
+              ? "That character no longer exists."
+              : "That location no longer exists.",
       );
     const active = [...this.jobs.values()].filter(
       (j) => j.projectId === found.project.id && ACTIVE_STATUSES.includes(j.status),
@@ -265,11 +269,13 @@ export class MemoryGenerationService implements GenerationRepository, Generation
     const sameSubject = this.subjectAttempts.filter((x) =>
       a.projectCover
         ? x.projectCover === true && x.projectId === a.projectId
-        : a.dialogueLineId
-          ? x.dialogueLineId === a.dialogueLineId
-          : a.characterId
-            ? x.characterId === a.characterId
-            : !x.projectCover && !x.dialogueLineId && x.locationId === a.locationId,
+        : a.soundShotId
+          ? x.soundShotId === a.soundShotId
+          : a.dialogueLineId
+            ? x.dialogueLineId === a.dialogueLineId
+            : a.characterId
+              ? x.characterId === a.characterId
+              : !x.projectCover && !x.dialogueLineId && !x.soundShotId && x.locationId === a.locationId,
     );
     const attemptNumber = sameSubject.reduce((m, x) => Math.max(m, x.attemptNumber), 0) + 1;
     const attempt: SubjectImageAttempt = subjectImageAttemptSchema.parse({
@@ -324,7 +330,17 @@ export class MemoryGenerationService implements GenerationRepository, Generation
 
   async listVoiceAttempts(projectId: string) {
     return this.subjectAttempts
-      .filter((a) => a.projectId === projectId && a.modality === "audio")
+      .filter((a) => a.projectId === projectId && a.modality === "audio" && !a.soundShotId)
+      .sort((x, y) => y.createdAt.localeCompare(x.createdAt) || y.attemptNumber - x.attemptNumber)
+      .flatMap((a) => {
+        const v = this.subjectView(a);
+        return v ? [v] : [];
+      });
+  }
+
+  async listSoundAttempts(projectId: string) {
+    return this.subjectAttempts
+      .filter((a) => a.projectId === projectId && !!a.soundShotId)
       .sort((x, y) => y.createdAt.localeCompare(x.createdAt) || y.attemptNumber - x.attemptNumber)
       .flatMap((a) => {
         const v = this.subjectView(a);
