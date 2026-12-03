@@ -95,6 +95,8 @@ export interface ClipShot {
   /** a clip finished a moment ago and is being put in place (the page keeps refreshing) */
   finishing: boolean;
   failed: string | null;
+  /** its last try was stopped by the creator (never a failure) */
+  stopped: boolean;
   /** why it cannot be filmed now (no picture, picture out of date) */
   problem: string | null;
   hasLines: boolean;
@@ -202,10 +204,8 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
       startedAt: live ? (live.startedAt ?? live.createdAt) : null,
       queued: !!live && !live.startedAt,
       finishing: !approved && !!newest && newest.status === "succeeded" && newest.createdAt >= recent,
-      failed:
-        newest && !approved && (newest.status === "failed" || newest.status === "cancelled")
-          ? "The last try did not finish."
-          : null,
+      failed: newest && !approved && newest.status === "failed" ? "The last try did not finish." : null,
+      stopped: !!newest && !approved && newest.status === "cancelled",
       problem: !ctx.selectedProductionFrame
         ? "It has no picture yet."
         : !pictureCurrent

@@ -38,7 +38,8 @@ const SOURCE_TEXT = {
   silent: "no lines: 4 seconds",
 } as const;
 
-type Stage = "clip" | "making" | "finishing" | "failed" | "problem" | "voices" | "approve" | "ready";
+type Stage =
+  "clip" | "making" | "finishing" | "failed" | "stopped" | "problem" | "voices" | "approve" | "ready";
 
 function stageOf(s: ClipShot): Stage {
   if (s.clip) return "clip";
@@ -48,6 +49,7 @@ function stageOf(s: ClipShot): Stage {
   if (s.hasLines && !s.recorded) return "voices";
   if (!s.approved) return "approve";
   if (s.failed) return "failed";
+  if (s.stopped) return "stopped";
   return "ready";
 }
 
@@ -56,6 +58,7 @@ const STAGE_TEXT: Record<Stage, string> = {
   making: "filming…",
   finishing: "finishing…",
   failed: "failed",
+  stopped: "stopped",
   problem: "picture",
   voices: "needs voices",
   approve: "not approved",
@@ -222,7 +225,7 @@ export function ClipsPanel({
   const count = (stage: Stage, list = inScope) => list.filter((s) => stageOf(s) === stage).length;
   const busyCount = all.filter((s) => s.making || s.finishing).length;
   const active = busyCount > 0 || !!waiting?.items.length;
-  const filmable = inScope.filter((s) => ["ready", "failed"].includes(stageOf(s)));
+  const filmable = inScope.filter((s) => ["ready", "failed", "stopped"].includes(stageOf(s)));
   const engineLabel = engines.find((e) => e.value === model)?.label ?? model;
 
   const formOf = (extra: Record<string, string> = {}) => {
@@ -350,6 +353,7 @@ export function ClipsPanel({
     queued: runShots.filter((x) => x.making && x.queued).length,
     waiting: runShots.filter((x) => !x.making && !x.finishing && !x.clip && waitingIds.has(x.id)).length,
     failed: runShots.filter((x) => stageOf(x) === "failed" && !waitingIds.has(x.id)).length,
+    stopped: runShots.filter((x) => stageOf(x) === "stopped" && !waitingIds.has(x.id)).length,
   };
   const typical = typicalSeconds[model] ?? null;
 
@@ -533,7 +537,9 @@ export function ClipsPanel({
           {...progress}
           typical={typical}
           onClear={
-            progress.done + progress.failed === progress.total && run.length ? () => remember([]) : null
+            progress.done + progress.failed + progress.stopped >= progress.total && run.length
+              ? () => remember([])
+              : null
           }
           onStop={
             progress.filming + progress.queued + progress.waiting > 0 && !stopping
@@ -622,7 +628,7 @@ export function ClipsPanel({
                             : stage === "making" && s.queued
                               ? "about to start"
                               : STAGE_TEXT[stage]}
-                          {stage === "ready" || stage === "failed"
+                          {stage === "ready" || stage === "failed" || stage === "stopped"
                             ? length
                               ? ` · ${secs(length.ms)}`
                               : ""
@@ -663,6 +669,7 @@ function FilmProgress({
   queued,
   waiting,
   failed,
+  stopped,
   typical,
   onClear,
   onStop,
@@ -673,12 +680,13 @@ function FilmProgress({
   queued: number;
   waiting: number;
   failed: number;
+  stopped: number;
   typical: number | null;
   onClear: (() => void) | null;
   /** stops every clip of the run still being filmed or waiting (null: nothing to stop) */
   onStop: (() => void) | null;
 }) {
-  const finished = done + failed === total;
+  const finished = done + failed + stopped >= total;
   const pct = (n: number) => `${(n / total) * 100}%`;
   const parts = [
     done ? `${done} done` : "",
@@ -686,6 +694,7 @@ function FilmProgress({
     queued ? `${queued} about to start` : "",
     waiting ? `${waiting} waiting for a free slot` : "",
     failed ? `${failed} failed` : "",
+    stopped ? `${stopped} stopped` : "",
   ].filter(Boolean);
   return (
     <div
@@ -699,7 +708,7 @@ function FilmProgress({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-medium">
           {finished
-            ? failed
+            ? failed || stopped
               ? `Filmed ${done} of ${total} shots.`
               : `✓ ${plural(total, "shot")} filmed.`
             : `Filming ${plural(total, "shot")}: ${done} of ${total} done`}
@@ -727,6 +736,7 @@ function FilmProgress({
         <div className="animate-pulse bg-accent motion-reduce:animate-none" style={{ width: pct(filming) }} />
         <div className="bg-accent/35" style={{ width: pct(queued) }} />
         <div className="bg-fail/70" style={{ width: pct(failed) }} />
+        <div className="bg-line2" style={{ width: pct(stopped) }} />
       </div>
       <p className="text-[11.5px] text-muted" data-testid="clips-progress-parts">
         {parts.join(" · ")}
@@ -734,8 +744,8 @@ function FilmProgress({
           ? typical
             ? `. A clip usually takes ${roughly(typical)} with this engine; the engine may film them one after another. You can leave this page: what was started keeps going, and what waits its turn is sent while the page is open. Stop filming drops what has not started (never charged) and asks the engine to stop the rest (it may charge for what it has done).`
             : ". No clip has been filmed with this engine here yet, so there is no time estimate. Keep this page open until every shot has started."
-          : failed
-            ? ". Press Film again to retry the failed ones."
+          : failed || stopped
+            ? ". Press Film again to film the failed or stopped ones."
             : ""}
       </p>
     </div>

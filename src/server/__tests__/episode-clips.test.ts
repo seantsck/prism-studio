@@ -1254,6 +1254,12 @@ describe("stop filming", () => {
       ok: true,
       message: "Nothing is being filmed.",
     });
+    // shown as stopped, never as failed
+    const rows = (await episodeClipsState(await load(), episodeOf(await load()))).scenes.flatMap(
+      (x) => x.shots,
+    );
+    const stoppedRows = rows.filter((x) => r.started.includes(x.id));
+    expect(stoppedRows.every((x) => x.stopped && x.failed === null)).toBe(true);
     // the worker never runs them
     await work();
     expect(clipsOf(await load()).filter((a) => a.status === "succeeded")).toHaveLength(0);
