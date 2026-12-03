@@ -1,6 +1,7 @@
 "use server";
 
 import { currentMediaChanges, isStoryOrder, storyOrderIds } from "@/domain/edit/sequence";
+import { currentSoundsOf, soundOps } from "./episode-sounds";
 import { revalidatePath } from "next/cache";
 import {
   EDIT_REVISION_CONFLICT_MESSAGE,
@@ -79,6 +80,8 @@ async function createEpisodeEdit_impl(form: FormData): Promise<ActionResult> {
   if (proposalKey(proposal) !== str(form, "proposalKey")) throw new UserFacingError(STALE_PROPOSAL_MESSAGE);
   if (proposal.items.length === 0) throw new UserFacingError("This Episode has no Shots to assemble yet.");
 
+  // each Shot's current sound goes under it from the start (none before migration 0074)
+  const sounds = await currentSoundsOf(data);
   try {
     await edits.create({
       projectId: data.project.id,
@@ -88,6 +91,7 @@ async function createEpisodeEdit_impl(form: FormData): Promise<ActionResult> {
         shotId: i.shotId,
         visual: i.visual,
         sourceAudio: i.sourceAudio,
+        sound: sounds.get(i.shotId) ?? null,
         performance: i.performance,
         performanceBasis: i.performanceBasis,
       })),
@@ -533,21 +537,62 @@ export async function useCurrentShotMedia(form: FormData): Promise<ActionResult>
         form,
         async ({ data, edit }) => {
           const changes = currentMediaChanges(data, edit, await loadEditMediaFacts(data, edit.episodeId));
-          if (changes.length === 0)
+          // and each Shot's current sound (docs/sound.md)
+          const sounds = soundOps(edit, await currentSoundsOf(data));
+          if (changes.length === 0 && sounds.length === 0)
             throw new UserFacingError("Every item already uses its Shot's current media.");
-          return changes.map((c) =>
-            c.kind === "clip"
-              ? {
-                  op: "use_replacement" as const,
-                  itemId: c.itemId,
-                  expected: { attemptId: c.attemptId, assetId: c.assetId },
-                }
-              : { op: "set_visual" as const, itemId: c.itemId, visual: c.visual },
-          );
+          return [
+            ...changes.map((c) =>
+              c.kind === "clip"
+                ? {
+                    op: "use_replacement" as const,
+                    itemId: c.itemId,
+                    expected: { attemptId: c.attemptId, assetId: c.assetId },
+                  }
+                : { op: "set_visual" as const, itemId: c.itemId, visual: c.visual },
+            ),
+            ...sounds,
+          ];
         },
-        "Current Shot Clips and frames pinned.",
+        "Current Shot Clips, frames and sounds pinned.",
       ),
     { name: "useCurrentShotMedia" },
+  );
+}
+
+/** Sound (docs/sound.md): ONE revision that puts each Shot's current sound under its item. */
+export async function useCurrentSounds(form: FormData): Promise<ActionResult> {
+  return runAction(
+    () =>
+      mutate(
+        form,
+        async ({ data, edit }) => {
+          const sounds = await currentSoundsOf(data);
+          if (sounds.size === 0)
+            throw new UserFacingError("No shot has a sound yet. Make them on the Sound page first.");
+          const ops = soundOps(edit, sounds);
+          if (ops.length === 0) throw new UserFacingError("Every item already has its shot's current sound.");
+          return ops;
+        },
+        "Each shot's sound is under its clip.",
+      ),
+    { name: "useCurrentSounds" },
+  );
+}
+
+/** Sound: removes the sound under one item (explicit silence; the sound itself is kept). */
+export async function removeEditItemSound(form: FormData): Promise<ActionResult> {
+  return runAction(
+    () =>
+      mutate(
+        form,
+        ({ item }) => {
+          if (!item().sound) throw new UserFacingError("This item has no sound.");
+          return [{ op: "set_sound", itemId: item().id, sound: null }];
+        },
+        "Sound removed from this item.",
+      ),
+    { name: "removeEditItemSound" },
   );
 }
 

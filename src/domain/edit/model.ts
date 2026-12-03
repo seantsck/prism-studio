@@ -120,6 +120,15 @@ export interface EditTitleCard {
   style: TitleStyle;
 }
 
+/**
+ * Sound (migration 0074, docs/sound.md): the Shot's sound pinned under the item, from the item's start, cut at its end;
+ * mixed below the recorded lines. The exact attempt and its audio file: a newer sound never rewrites an edit.
+ */
+export interface EditSound {
+  attemptId: string;
+  assetId: string;
+}
+
 export interface EditItem {
   id: string;
   shotId: string;
@@ -134,6 +143,8 @@ export interface EditItem {
   incomingCutIntent?: CutIntent | null;
   /** 5B-V3: the transition INTO this item (absent / null = cut). Never on the first item. */
   incomingTransition?: EditTransition | null;
+  /** The Shot's sound under the item (absent / null = none). */
+  sound?: EditSound | null;
 }
 
 export interface EpisodeEdit {

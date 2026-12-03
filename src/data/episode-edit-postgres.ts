@@ -87,6 +87,11 @@ const mapItem = (r: Row, placements: Row[]): EditItem => {
     shotId: String(r.shot_id),
     visual: mapVisual(r),
     sourceAudio: r.source_audio === "included" ? "included" : "muted",
+    // 0074: absent before the migration (the column does not exist): no sound
+    sound:
+      r.sound_attempt_id != null && r.sound_asset_id != null
+        ? { attemptId: String(r.sound_attempt_id), assetId: String(r.sound_asset_id) }
+        : null,
     performance: placements.filter((p) => String(p.item_id) === String(r.id)).map(mapPlacement),
     performanceBasis: basis ? { performance: basis.performance, timing: basis.timing } : null,
     // 3A.4C: validated on read; malformed database state fails loudly instead of being dropped
@@ -405,6 +410,12 @@ export class PostgresEpisodeEditData implements EpisodeEditRepository {
         transitionJson(item),
       ],
     );
+    // 0074: the sound columns are written only for an item that has one, so a database before 0074 keeps working
+    if (item.sound)
+      await c.query(
+        "update episode_edit_items set sound_attempt_id = $2, sound_asset_id = $3 where id = $1",
+        [item.id, item.sound.attemptId, item.sound.assetId],
+      );
     await this.insertPlacements(c, edit.projectId, item);
   }
 
@@ -470,6 +481,11 @@ export class PostgresEpisodeEditData implements EpisodeEditRepository {
             item.incomingCutIntent ? JSON.stringify(item.incomingCutIntent) : null,
             transitionJson(item),
           ],
+        );
+      if (!same(prev.item.sound ?? null, item.sound ?? null))
+        await c.query(
+          "update episode_edit_items set sound_attempt_id = $2, sound_asset_id = $3 where id = $1",
+          [item.id, item.sound?.attemptId ?? null, item.sound?.assetId ?? null],
         );
       if (performanceChanged) await this.insertPlacements(c, next.projectId, item);
     }

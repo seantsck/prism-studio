@@ -61,6 +61,8 @@ export interface ItemEditorVM {
   replacement: { attemptId: string; assetId: string; label: string } | null;
   lines: LineEditorVM[];
   clipAudio: { value: SourceAudio; available: boolean; note: string | null } | null;
+  /** the Shot's sound pinned under the item (docs/sound.md) */
+  sound: boolean;
 }
 
 export interface AddableShotVM {
@@ -235,6 +237,7 @@ export function itemEditor(
               : "No audio track is recorded for this clip: including it would play nothing.",
           }
         : null,
+    sound: Boolean(iv.item.sound),
   };
 }
 

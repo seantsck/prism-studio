@@ -87,6 +87,9 @@ import {
 import { autoUseShotClips, episodeClipsState, median } from "../episode-clips";
 import { makeSounds, quoteSounds, type MakeSoundsResult, type SoundsQuote } from "../episode-sound-actions";
 import { episodeSoundsState } from "../episode-sounds";
+import { removeEditItemSound, useCurrentSounds } from "../episode-edit-actions";
+import { buildRenderManifest } from "@/domain/edit/render-manifest";
+import { editStateFingerprint } from "@/domain/edit/revision";
 import { soundDescriptionFor, soundLengthFor } from "@/domain/sound";
 import { isAnimationAttempt } from "@/domain/generation/schemas";
 import { SILENT_MS } from "@/domain/clip-length";
@@ -645,5 +648,90 @@ describe("sound for every shot", () => {
     expect(soundLengthFor(4_040)).toEqual({ ms: 4_000, cut: false });
     expect(soundLengthFor(45_000)).toEqual({ ms: 30_000, cut: true });
     expect(soundLengthFor(200)).toEqual({ ms: 500, cut: false });
+  });
+});
+
+describe("sound in the episode edit", () => {
+  it("puts each shot's current sound under its item; the manifest and render plan carry it below the lines", async () => {
+    await pictureEveryShot();
+    await approve();
+    await filmAll(VIDEO);
+    await page();
+    const data0 = await load();
+    const ep = episodeOf(data0);
+    const q = await quoteSounds(form({ episodeId: ep.id }));
+    const total = (q as SoundsQuote).shots.reduce((s, x) => s + x.usd, 0);
+    let pending = (
+      (await makeSounds(form({ episodeId: ep.id, confirmedTotalUsd: total.toFixed(4) }))) as MakeSoundsResult
+    ).waiting;
+    for (let round = 0; round < 20 && pending.length; round++) {
+      await work();
+      pending = (
+        (await makeSounds(
+          form({ episodeId: ep.id, shotIds: pending.join(","), confirmedTotalUsd: total.toFixed(4) }),
+        )) as MakeSoundsResult
+      ).waiting;
+    }
+    await work();
+    const data = await load();
+    const sounds = (await repo.generation.listSoundAttempts(data.project.id)).map((v) => v.attempt);
+    expect(sounds.length).toBeGreaterThan(0);
+
+    // an edit of every shot, with no sound yet
+    const shots = data.shots.filter((s) => s.episodeId === ep.id);
+    const edit = await repo.episodeEdits.create({
+      projectId: data.project.id,
+      episodeId: ep.id,
+      editRate: { num: 24, den: 1 },
+      items: shots.map((s) => ({
+        shotId: s.id,
+        visual: { kind: "none", durationMs: 4000 },
+        sourceAudio: "muted",
+        performance: [],
+        performanceBasis: null,
+      })),
+      userId: null,
+      now: new Date().toISOString(),
+    });
+    const before = editStateFingerprint(edit);
+    // an edit with no sound fingerprints, and builds its manifest, exactly as before sound existed
+    expect(buildRenderManifest(data, edit).audio).not.toHaveProperty("sound");
+
+    const editForm = (extra: Record<string, string> = {}) =>
+      form({ editId: edit.id, expectedRevision: String(edit.revision), ...extra });
+    expect(await useCurrentSounds(editForm())).toMatchObject({ ok: true });
+    const after = (await repo.episodeEdits.get(data.project.id, edit.id))!;
+    expect(after.revision).toBe(edit.revision + 1);
+    for (const item of after.items) {
+      const sound = sounds.find((a) => a.soundShotId === item.shotId);
+      if (!sound) expect(item.sound ?? null).toBeNull();
+      else expect(item.sound).toMatchObject({ attemptId: sound.id });
+    }
+    expect(editStateFingerprint(after)).not.toBe(before);
+    // nothing left to pin
+    expect(
+      await useCurrentSounds(form({ editId: edit.id, expectedRevision: String(after.revision) })),
+    ).toMatchObject({ ok: false, error: "Every item already has its shot's current sound." });
+
+    // the manifest: each sound from its item's start, for the item's length; the render plan mixes it as a sound
+    const manifest = buildRenderManifest(data, after);
+    const withSound = after.items.filter((i) => i.sound);
+    expect(manifest.audio.sound).toHaveLength(withSound.length);
+    for (const s of manifest.audio.sound!) {
+      const seg = manifest.segments.find((x) => x.kind === "shot" && x.itemId === s.itemId)!;
+      expect([s.startMs, s.durationMs]).toEqual([seg.startMs, seg.durationMs]);
+      expect(s.assetId).toBe(after.items.find((i) => i.id === s.itemId)!.sound!.assetId);
+    }
+
+    // one item's sound removed: explicit silence; the sound itself is kept
+    const first = withSound[0]!;
+    expect(
+      await removeEditItemSound(
+        form({ editId: edit.id, expectedRevision: String(after.revision), itemId: first.id }),
+      ),
+    ).toMatchObject({ ok: true });
+    const removed = (await repo.episodeEdits.get(data.project.id, edit.id))!;
+    expect(removed.items.find((i) => i.id === first.id)!.sound ?? null).toBeNull();
+    expect((await repo.generation.listSoundAttempts(data.project.id)).length).toBe(sounds.length);
   });
 });

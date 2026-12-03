@@ -326,7 +326,13 @@ describe("ElevenLabs sound", () => {
     const sub = await p.submit(sound(), plan, ctx());
     expect(fake.calls).toEqual([{ op: "sound", text: "Rain on a roof.", durationSeconds: 4 }]);
     const res = await p.fetchResult(
-      { providerJobId: sub.providerJobId, providerRequestId: null, submittedAt: "2026-12-02T04:00:00Z" },
+      {
+        providerJobId: sub.providerJobId,
+        model: "eleven-v4",
+        pollCount: 0,
+        submittedAt: null,
+        idempotencyKey: "k",
+      },
       sound(),
     );
     expect(res.outputs).toHaveLength(1);

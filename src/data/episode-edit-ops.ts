@@ -240,6 +240,7 @@ export function applyEditOps(
           shotId: op.item.shotId,
           visual: canonicalVisual(op.item.visual),
           sourceAudio: op.item.sourceAudio ?? "muted",
+          sound: op.item.sound ? { attemptId: op.item.sound.attemptId, assetId: op.item.sound.assetId } : null,
           performance: ordered(op.item.performance),
           performanceBasis: basisOf(op.item.performanceBasis),
           incomingCutIntent: null,
@@ -330,6 +331,12 @@ export function applyEditOps(
       }
       case "set_source_audio":
         replace({ ...itemOf(items, op.itemId), sourceAudio: op.sourceAudio });
+        break;
+      case "set_sound":
+        replace({
+          ...itemOf(items, op.itemId),
+          sound: op.sound ? { attemptId: op.sound.attemptId, assetId: op.sound.assetId } : null,
+        });
         break;
       case "set_performance":
         replace({

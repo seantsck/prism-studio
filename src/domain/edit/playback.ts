@@ -68,7 +68,14 @@ export interface PlaybackPlacement {
   takeInMs: number;
   takeOutMs: number;
   audioUrl: string | null;
+  /** the Shot's sound (docs/sound.md), not a line: no caption, played at `volume` */
+  sound?: boolean;
+  /** 0..1 (absent: full) */
+  volume?: number;
 }
+
+/** How loud a Shot's sound plays under the lines (about -9 dB): the lines stay the dialogue truth. */
+export const SOUND_VOLUME = 0.35;
 
 export interface PlaybackPlan {
   editId: string;
@@ -123,6 +130,21 @@ export function buildPlaybackPlan(
         takeInMs: p.takeInMs,
         takeOutMs: p.takeOutMs,
         audioUrl: media.takeUrl(p.takeId),
+      });
+    // the Shot's sound, from the item's start, cut at its end
+    if (item.sound)
+      placements.push({
+        key: `${item.id}:sound`,
+        itemId: item.id,
+        dialogueLineId: "",
+        takeId: "",
+        startMs: t.startMs,
+        endMs: t.endMs,
+        takeInMs: 0,
+        takeOutMs: t.durationMs,
+        audioUrl: `/api/assets/${item.sound.assetId}`,
+        sound: true,
+        volume: SOUND_VOLUME,
       });
   }
   return {

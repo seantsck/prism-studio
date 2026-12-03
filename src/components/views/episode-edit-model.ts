@@ -224,6 +224,9 @@ export interface EditPageVM {
   inStoryOrder: boolean;
   /** 5B-V2: items whose pinned picture is not their Shot's current Shot Clip / canonical Production Frame */
   currentMediaChanges: number;
+  /** Sound (docs/sound.md): items whose Shot has a current sound they do not have yet; items with a sound */
+  soundChanges?: number;
+  soundItems?: number;
   /** 5B-V3: the title card slots */
   titles: TitleSlotVM[];
   /** 5B-V3: saved revisions (oldest first) and which one the working edit is */

@@ -94,6 +94,11 @@ export interface RenderManifest {
       takeInMs: number;
       takeOutMs: number;
     }>;
+    /**
+     * The Shots' sounds (docs/sound.md, migration 0074): each from its item's start, cut at its end, mixed below the
+     * lines. Present only when an item has one, so a manifest without sound is exactly as before.
+     */
+    sound?: Array<{ itemId: string; assetId: string | null; startMs: number; durationMs: number }>;
     /** V3b (deferred): an Episode-level music bed */
     bed: null;
   };
@@ -221,6 +226,19 @@ export function buildRenderManifest(data: ProjectData, edit: EpisodeEdit): Rende
           takeOutMs: p.takeOutMs,
         })),
       ),
+      ...(timeline.items.some((t) => t.item.sound)
+        ? {
+            sound: timeline.items
+              .filter((t) => t.item.sound)
+              .map((t) => ({
+                itemId: t.item.id,
+                // a sound whose file is not in the project is silence
+                assetId: asset(t.item.sound!.assetId)?.id ?? null,
+                startMs: t.startMs,
+                durationMs: t.durationMs,
+              })),
+          }
+        : {}),
       bed: null,
     },
   };

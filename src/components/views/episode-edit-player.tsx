@@ -217,14 +217,16 @@ export function EditPlayer({ playback }: { playback: PlaybackVM }) {
             </span>
           </div>
         ) : null}
-        {snap && snap.placements.length > 0 ? (
+        {snap && snap.placements.some((p) => !p.sound) ? (
           <div className="absolute inset-x-0 bottom-2 text-center">
-            {snap.placements.map((p) => (
-              <div key={p.key} className="inline-block max-w-[80%] bg-black/75 px-3 py-1 text-[13px]">
-                {playback.placements[p.key] ?? ""}
-                {!p.audible ? <span className="ml-2 text-[10.5px] text-warn">(no audio file)</span> : null}
-              </div>
-            ))}
+            {snap.placements
+              .filter((p) => !p.sound)
+              .map((p) => (
+                <div key={p.key} className="inline-block max-w-[80%] bg-black/75 px-3 py-1 text-[13px]">
+                  {playback.placements[p.key] ?? ""}
+                  {!p.audible ? <span className="ml-2 text-[10.5px] text-warn">(no audio file)</span> : null}
+                </div>
+              ))}
           </div>
         ) : null}
       </div>

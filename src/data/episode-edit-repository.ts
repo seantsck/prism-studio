@@ -8,6 +8,7 @@ import type {
   EditTitleCard,
   EpisodeEdit,
   PlacementBasis,
+  EditSound,
   SourceAudio,
   TitlePlacement,
   TitleStyle,
@@ -44,6 +45,8 @@ export interface NewEditItem {
   shotId: string;
   visual: VisualSource;
   sourceAudio?: SourceAudio;
+  /** the Shot's sound under it (docs/sound.md) */
+  sound?: EditSound | null;
   performance: AudioPlacement[];
   performanceBasis: PlacementBasis | null;
 }
@@ -61,6 +64,8 @@ export interface NewEditItem {
  *   trim               a video item's source in/out (ms of its exact Asset)
  *   set_hold           a still / empty item's duration
  *   set_source_audio   the clip's own audio track: muted / included
+ *   set_sound          the Shot's sound under the item (docs/sound.md), or none; set by the server from the Shot's own
+ *                      finished sound only (the database re-checks it: migration 0074's trigger)
  *   set_performance    replaces the item's placements (and their basis); an empty list is explicit silence
  *   clear_performance  explicit silence: removes every placement of the item
  *   set_transition     5B-V3: the transition INTO an item: cut, or a cross dissolve of `durationMs` (validated against
@@ -79,6 +84,8 @@ export type EditOp =
   | { op: "trim"; itemId: string; sourceInMs: number; sourceOutMs: number }
   | { op: "set_hold"; itemId: string; durationMs: number }
   | { op: "set_source_audio"; itemId: string; sourceAudio: SourceAudio }
+  /** Sound (docs/sound.md): pins the Shot's sound under the item, or removes it (null). */
+  | { op: "set_sound"; itemId: string; sound: EditSound | null }
   | {
       op: "set_performance";
       itemId: string;

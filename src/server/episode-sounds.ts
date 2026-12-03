@@ -1,4 +1,6 @@
+import type { EditOp } from "@/data/episode-edit-repository";
 import type { SubjectAttemptView } from "@/data/generation-repository";
+import type { EditSound, EpisodeEdit } from "@/domain/edit/model";
 import { clipOfShot, soundDescriptionFor, soundLengthFor } from "@/domain/sound";
 import type { Episode, ProjectData, Shot } from "@/domain/schemas";
 import { shotPath } from "@/lib/paths";
@@ -164,3 +166,29 @@ export async function episodeSoundsStateOrNull(data: ProjectData, episode: Episo
     return null;
   }
 }
+
+/**
+ * Each Shot's CURRENT sound (its newest finished one), by Shot, as an edit pins it. Empty before migration 0074 or when
+ * the sounds cannot be read: an edit then simply has no sound, and nothing else is affected.
+ */
+export async function currentSoundsOf(data: ProjectData): Promise<Map<string, EditSound>> {
+  try {
+    const out = new Map<string, EditSound>();
+    for (const [shotId, views] of await soundsByShot(data.project.id)) {
+      const cur = currentSound(views);
+      if (cur) out.set(shotId, { attemptId: cur.view.attempt.id, assetId: cur.assetId });
+    }
+    return out;
+  } catch {
+    return new Map();
+  }
+}
+
+/** set_sound for every item whose Shot has a current sound the item does not have yet. */
+export const soundOps = (edit: Pick<EpisodeEdit, "items">, sounds: Map<string, EditSound>): EditOp[] =>
+  edit.items.flatMap((i) => {
+    const s = sounds.get(i.shotId);
+    return s && (i.sound?.attemptId !== s.attemptId || i.sound?.assetId !== s.assetId)
+      ? [{ op: "set_sound" as const, itemId: i.id, sound: s }]
+      : [];
+  });
