@@ -99,6 +99,14 @@ export interface CreatorDirection {
   kind: "additional" | "alternate_composition" | "motion";
   text: string;
 }
+/**
+ * No written words drawn into a picture or a clip: image engines given quoted dialogue tend to letter it into speech
+ * bubbles (often in English), and a clip animates whatever its first frame shows. Lettering that belongs to the world
+ * (a sign, a poster, a jersey) stays: it comes from the set and the looks, never from the lines.
+ */
+export const NO_WRITTEN_DIALOGUE_LINE =
+  "No speech bubbles, captions, subtitles, sound-effect lettering or any written dialogue in the picture; only lettering that belongs to the set or a costume.";
+
 export const MAX_CREATOR_DIRECTION = 500;
 export const CREATOR_DIRECTION_GUARD =
   "Keep every Character's identity and wardrobe, the Location and continuity exactly as referenced; the creator direction never changes them.";
@@ -239,9 +247,10 @@ export function buildPromptPlan(
     performance: clean(
       pkg.performance.flatMap((p) =>
         still
-          ? // a still shows the moment: the line being spoken and its emotion, never pace or a take's duration
+          ? // a still shows the moment: WHO is speaking and the emotion, never the words (a still letters quoted words
+            // into speech bubbles), never pace or a take's duration
             [
-              `${p.speaker}: "${p.text}"`,
+              `${p.speaker} is speaking, mid-line`,
               p.emotion && `emotion: ${p.emotion}${p.intensity != null ? ` (${p.intensity}/10)` : ""}`,
             ]
           : [
@@ -337,6 +346,8 @@ export function buildPromptPlan(
     }
     bySection.hard_constraints = [CREATOR_DIRECTION_GUARD, ...bySection.hard_constraints];
   }
+  // never lettered dialogue (kept after every protected line, which always leads)
+  bySection.hard_constraints = [...bySection.hard_constraints, NO_WRITTEN_DIALOGUE_LINE];
   const order = animate ? ANIMATION_ORDER : still ? PRODUCTION_FRAME_ORDER : PROMPT_SECTIONS;
   return {
     version: 1,
