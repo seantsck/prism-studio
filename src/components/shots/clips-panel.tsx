@@ -16,6 +16,20 @@ import type { ClipShot, EpisodeClipsState } from "@/server/episode-clips";
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const usd = (n: number) => `$${n.toFixed(2)}`;
 const secs = (ms: number) => `${ms % 1000 ? (ms / 1000).toFixed(1) : ms / 1000} s`;
+/** 75 → "1:15" */
+const clock = (seconds: number) => {
+  const t = Math.max(0, Math.round(seconds));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+};
+/** 150 → "about 2½ minutes"; 40 → "under a minute" */
+const roughly = (seconds: number) => {
+  if (seconds < 60) return "under a minute";
+  const halves = Math.round(seconds / 30) / 2;
+  const whole = Math.floor(halves);
+  const text = `${whole || ""}${halves % 1 ? "½" : ""}`;
+  return `about ${text} minute${halves > 1 ? "s" : ""}`;
+};
+const runKey = (episodeId: string) => `prism-film-run:${episodeId}`;
 
 const SOURCE_TEXT = {
   set: "the length set on the shot",
@@ -136,6 +150,7 @@ export function ClipsPanel({
   suggested,
   atOnce,
   activeInProject,
+  typicalSeconds,
 }: { slug: string; episodeId: string; episodeSlug: string } & EpisodeClipsState) {
   const router = useRouter();
   const [model, setModel] = useState(suggested);
@@ -151,6 +166,35 @@ export function ClipsPanel({
     items: Array<{ id: string; usd: number }>;
     preSpend: boolean;
   } | null>(null);
+
+  // the shots asked for in this run (kept for this tab, so a reload still shows the run's progress)
+  const [run, setRun] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(runKey(episodeId)) ?? "[]");
+      // read after the first paint (the server has no storage), as the other boxes do
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (Array.isArray(saved)) setRun(saved.filter((x): x is string => typeof x === "string"));
+    } catch {
+      /* no storage here: the run is shown from what the server says is being filmed */
+    }
+  }, [episodeId]);
+  const remember = (ids: string[]) => {
+    setRun(ids);
+    try {
+      sessionStorage.setItem(runKey(episodeId), JSON.stringify(ids));
+    } catch {
+      /* the run is still shown until the page is left */
+    }
+  };
+  // a clock for the elapsed times while something is being filmed
+  const [now, setNow] = useState(() => Date.now());
+  const filmingNow = scenes.some((sc) => sc.shots.some((x) => x.making));
+  useEffect(() => {
+    if (!filmingNow) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [filmingNow]);
 
   const inScope = scenes.filter((s) => !sceneId || s.id === sceneId).flatMap((s) => s.shots);
   const all = scenes.flatMap((s) => s.shots);
@@ -226,6 +270,7 @@ export function ClipsPanel({
     setChecked(false);
     lastTry.current = 0;
     setWaiting({ model, sceneId, items: a.items, preSpend });
+    remember(a.items.map((x) => x.id));
     setMessage({
       ok: true,
       text: `Filming ${plural(a.items.length, "shot")} as slots free up. Keep this page open.`,
@@ -272,6 +317,22 @@ export function ClipsPanel({
   const voicesCount = count("voices");
   const problemCount = count("problem");
   const clipCount = count("clip", all);
+
+  // this run's progress: the shots asked for (or, after the run is forgotten, those the server says are being made)
+  const byId = new Map(all.map((x) => [x.id, x]));
+  const runShots = (run.length ? run : all.filter((x) => x.making || x.finishing).map((x) => x.id))
+    .map((id) => byId.get(id))
+    .filter((x): x is ClipShot => !!x);
+  const waitingIds = new Set(waiting?.items.map((x) => x.id) ?? []);
+  const progress = {
+    total: runShots.length,
+    done: runShots.filter((x) => x.clip && !x.clip.outOfDate).length,
+    filming: runShots.filter((x) => (x.making && !x.queued) || x.finishing).length,
+    queued: runShots.filter((x) => x.making && x.queued).length,
+    waiting: runShots.filter((x) => !x.making && !x.finishing && !x.clip && waitingIds.has(x.id)).length,
+    failed: runShots.filter((x) => stageOf(x) === "failed" && !waitingIds.has(x.id)).length,
+  };
+  const typical = typicalSeconds[model] ?? null;
 
   return (
     <div className="space-y-3 text-[12.5px]" data-testid="clips">
@@ -448,6 +509,16 @@ export function ClipsPanel({
         </div>
       ) : null}
 
+      {progress.total ? (
+        <FilmProgress
+          {...progress}
+          typical={typical}
+          onClear={
+            progress.done + progress.failed === progress.total && run.length ? () => remember([]) : null
+          }
+        />
+      ) : null}
+
       {message ? (
         <p
           className={message.ok ? "text-pass" : "text-fail"}
@@ -492,6 +563,13 @@ export function ClipsPanel({
                       ) : (
                         <div className="aspect-video w-full bg-panel2" />
                       )}
+                      {s.making && s.startedAt ? (
+                        <ShotTimer
+                          elapsed={(now - Date.parse(s.startedAt)) / 1000}
+                          typical={typical}
+                          queued={s.queued}
+                        />
+                      ) : null}
                       <div className="flex items-center gap-1 px-1 py-0.5 text-[11px]">
                         <Link
                           href={s.href}
@@ -529,6 +607,119 @@ export function ClipsPanel({
               </div>
             </section>
           ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The run's progress: one bar, its parts the shots filmed, being filmed, and waiting their turn; then how long a clip
+ * usually takes with this engine here (only when there is a finished clip to go by).
+ */
+function FilmProgress({
+  total,
+  done,
+  filming,
+  queued,
+  waiting,
+  failed,
+  typical,
+  onClear,
+}: {
+  total: number;
+  done: number;
+  filming: number;
+  queued: number;
+  waiting: number;
+  failed: number;
+  typical: number | null;
+  onClear: (() => void) | null;
+}) {
+  const finished = done + failed === total;
+  const pct = (n: number) => `${(n / total) * 100}%`;
+  const parts = [
+    done ? `${done} done` : "",
+    filming ? `${filming} being filmed` : "",
+    queued ? `${queued} queued at the engine` : "",
+    waiting ? `${waiting} waiting their turn` : "",
+    failed ? `${failed} failed` : "",
+  ].filter(Boolean);
+  return (
+    <div
+      className="max-w-[80ch] space-y-1.5 border border-line p-2"
+      role="status"
+      aria-live="polite"
+      data-testid="clips-progress"
+      data-done={done}
+      data-total={total}
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-medium">
+          {finished
+            ? failed
+              ? `Filmed ${done} of ${total} shots.`
+              : `✓ All ${plural(total, "shot")} filmed.`
+            : `Filming ${plural(total, "shot")}: ${done} of ${total} done`}
+        </span>
+        {onClear ? (
+          <button type="button" className="text-[11.5px] text-accent hover:underline" onClick={onClear}>
+            Hide
+          </button>
+        ) : null}
+      </div>
+      <div
+        className="flex h-2.5 w-full overflow-hidden rounded-[2px] bg-panel2"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={done}
+        aria-label="Shots filmed"
+      >
+        <div className="bg-pass transition-[width] duration-500" style={{ width: pct(done) }} />
+        <div className="animate-pulse bg-accent motion-reduce:animate-none" style={{ width: pct(filming) }} />
+        <div className="bg-accent/35" style={{ width: pct(queued) }} />
+        <div className="bg-fail/70" style={{ width: pct(failed) }} />
+      </div>
+      <p className="text-[11.5px] text-muted" data-testid="clips-progress-parts">
+        {parts.join(" · ")}
+        {!finished
+          ? typical
+            ? `. A clip usually takes ${roughly(typical)} with this engine; the engine may film them one after another. You can leave this page: what was started keeps going, and what waits its turn is sent while the page is open.`
+            : ". No clip has been filmed with this engine here yet, so there is no time estimate. Keep this page open until every shot has started."
+          : failed
+            ? ". Press Film again to retry the failed ones."
+            : ""}
+      </p>
+    </div>
+  );
+}
+
+/** One shot being filmed: the time since it started, against how long a clip usually takes with this engine. */
+function ShotTimer({
+  elapsed,
+  typical,
+  queued,
+}: {
+  elapsed: number;
+  typical: number | null;
+  queued: boolean;
+}) {
+  const share = typical ? Math.min(elapsed / typical, 0.95) : null;
+  return (
+    <div className="px-1 pt-0.5" data-testid="clips-timer">
+      {share !== null ? (
+        <div className="h-1 w-full overflow-hidden bg-panel2">
+          <div
+            className="h-full bg-accent transition-[width] duration-1000"
+            style={{ width: `${share * 100}%` }}
+          />
+        </div>
+      ) : null}
+      <div className="text-[10.5px] text-muted">
+        {queued ? "queued " : ""}
+        {clock(elapsed)}
+        {typical ? ` / usually ${clock(typical)}` : ""}
+        {typical && elapsed > typical * 1.5 ? " · taking longer than usual" : ""}
       </div>
     </div>
   );

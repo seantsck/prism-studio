@@ -40,6 +40,7 @@ const AREAS = [
       ["/storyboard", "Storyboard"],
       ["/sequence", "Sequence"],
       ["/animatic", "Animatic"],
+      ["/edit", "Edit & render"],
     ],
   },
 ] as const;
