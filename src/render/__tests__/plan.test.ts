@@ -184,6 +184,28 @@ describe("5B-V4 render plan", () => {
     expect(buildRenderManifest(data(), ojou()).audio).not.toHaveProperty("sound");
   });
 
+  it("music (0075): a scene's music over its run, its fade only in the piece that reaches it", () => {
+    const e = ojou();
+    e.music = [{ sceneId: "sc", attemptId: "m", assetId: "tone" }];
+    const d = data();
+    (d.shots as unknown as Array<{ id: string; sceneId?: string }>).forEach((s) => (s.sceneId = "sc"));
+    const m = buildRenderManifest(d, e);
+    expect(m.audio.music).toEqual([
+      { sceneId: "sc", assetId: "tone", startMs: 4000, durationMs: 11_750, fadeMs: 1000 },
+    ]);
+    const plan = buildRenderPlan(m, deliveryProfile(m.target), fonts);
+    const music = plan.pieces.flatMap((p) =>
+      p.audio.filter((a) => a.kind === "music").map((a) => ({ p, a })),
+    );
+    expect(music.length).toBeGreaterThan(1);
+    // only the last stretch fades, and its fade ends exactly at the run's end
+    const faded = music.filter((x) => x.a.fadeOut);
+    expect(faded).toHaveLength(1);
+    expect(faded[0]!.a.fadeOut!.fadeMs).toBe(1000);
+    expect(faded[0]!.a.fadeOut!.endAfterMs).toBeCloseTo(faded[0]!.a.durationMs, 3);
+    expect(buildRenderManifest(data(), ojou()).audio).not.toHaveProperty("music");
+  });
+
   it("1. a final render refuses missing media, naming the Shots", () => {
     const m = buildRenderManifest(
       data(),

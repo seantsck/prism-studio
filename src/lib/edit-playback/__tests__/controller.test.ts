@@ -10,6 +10,7 @@ import {
   type PlaybackPlan,
   SOUND_VOLUME,
 } from "@/domain/edit/playback";
+import { MUSIC_VOLUME } from "@/domain/edit/music";
 import { DRIFT_MS, RoughCutController, type MediaPort, type PlaybackSnapshot } from "../controller";
 
 /**
@@ -271,6 +272,22 @@ describe("rough-cut controller (one master clock)", () => {
     expect(port.seeks[0]).toBe(0);
     expect(last!.placements).toEqual([expect.objectContaining({ key: "B:sound", sound: true })]);
     advance(1500); // past B's end: the sound stops with its item
+    expect(port.disposed).toBe(true);
+  });
+
+  it("music (0075): a scene's music plays over its run, turned down, fading out at the run's end, never a caption", () => {
+    const withMusic: EpisodeEdit = { ...edit, music: [{ sceneId: "S1", attemptId: "m", assetId: "mus" }] };
+    // A and B are scene S1, C and D another scene
+    const scenes: Record<string, string> = { sA: "S1", sB: "S1", sC: "S2", sD: "S2" };
+    const c = make(buildPlaybackPlan(withMusic, { ...media, sceneOf: (id) => scenes[id] ?? null }));
+    c.play();
+    advance(20);
+    const port = audios.find((a) => a.url === "/api/assets/mus")!;
+    expect(port.volume).toBeCloseTo(MUSIC_VOLUME);
+    expect(last!.placements.some((p) => p.music)).toBe(true);
+    advance(2980); // 3.0 s: half a second before the run (0–3.5 s) ends
+    expect(port.volume).toBeCloseTo(MUSIC_VOLUME * 0.5, 1);
+    advance(600); // past the run: it stops with the scene
     expect(port.disposed).toBe(true);
   });
 

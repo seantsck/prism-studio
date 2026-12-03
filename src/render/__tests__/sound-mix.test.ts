@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { MUSIC_VOLUME } from "@/domain/edit/music";
 import { SOUND_VOLUME } from "@/domain/edit/playback";
 import { toneWav } from "@/generation/providers/elevenlabs/fake-transport";
 import { FfmpegEpisodeRenderer, type LocalSource } from "../ffmpeg-renderer";
@@ -20,7 +21,7 @@ const meanDb = (file: string): number => {
   return Number(/mean_volume: (-?[\d.]+) dB/.exec(r.stderr)?.[1] ?? NaN);
 };
 
-const piece = (kind: AudioSource["kind"]): RenderPiece =>
+const piece = (kind: AudioSource["kind"], extra: Partial<AudioSource> = {}): RenderPiece =>
   ({
     kind: "body",
     index: 0,
@@ -29,12 +30,21 @@ const piece = (kind: AudioSource["kind"]): RenderPiece =>
     startSample: 0,
     samples: 96_000,
     audio: [
-      { kind, assetId: "tone", checksum: null, sourceStartMs: 0, offsetMs: 0, durationMs: 2000, itemId: "i" },
+      {
+        kind,
+        assetId: "tone",
+        checksum: null,
+        sourceStartMs: 0,
+        offsetMs: 0,
+        durationMs: 2000,
+        itemId: "i",
+        ...extra,
+      },
     ],
     cacheKey: kind,
   }) as unknown as RenderPiece;
 
-describe("the render's mix of a shot's sound", () => {
+describe("the render's mix of a shot's sound and a scene's music", () => {
   it("plays a shot's sound about 9 dB below the same file placed as a line", async () => {
     const file = path.join(dir, "tone.wav");
     writeFileSync(file, toneWav(2, 220));
@@ -44,5 +54,28 @@ describe("the render's mix of a shot's sound", () => {
     const sound = await r.renderSound(piece("sound"), dir, "sound", sources);
     const drop = meanDb(path.join(dir, line)) - meanDb(path.join(dir, sound));
     expect(drop).toBeCloseTo(-20 * Math.log10(SOUND_VOLUME), 0);
+  });
+
+  it("plays a scene's music about 14 dB below a line, and fades it to silence at its run's end", async () => {
+    const file = path.join(dir, "tone.wav");
+    writeFileSync(file, toneWav(2, 220));
+    const sources = new Map<string, LocalSource>([["tone", { file, demuxer: "wav", hasAudio: true }]]);
+    const r = new FfmpegEpisodeRenderer();
+    const line = await r.renderSound(piece("take"), dir, "line2", sources);
+    const music = await r.renderSound(piece("music"), dir, "music", sources);
+    expect(meanDb(path.join(dir, line)) - meanDb(path.join(dir, music))).toBeCloseTo(
+      -20 * Math.log10(MUSIC_VOLUME),
+      0,
+    );
+    // a 1 s fade ending with the fragment: the last half second is quieter still, and the very end is silent
+    const faded = await r.renderSound(
+      piece("music", { fadeOut: { endAfterMs: 2000, fadeMs: 1000 } }),
+      dir,
+      "faded",
+      sources,
+    );
+    const tail = path.join(dir, "tail.wav");
+    spawnSync("ffmpeg", ["-v", "error", "-y", "-ss", "1.5", "-i", path.join(dir, faded), tail]);
+    expect(meanDb(path.join(dir, music)) - meanDb(tail)).toBeGreaterThan(6);
   });
 });
