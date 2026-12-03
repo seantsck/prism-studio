@@ -101,6 +101,8 @@ import {
 } from "../episode-background-actions";
 import { episodeBackgroundState } from "../episode-background";
 import { musicPromptOf } from "@/generation/music-submission";
+import { applyStoryLengths, clearStoryLengths, setShotLength } from "../story-length-actions";
+import { storyLengthsState } from "../story-lengths";
 import {
   chooseMusic,
   makeMusic,
@@ -1159,5 +1161,69 @@ describe("a background for each scene", () => {
     expect(backgroundLengthFor(12_340)).toBe(12_300);
     expect(backgroundLengthFor(95_000)).toBe(30_000);
     expect(backgroundLengthFor(1_000)).toBe(3_000);
+  });
+});
+
+describe("shot lengths from the story", () => {
+  const lengths = async () => storyLengthsState(await load(), episodeOf(await load()));
+  const lengthForm = async (extra: Record<string, string> = {}) =>
+    form({ episodeId: episodeOf(await load()).id, ...extra });
+
+  it("sets every shot not filmed yet to its story length; filming then makes them that long", async () => {
+    await pictureEveryShot();
+    await approve();
+    // one shot filmed first: it is never changed here
+    const data0 = await load();
+    const first = data0.shots.find((s) => !hasLines(s))!;
+    await filmAll(VIDEO, { shotIds: first.id });
+    await page();
+    const before = await lengths();
+    expect(before.engine).not.toBeNull();
+    const rows = before.scenes.flatMap((s) => s.shots);
+    const filmed = rows.find((r) => r.id === first.id)!;
+    expect(filmed.filmed).toBe(true);
+    const open = rows.filter((r) => !r.filmed);
+    expect(before.toFilm.count).toBe(open.length);
+    expect(before.changes).toBe(open.length);
+    // silent shots are no longer all the same length; a shot with lines keeps them, with a breath around them
+    const silent = open.filter((r) => !r.hasLines);
+    expect(new Set(silent.map((r) => r.storyMs)).size).toBeGreaterThan(1);
+    for (const r of open) {
+      expect(r.storyMs % 1000).toBe(0);
+      expect(r.why).not.toBe("");
+    }
+    const filmedTarget = (await load()).shots.find((s) => s.id === first.id)!.targetDurationMs;
+
+    expect(await applyStoryLengths(await lengthForm())).toMatchObject({ ok: true });
+    const after = await lengths();
+    expect(after.changes).toBe(0);
+    const data = await load();
+    for (const r of open) expect(data.shots.find((s) => s.id === r.id)!.targetDurationMs).toBe(r.storyMs);
+    expect(data.shots.find((s) => s.id === first.id)!.targetDurationMs).toBe(filmedTarget);
+    expect(after.runtimeStoryMs).toBe(after.runtimeNowMs);
+
+    // the Film box now quotes each shot at its story length
+    const q = await quote(VIDEO);
+    for (const x of q.shots) {
+      const r = open.find((o) => o.id === x.id);
+      if (r) expect([x.ms, x.source]).toEqual([r.storyMs, "set"]);
+    }
+
+    // one shot by hand, then back to automatic; a filmed shot cannot be changed here
+    const one = open[0]!;
+    const pick = after.choices.find((ms) => ms !== one.storyMs)!;
+    expect(await setShotLength(await lengthForm({ shotId: one.id, ms: String(pick) }))).toMatchObject({
+      ok: true,
+    });
+    expect((await load()).shots.find((s) => s.id === one.id)!.targetDurationMs).toBe(pick);
+    expect(await setShotLength(await lengthForm({ shotId: one.id, ms: "auto" }))).toMatchObject({ ok: true });
+    expect((await load()).shots.find((s) => s.id === one.id)!.targetDurationMs).toBeNull();
+    expect(await setShotLength(await lengthForm({ shotId: first.id, ms: String(pick) }))).toMatchObject({
+      ok: false,
+    });
+    expect(await clearStoryLengths(await lengthForm())).toMatchObject({ ok: true });
+    const cleared = await load();
+    for (const r of open) expect(cleared.shots.find((s) => s.id === r.id)!.targetDurationMs).toBeNull();
+    expect(cleared.shots.find((s) => s.id === first.id)!.targetDurationMs).toBe(filmedTarget);
   });
 });
