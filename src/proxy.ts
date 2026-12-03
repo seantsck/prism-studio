@@ -16,7 +16,7 @@ export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   // Local Agent endpoints authenticate each request themselves (pairing secret / device signature), never by session.
   if (isAgentProtocolPath(pathname)) return NextResponse.next();
-  const { response, signedIn } = await updateSession(request);
+  const { response, signedIn, denied } = await updateSession(request);
 
   // A recovery link that fell back to the Site URL arrives as /?code=… ; hand it to the callback.
   if (pathname === "/" && request.nextUrl.searchParams.has("code")) {
@@ -24,6 +24,17 @@ export async function proxy(request: NextRequest) {
     url.searchParams.set("code", request.nextUrl.searchParams.get("code") ?? "");
     url.searchParams.set("next", "/update-password");
     return NextResponse.redirect(url);
+  }
+
+  // an account this site does not allow (docs/private-login.md): signed out, and told so on the sign-in page
+  if (denied) {
+    if (pathname.startsWith("/api/")) return NextResponse.json({ error: "forbidden" }, { status: 403 });
+    if (pathname !== "/login" || request.nextUrl.searchParams.get("private") !== "1") {
+      const to = NextResponse.redirect(new URL("/login?private=1", request.url));
+      for (const c of response().cookies.getAll()) to.cookies.set(c);
+      return to;
+    }
+    return response();
   }
 
   if (pathname === "/login") {

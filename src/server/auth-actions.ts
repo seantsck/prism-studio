@@ -2,6 +2,7 @@
 import { redirect } from "next/navigation";
 import { persistenceMode } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { isAllowedUser, PRIVATE_SITE_MESSAGE } from "@/lib/auth/allowed";
 import { describeError } from "@/lib/auth/redact";
 import { safeInternalPath } from "@/lib/auth/safe-redirect";
 import {
@@ -29,7 +30,7 @@ export async function signIn(_prev: SignInState, form: FormData): Promise<SignIn
   if (!email || !password) return { error: "Enter your email and password." };
 
   const supabase = await createSupabaseServerClient();
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) {
     // Detail stays server-side; the user sees a fixed, non-leaking message.
     console.warn("[auth] sign-in failed:", error.code ?? error.status ?? "unknown");
@@ -38,6 +39,11 @@ export async function signIn(_prev: SignInState, form: FormData): Promise<SignIn
     if (code === "over_request_rate_limit" || error.status === 429) return { error: FRIENDLY.rate };
     if (code === "invalid_credentials" || error.status === 400) return { error: FRIENDLY.invalid };
     return { error: FRIENDLY.generic };
+  }
+  // a right password for an account this site does not allow (docs/private-login.md): signed straight back out
+  if (!isAllowedUser(data.user?.id)) {
+    await supabase.auth.signOut();
+    return { error: PRIVATE_SITE_MESSAGE };
   }
   redirect(safeInternalPath(form.get("next"), "/"));
 }

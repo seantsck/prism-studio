@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isAllowedUser } from "@/lib/auth/allowed";
 import { supabasePublicConfig } from "./config";
 
 /**
@@ -22,5 +23,11 @@ export async function updateSession(request: NextRequest) {
   });
 
   const { data } = await supabase.auth.getClaims();
-  return { response: () => response, signedIn: Boolean(data?.claims?.sub) };
+  const sub = data?.claims?.sub ? String(data.claims.sub) : null;
+  // a verified session of an account this site does not allow (docs/private-login.md): signed out here and now
+  if (sub && !isAllowedUser(sub)) {
+    await supabase.auth.signOut({ scope: "local" });
+    return { response: () => response, signedIn: false, denied: true };
+  }
+  return { response: () => response, signedIn: Boolean(sub), denied: false };
 }
