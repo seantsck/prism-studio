@@ -181,31 +181,44 @@ export function referenceSlots(ctx: ShotContext, pkg: GenerationPackage): Refere
   if (pkg.set) {
     const view = pkg.references.locationView;
     const viewStored = stored(asset(view?.assetId));
+    const canonical = (pkg.set.visualReferences ?? []).find((r) => r.kind === "canonical");
+    const canonicalStored = canonical && stored(asset(canonical.assetId)) ? canonical.assetId : null;
+    // no view chosen (or one without an image): the Location's own main picture stands for the place, as it is what
+    // a picture of the Shot is drawn from (#208), so the place is not "described in words only"
+    const standIn = !viewStored ? canonicalStored : null;
+    const placeId = viewStored ? view!.assetId : standIn;
     slots.push({
       id: "location_view",
       kind: "location_view",
       subject: pkg.set.name,
-      label: view ? `Location View "${view.name}"` : "Location View",
-      status: viewStored ? "ready" : "missing",
-      assetId: viewStored ? view!.assetId : null,
-      origin: referenceOrigin(asset(viewStored ? view!.assetId : null)),
+      label: viewStored
+        ? `Location View "${view!.name}"`
+        : standIn
+          ? "Location main picture"
+          : view
+            ? `Location View "${view.name}"`
+            : "Location View",
+      status: placeId ? "ready" : "missing",
+      assetId: placeId,
+      origin: referenceOrigin(asset(placeId)),
       detail: viewStored
         ? "The Shot's selected canonical view of the Location."
-        : view
-          ? `The selected Location View "${view.name}" has no stored image.`
-          : `No Location View is selected for this Shot: the viewpoint of ${pkg.set.name} is described in words only.`,
+        : standIn
+          ? `No view of ${pkg.set.name} is chosen for this Shot: the Location's main picture stands for it.`
+          : view
+            ? `The selected Location View "${view.name}" has no stored image.`
+            : `No Location View is selected for this Shot: the viewpoint of ${pkg.set.name} is described in words only.`,
     });
-    // the Location's own canonical image is supporting material, not essential: reported when designated
-    const canonical = (pkg.set.visualReferences ?? []).find((r) => r.kind === "canonical");
-    if (canonical && stored(asset(canonical.assetId)) && canonical.assetId !== view?.assetId)
+    // the Location's own canonical image beside a chosen view is supporting material, not essential
+    if (viewStored && canonicalStored && canonicalStored !== view!.assetId)
       slots.push({
         id: "location",
         kind: "location",
         subject: pkg.set.name,
         label: "Location canonical image",
         status: "ready",
-        assetId: canonical.assetId,
-        origin: referenceOrigin(asset(canonical.assetId)),
+        assetId: canonicalStored,
+        origin: referenceOrigin(asset(canonicalStored)),
         detail: "Sent after the Location View when the model's reference limit allows.",
       });
   }
