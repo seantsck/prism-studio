@@ -87,19 +87,38 @@ import {
 import { autoUseShotClips, episodeClipsState, median } from "../episode-clips";
 import { makeSounds, quoteSounds, type MakeSoundsResult, type SoundsQuote } from "../episode-sound-actions";
 import { episodeSoundsState } from "../episode-sounds";
-import { removeEditItemSound, useCurrentMusic, useCurrentSounds } from "../episode-edit-actions";
+import {
+  removeEditItemSound,
+  useCurrentBackgrounds,
+  useCurrentMusic,
+  useCurrentSounds,
+} from "../episode-edit-actions";
+import {
+  makeBackgrounds,
+  quoteBackgrounds,
+  type BackgroundsQuote,
+  type MakeBackgroundsResult,
+} from "../episode-background-actions";
+import { episodeBackgroundState } from "../episode-background";
+import { musicPromptOf } from "@/generation/music-submission";
 import {
   chooseMusic,
   makeMusic,
   quoteMusic,
+  setMusicStyle,
   type MakeMusicResult,
   type MusicQuote,
 } from "../episode-music-actions";
 import { episodeMusicState } from "../episode-music";
-import { musicDescriptionFor, sceneLengthFor } from "@/domain/music";
+import { musicDescriptionFor, sceneLengthFor, scenesLengthFor } from "@/domain/music";
 import { buildRenderManifest } from "@/domain/edit/render-manifest";
 import { editStateFingerprint } from "@/domain/edit/revision";
-import { soundDescriptionFor, soundLengthFor } from "@/domain/sound";
+import {
+  backgroundDescriptionFor,
+  backgroundLengthFor,
+  soundDescriptionFor,
+  soundLengthFor,
+} from "@/domain/sound";
 import { isAnimationAttempt } from "@/domain/generation/schemas";
 import { SILENT_MS } from "@/domain/clip-length";
 import { buildShotContext } from "@/domain/context";
@@ -639,19 +658,20 @@ describe("sound for every shot", () => {
     expect(row.sound!.attemptId).toBe(twice.find((a) => a.attemptNumber === 2)!.id);
   });
 
-  it("writes a shot's sound from its own notes, else its place and action; never speech or music", async () => {
+  it("writes a shot's effects from its own notes, else its action; never its background, speech or music", async () => {
     const data = await load();
     const shot = data.shots[0]!;
     const noted = {
       ...shot,
       audio: { ...shot.audio, ambience: "School hallway murmur", foley: "Sneakers squeak on the floor" },
     };
+    // the ambience note belongs to the scene's background, never to the shot's effects
     expect(soundDescriptionFor(data, noted)).toBe(
-      "School hallway murmur. Sneakers squeak on the floor. No speech, no voices, no music.",
+      "Sneakers squeak on the floor. Only these sounds: no background ambience, no speech, no voices, no music.",
     );
     const bare = { ...shot, audio: { ...shot.audio, ambience: "", foley: "" } };
     expect(soundDescriptionFor(data, bare)).toMatch(
-      /^Natural ambient sound of .+ No speech, no voices, no music\.$/,
+      /^(Sounds of the action: .+|Small natural sounds of movement\.) Only these sounds: no background ambience, no speech, no voices, no music\.$/,
     );
     // a beat that repeats one of the shot's lines is never in a sound's words
     const line = data.dialogueLines.find((l) => l.originalText.trim().length > 3)!;
@@ -782,7 +802,9 @@ describe("music for each scene", () => {
     // asked for by scene only; priced at its length, $0.15 a minute; never above the total confirmed
     expect(await quoteMusic(form({ episodeId: episodeOf(data0).id }))).toMatchObject({ ok: false });
     const q = (await quoteMusic(form({ episodeId: episodeOf(data0).id, sceneIds: a!.id }))) as MusicQuote;
-    expect(q.scenes).toEqual([{ id: a!.id, ms: sceneLengthFor(data0, a!.id).ms, usd: expect.any(Number) }]);
+    expect(q.scenes).toEqual([
+      { id: a!.id, ms: sceneLengthFor(data0, a!.id).ms, usd: expect.any(Number), covers: [] },
+    ]);
     expect(q.scenes[0]!.usd).toBeCloseTo(Math.ceil((q.scenes[0]!.ms / 60_000) * 0.15 * 10_000) / 10_000, 6);
     expect(
       await makeMusic(
@@ -924,19 +946,218 @@ describe("music for each scene", () => {
       await useCurrentMusic(form({ editId: edit.id, expectedRevision: String(after.revision) })),
     ).toMatchObject({ ok: false, error: "Every scene already has its current music." });
 
-    // the manifest: one run per scene with music, from its first item to its last, fading out over the last second
+    // the manifest: scenes a and b sit next to each other and share the piece, so it is ONE run from a's first item
+    // to b's last, never restarting at their cut, fading out over the last second
     const m = buildRenderManifest(data, after);
-    for (const run of m.audio.music!) {
-      const segs = m.segments.filter(
+    const segsOf = (sceneId: string) =>
+      m.segments.filter(
         (x) =>
           x.kind === "shot" &&
           data.shots.find((s) => s.id === after.items.find((i) => i.id === x.itemId)!.shotId)!.sceneId ===
-            run.sceneId,
+            sceneId,
       );
-      expect(run.startMs).toBe(segs[0]!.startMs);
-      expect(run.startMs + run.durationMs).toBe(segs.at(-1)!.startMs + segs.at(-1)!.durationMs);
-      expect(run.fadeMs).toBe(Math.min(1000, Math.floor(run.durationMs / 2)));
-    }
-    expect(m.audio.music!.map((r) => r.sceneId).sort()).toEqual([a!.id, b!.id].sort());
+    expect(m.audio.music).toHaveLength(1);
+    const run = m.audio.music![0]!;
+    expect(run.sceneId).toBe(a!.id);
+    expect(run.startMs).toBe(segsOf(a!.id)[0]!.startMs);
+    expect(run.startMs + run.durationMs).toBe(
+      segsOf(b!.id).at(-1)!.startMs + segsOf(b!.id).at(-1)!.durationMs,
+    );
+    expect(run.fadeMs).toBe(Math.min(1000, Math.floor(run.durationMs / 2)));
+  });
+
+  it("composes ONE piece for a run of scenes, as long as all of them; each of them plays it", async () => {
+    const before = await state();
+    const [a, b, c] = before.scenes;
+    // a reaches b and the scenes after it, each with the run's length
+    expect(before.scenes[0]!.reach[0]).toMatchObject({ id: b!.id, number: b!.number });
+    const data0 = await load();
+    const ep = episodeOf(data0).id;
+    const extra = { sceneIds: a!.id, through: JSON.stringify({ [a!.id]: b!.id }) };
+    const q = (await quoteMusic(form({ episodeId: ep, ...extra }))) as MusicQuote;
+    expect(q.scenes).toEqual([
+      { id: a!.id, ms: scenesLengthFor(data0, [a!.id, b!.id]).ms, usd: expect.any(Number), covers: [b!.id] },
+    ]);
+    expect(q.scenes[0]!.ms).toBeGreaterThan(sceneLengthFor(data0, a!.id).ms);
+    // a run must go forward
+    const back = (await quoteMusic(
+      form({ episodeId: ep, sceneIds: b!.id, through: JSON.stringify({ [b!.id]: a!.id }) }),
+    )) as MusicQuote;
+    expect(back.scenes).toEqual([]);
+    expect(back.skipped[0]!.why).toMatch(/later scene/);
+
+    // b was set to silence: composing the run gives it the piece too
+    await chooseMusic(form({ sceneId: b!.id, choice: "none" }));
+    const r = (await makeMusic(
+      form({ episodeId: ep, ...extra, confirmedTotalUsd: q.scenes[0]!.usd.toFixed(4) }),
+    )) as MakeMusicResult;
+    expect(r.started).toEqual([a!.id]);
+    await work();
+    const made = await musicNow();
+    expect(made).toHaveLength(1);
+    expect(made[0]!.musicSceneId).toBe(a!.id);
+    expect(made[0]!.packageSnapshot).toMatchObject({ coverSceneIds: [b!.id] });
+    const after = await state();
+    expect(after.scenes.find((s) => s.id === a!.id)).toMatchObject({
+      choice: "own",
+      covers: [b!.number],
+      current: { attemptId: made[0]!.id },
+    });
+    expect(after.scenes.find((s) => s.id === b!.id)).toMatchObject({
+      choice: "other",
+      current: { attemptId: made[0]!.id, fromScene: a!.number },
+    });
+    expect(after.scenes.find((s) => s.id === c!.id)!.choice).toBe("silent");
+
+    // a newer piece made for b alone takes over b; a keeps the run's piece
+    await compose(b!.id, "Tense low drums. No vocals.");
+    const newer = (await musicNow()).find((x) => x.musicSceneId === b!.id)!;
+    const last = await state();
+    expect(last.scenes.find((s) => s.id === b!.id)!.current!.attemptId).toBe(newer.id);
+    expect(last.scenes.find((s) => s.id === a!.id)!.current!.attemptId).toBe(made[0]!.id);
+  });
+
+  it("sends the episode's style first with every piece; the scene's own words stay as written", async () => {
+    const data0 = await load();
+    const ep = episodeOf(data0);
+    expect((await state()).style).toBe("");
+    expect(
+      await setMusicStyle(
+        form({ episodeId: ep.id, style: "  Gentle piano and strings,   warm 90s anime  " }),
+      ),
+    ).toMatchObject({ ok: true });
+    expect(episodeOf(await load()).musicStyle).toBe("Gentle piano and strings, warm 90s anime");
+    const a = (await state()).scenes[0]!;
+    const words = "Quiet and hopeful. No vocals.";
+    await compose(a.id, words);
+    const made = (await musicNow())[0]!;
+    expect(made.prompt).toBe(`Style of the whole score: Gentle piano and strings, warm 90s anime. ${words}`);
+    expect(made.packageSnapshot).toMatchObject({
+      text: words,
+      style: "Gentle piano and strings, warm 90s anime",
+    });
+    expect((await state()).scenes[0]!.description).toBe(words);
+    expect(musicPromptOf("x".repeat(2000), "s").length).toBe(1000);
+  });
+});
+
+describe("a background for each scene", () => {
+  const backgroundsNow = async () =>
+    (await repo.generation.listAmbienceAttempts((await load()).project.id)).map((v) => v.attempt);
+  const bgState = async () => episodeBackgroundState(await load(), episodeOf(await load()));
+
+  it("is made once per scene as a loop, as long as the scene (at most 30 s), and repeated under it in the edit", async () => {
+    await pictureEveryShot();
+    await approve();
+    await filmAll(VIDEO);
+    await page();
+    const data0 = await load();
+    const ep = episodeOf(data0);
+    const before = await bgState();
+    expect(before.scenes.every((s) => s.current === null)).toBe(true);
+    const filmed = before.scenes.filter((s) => s.filmed);
+    expect(filmed.length).toBeGreaterThan(0);
+    const scene = filmed[0]!;
+    expect(scene.pieceMs).toBe(backgroundLengthFor(sceneLengthFor(data0, scene.id).ms));
+    expect(scene.description).toMatch(/loops smoothly\. No speech, no voices, no music, no sudden sounds\.$/);
+
+    const q = (await quoteBackgrounds(form({ episodeId: ep.id, sceneIds: scene.id }))) as BackgroundsQuote;
+    expect(q.scenes).toEqual([{ id: scene.id, ms: scene.pieceMs, usd: expect.any(Number) }]);
+    expect(q.scenes[0]!.usd).toBeCloseTo(Math.ceil((scene.pieceMs / 60_000) * 0.12 * 10_000) / 10_000, 6);
+    expect(
+      await makeBackgrounds(
+        form({ episodeId: ep.id, sceneIds: scene.id, confirmedTotalUsd: (q.scenes[0]!.usd / 2).toFixed(4) }),
+      ),
+    ).toMatchObject({ ok: false });
+    const r = (await makeBackgrounds(
+      form({ episodeId: ep.id, sceneIds: scene.id, confirmedTotalUsd: q.scenes[0]!.usd.toFixed(4) }),
+    )) as MakeBackgroundsResult;
+    expect(r.started).toEqual([scene.id]);
+    await work();
+    const made = await backgroundsNow();
+    expect(made).toHaveLength(1);
+    expect([
+      made[0]!.ambienceSceneId,
+      made[0]!.musicSceneId ?? null,
+      made[0]!.modality,
+      made[0]!.status,
+    ]).toEqual([scene.id, null, "audio", "succeeded"]);
+    expect(made[0]!.request).toMatchObject({ purpose: "scene_ambience", durationMs: scene.pieceMs });
+    // never a voice, a shot's sound or music
+    const pid = data0.project.id;
+    expect((await repo.generation.listVoiceAttempts(pid)).some((v) => v.attempt.ambienceSceneId)).toBe(false);
+    expect((await repo.generation.listMusicAttempts(pid)).length).toBe(0);
+    expect((await bgState()).scenes.find((s) => s.id === scene.id)!.current!.attemptId).toBe(made[0]!.id);
+
+    // the edit: pinned with its piece's length; the manifest lays copies end to end over the scene's run
+    const data = await load();
+    const shots = data.shots.filter((s) => s.episodeId === ep.id);
+    const edit = await repo.episodeEdits.create({
+      projectId: data.project.id,
+      episodeId: ep.id,
+      editRate: { num: 24, den: 1 },
+      items: shots.map((s) => ({
+        shotId: s.id,
+        visual: { kind: "none", durationMs: 12_000 },
+        sourceAudio: "muted",
+        performance: [],
+        performanceBasis: null,
+      })),
+      userId: null,
+      now: new Date().toISOString(),
+    });
+    expect(buildRenderManifest(data, edit).audio).not.toHaveProperty("background");
+    expect(
+      await useCurrentBackgrounds(form({ editId: edit.id, expectedRevision: String(edit.revision) })),
+    ).toMatchObject({ ok: true });
+    const after = (await repo.episodeEdits.get(data.project.id, edit.id))!;
+    expect(after.ambience).toEqual([
+      { sceneId: scene.id, attemptId: made[0]!.id, assetId: expect.any(String), durationMs: scene.pieceMs },
+    ]);
+    const m = buildRenderManifest(data, after);
+    const segs = m.segments.filter(
+      (x) =>
+        x.kind === "shot" &&
+        data.shots.find((s) => s.id === after.items.find((i) => i.id === x.itemId)!.shotId)!.sceneId ===
+          scene.id,
+    );
+    const copies = m.audio.background!;
+    expect(copies[0]!.startMs).toBe(segs[0]!.startMs);
+    expect(copies.at(-1)!.startMs + copies.at(-1)!.durationMs).toBe(
+      segs.at(-1)!.startMs + segs.at(-1)!.durationMs,
+    );
+    // end to end, each a whole piece but the last; only the last fades
+    for (let k = 1; k < copies.length; k++)
+      expect(copies[k]!.startMs).toBe(copies[k - 1]!.startMs + scene.pieceMs);
+    expect(copies.slice(0, -1).every((x) => x.fadeMs === 0 && x.durationMs === scene.pieceMs)).toBe(true);
+    expect(copies.at(-1)!.fadeMs).toBeGreaterThan(0);
+    expect(
+      await useCurrentBackgrounds(form({ editId: edit.id, expectedRevision: String(after.revision) })),
+    ).toMatchObject({ ok: false, error: "Every scene already has its current background." });
+  });
+
+  it("a shot's sound is its effects only; the scene's background comes from its shots' ambience notes", async () => {
+    const data = await load();
+    const shot = data.shots[0]!;
+    const scene = data.scenes.find((x) => x.id === shot.sceneId)!;
+    const words = soundDescriptionFor(data, {
+      ...shot,
+      audio: { ...shot.audio, ambience: "Busy gym, sneakers squeak", foley: "A ball bounces twice" },
+    });
+    expect(words).toBe(
+      "A ball bounces twice. Only these sounds: no background ambience, no speech, no voices, no music.",
+    );
+    const withNotes = {
+      ...data,
+      shots: data.shots.map((x) =>
+        x.sceneId === scene.id ? { ...x, audio: { ...x.audio, ambience: "Busy gym, sneakers squeak" } } : x,
+      ),
+    };
+    expect(backgroundDescriptionFor(withNotes, scene)).toBe(
+      "Busy gym, sneakers squeak. A steady, continuous background that loops smoothly. No speech, no voices, no music, no sudden sounds.",
+    );
+    expect(backgroundLengthFor(12_340)).toBe(12_300);
+    expect(backgroundLengthFor(95_000)).toBe(30_000);
+    expect(backgroundLengthFor(1_000)).toBe(3_000);
   });
 });

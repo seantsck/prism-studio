@@ -5,7 +5,11 @@ import { generationRequestSchema, type CostEstimate, type PromptPlan } from "@/d
 import { fingerprint } from "@/domain/hash";
 import type { ProjectData } from "@/domain/schemas";
 import type { GenerationConfig } from "./config";
-import { ELEVENLABS_MODEL_ID, ELEVENLABS_PROVIDER_ID } from "./providers/elevenlabs/config";
+import {
+  ELEVENLABS_MODEL_ID,
+  ELEVENLABS_MUSIC_TEXT_MAX,
+  ELEVENLABS_PROVIDER_ID,
+} from "./providers/elevenlabs/config";
 import type { ModelRegistry } from "./registry";
 
 /**
@@ -17,8 +21,19 @@ export interface MusicWork {
   sceneId: string;
   /** the mood, as sent to the engine */
   text: string;
-  /** as long as the scene */
+  /** as long as the scene, or as the run of scenes it is made for */
   durationMs: number;
+  /** the episode's music style (docs/music.md), sent with every piece so pieces made apart sound like one score */
+  style?: string;
+  /** the scenes after this one that the piece is also made for: they play it on, without a break */
+  coverSceneIds?: string[];
+}
+
+/** What is sent: the episode's style first (when there is one), then the piece's own words, within the limit. */
+export function musicPromptOf(text: string, style: string | undefined): string {
+  const st = (style ?? "").replace(/\s+/g, " ").trim();
+  const head = st ? `Style of the whole score: ${/[.!?]$/.test(st) ? st : `${st}.`} ` : "";
+  return `${head}${text.trim().slice(0, Math.max(0, ELEVENLABS_MUSIC_TEXT_MAX - head.length))}`.trim();
 }
 
 export interface PrepareMusicArgs {
@@ -64,13 +79,14 @@ export function prepareMusic(args: PrepareMusicArgs): PreparedMusic {
   if (!scene) return { ok: false, reasons: ["That scene no longer exists."] };
 
   const text = work.text.trim();
+  const sent = musicPromptOf(text, work.style);
   const request = generationRequestSchema.parse({
     schemaVersion: 1,
     modality: "voice",
     purpose: "scene_music",
     provider: model.provider,
     modelId: model.modelId,
-    prompt: { positive: text, negative: "" },
+    prompt: { positive: sent, negative: "" },
     durationMs: Math.round(work.durationMs),
     resolution: null,
     aspectRatio: null,
@@ -97,10 +113,13 @@ export function prepareMusic(args: PrepareMusicArgs): PreparedMusic {
     sceneNumber: scene.sceneNumber,
     text,
     durationMs: request.durationMs,
+    // only when set, so a piece made for one scene without a style keeps its fingerprint as before
+    ...(work.style?.trim() ? { style: work.style.trim() } : {}),
+    ...(work.coverSceneIds?.length ? { coverSceneIds: [...work.coverSceneIds] } : {}),
   };
   const plan: PromptPlan = {
     version: 1,
-    sections: [{ key: "performance", title: "Music", lines: [text] }],
+    sections: [{ key: "performance", title: "Music", lines: [sent] }],
   };
   const now = (args.now ?? new Date()).toISOString();
   return {
@@ -117,7 +136,7 @@ export function prepareMusic(args: PrepareMusicArgs): PreparedMusic {
         provider: model.provider,
         model: model.modelId,
         modality: "audio",
-        prompt: text,
+        prompt: sent,
         negativePrompt: "",
         packageSnapshot: snapshot,
         packageFingerprint: fingerprint(snapshot),

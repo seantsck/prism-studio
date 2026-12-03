@@ -199,7 +199,7 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
             ? "POST /v1/text-to-voice"
             : op === "voice_clone"
               ? "POST /v1/voices/add"
-              : op === "shot_sound"
+              : op === "shot_sound" || op === "scene_ambience"
                 ? "POST /v1/sound-generation"
                 : op === "scene_music"
                   ? "POST /v1/music"
@@ -243,9 +243,14 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
     } else if (request.purpose === "voice_clone") {
       if (!str(o.voiceName)) errors.push("The voice needs a name.");
       if (request.references.length !== 1) errors.push("A voice is copied from one recording.");
-    } else if (request.purpose === "shot_sound") {
+    } else if (request.purpose === "shot_sound" || request.purpose === "scene_ambience") {
       const n = chars(request.prompt.positive.trim());
-      if (n === 0) errors.push("Describe what the shot sounds like.");
+      if (n === 0)
+        errors.push(
+          request.purpose === "scene_ambience"
+            ? "Describe the background of this scene."
+            : "Describe what the shot sounds like.",
+        );
       if (n > ELEVENLABS_SOUND_TEXT_MAX)
         errors.push(`A sound description can be at most ${ELEVENLABS_SOUND_TEXT_MAX} characters.`);
       const sec = (request.durationMs ?? 0) / 1000;
@@ -276,7 +281,7 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
         units: sec,
       };
     }
-    if (request.purpose === "shot_sound") {
+    if (request.purpose === "shot_sound" || request.purpose === "scene_ambience") {
       const perMin = this.soundUsdPerMin();
       const sec = Math.max(0, (request.durationMs ?? 0) / 1000);
       return {
@@ -359,10 +364,12 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
           facts: {},
         });
         held.requestId = r.requestId;
-      } else if (request.purpose === "shot_sound") {
+      } else if (request.purpose === "shot_sound" || request.purpose === "scene_ambience") {
         const r = await transport.sound({
           ...call,
           text: request.prompt.positive.trim(),
+          // a scene's background is made to repeat without a seam under a scene longer than one piece
+          loop: request.purpose === "scene_ambience",
           durationSeconds: (request.durationMs ?? 0) / 1000,
           promptInfluence: ELEVENLABS_SOUND_PROMPT_INFLUENCE,
           outputFormat: ELEVENLABS_OUTPUT_FORMAT,
@@ -513,9 +520,11 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
           ? "voice"
           : request.purpose === "shot_sound"
             ? "sound"
-            : request.purpose === "scene_music"
-              ? "music"
-              : "line";
+            : request.purpose === "scene_ambience"
+              ? "background"
+              : request.purpose === "scene_music"
+                ? "music"
+                : "line";
     const outputs: ProviderOutput[] = held.outputs.map((o, i) => ({
       role: i === 0 ? "primary" : "variant",
       position: i,
@@ -550,7 +559,7 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
         settings: { operation: request.purpose ?? null, outputFormat: ELEVENLABS_OUTPUT_FORMAT },
         metadata: {
           pricingVersion:
-            request.purpose === "shot_sound"
+            request.purpose === "shot_sound" || request.purpose === "scene_ambience"
               ? ELEVENLABS_SOUND_PRICING_VERSION
               : request.purpose === "scene_music"
                 ? ELEVENLABS_MUSIC_PRICING_VERSION

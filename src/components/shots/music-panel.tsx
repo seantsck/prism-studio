@@ -8,19 +8,22 @@ import { MUSIC_DESCRIPTION_MAX } from "@/domain/music";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
 import { cn } from "@/lib/utils";
-import { chooseMusic, makeMusic, quoteMusic } from "@/server/episode-music-actions";
+import { chooseMusic, makeMusic, quoteMusic, setMusicStyle } from "@/server/episode-music-actions";
 import type { EpisodeMusicState, MusicScene } from "@/server/episode-music";
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
+const forWhat = (a: { number: string; covers: string[] }) =>
+  a.covers.length ? `scenes ${a.number} to ${a.covers[a.covers.length - 1]}` : `scene ${a.number}`;
 const mins = (ms: number) => {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
 /**
- * MUSIC FOR EACH SCENE (docs/music.md): every scene is silent until music is chosen for it. Compose a scene's own music
- * from a mood (one price, one confirmation), or give it another scene's music, or none. The edit lays it under the
- * scene, below the lines and the shots' sounds, fading out at the scene's end.
+ * MUSIC FOR EACH SCENE (docs/music.md): every scene is silent until music is chosen for it. Compose a piece from a mood
+ * for one scene or for a run of scenes (one price, one confirmation), or give a scene another scene's music, or none.
+ * Scenes in a row that play the same piece hear it carry on across the cut; it fades out where the run ends. The
+ * episode's style line goes with every piece, so pieces made apart sound like one score.
  */
 export function MusicPanel({
   slug,
@@ -28,9 +31,13 @@ export function MusicPanel({
   scenes,
   shareable,
   unavailable,
+  style,
 }: { slug: string; episodeId: string } & EpisodeMusicState) {
   const router = useRouter();
   const [texts, setTexts] = useState<Record<string, string>>({});
+  // how far each piece reaches: the last scene it is made for, by the scene it starts at
+  const [through, setThrough] = useState<Record<string, string>>({});
+  const [styleText, setStyleText] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   // asked on the page when the browser's own dialogs are switched off (never spent without a yes)
@@ -40,6 +47,7 @@ export function MusicPanel({
     price: number;
     cost: number;
     ms: number;
+    covers: string[];
     extra: Record<string, string>;
   } | null>(null);
   const making = scenes.some((s) => s.making);
@@ -58,7 +66,11 @@ export function MusicPanel({
     setMessage(null);
     try {
       const words = texts[s.id] ?? s.description;
-      const extra = { sceneIds: s.id, texts: JSON.stringify({ [s.id]: words }) };
+      const extra = {
+        sceneIds: s.id,
+        texts: JSON.stringify({ [s.id]: words }),
+        through: JSON.stringify(through[s.id] ? { [s.id]: through[s.id] } : {}),
+      };
       const q = await quoteMusic(formOf(extra));
       if (!q.ok) return setMessage({ ok: false, text: q.error });
       if (!("scenes" in q) || !q.scenes.length)
@@ -68,9 +80,10 @@ export function MusicPanel({
         });
       const cost = q.scenes.reduce((t, x) => t + x.usd, 0);
       const price = q.scenes.reduce((t, x) => t + (userPrice(x.usd) ?? 0), 0);
-      const ask = { sceneId: s.id, number: s.number, price, cost, ms: q.scenes[0]!.ms, extra };
+      const covers = q.scenes[0]!.covers.map((id) => scenes.find((x) => x.id === id)?.number ?? "?");
+      const ask = { sceneId: s.id, number: s.number, price, cost, ms: q.scenes[0]!.ms, covers, extra };
       const yes = confirmNow(
-        `Compose ${mins(ask.ms)} of music for scene ${s.number} for ${usd(price)}?` +
+        `Compose ${mins(ask.ms)} of music for ${forWhat(ask)} for ${usd(price)}?` +
           (showsOwnerCost() ? ` (Prism's cost about ${usd(cost)})` : ""),
       );
       if (yes === null) setAsking(ask);
@@ -98,6 +111,24 @@ export function MusicPanel({
     }
   };
 
+  const saveStyle = async () => {
+    if (styleText === null) return;
+    setBusy("style");
+    setMessage(null);
+    try {
+      const r = await setMusicStyle(formOf({ style: styleText }));
+      setMessage(r.ok ? { ok: true, text: r.message ?? "Saved." } : { ok: false, text: r.error });
+      if (r.ok) {
+        setStyleText(null);
+        router.refresh();
+      }
+    } catch {
+      setMessage({ ok: false, text: "The request did not go through. Try again." });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const choose = async (s: MusicScene, choice: string) => {
     setBusy(s.id);
     setMessage(null);
@@ -116,10 +147,37 @@ export function MusicPanel({
     <div className="space-y-3 text-[12.5px]" data-testid="music">
       <RefreshWhileActive active={making} intervalMs={4000} />
       <p className="max-w-[80ch] text-muted">
-        Every scene is silent until you give it music. Compose a scene&apos;s own piece from its mood (always
-        instrumental, as long as the scene), or let it share another scene&apos;s music. It plays under the
-        lines and the shots&apos; sounds and fades out at the scene&apos;s end.
+        Every scene is silent until you give it music. Compose a piece from a mood (always instrumental) for
+        one scene, or for it and the scenes after it, so the music carries on across their cuts instead of
+        starting again. A scene can also share another scene&apos;s music, or have none. Music plays under the
+        lines and the sound, and fades out where its run of scenes ends.
       </p>
+      <div className="max-w-[80ch] space-y-1" data-testid="music-style">
+        <label className="text-[11.5px] text-muted" htmlFor={`music-style-${episodeId}`}>
+          Style of this episode&apos;s music (instruments and feel, sent with every piece so they sound like
+          one score)
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            id={`music-style-${episodeId}`}
+            className="min-w-[24rem] flex-1 text-[12px]"
+            maxLength={300}
+            placeholder="e.g. gentle piano and strings, warm and hopeful, 90s anime"
+            value={styleText ?? style}
+            onChange={(e) => setStyleText(e.target.value)}
+            data-testid="music-style-text"
+          />
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void saveStyle()}
+            disabled={!!busy || styleText === null || styleText.trim() === style.trim()}
+            data-testid="music-style-save"
+          >
+            {busy === "style" ? "Saving…" : "Save style"}
+          </Button>
+        </div>
+      </div>
       {unavailable ? (
         <p className="text-warn" data-testid="music-unavailable">
           {unavailable}
@@ -135,7 +193,7 @@ export function MusicPanel({
           data-testid="music-confirm"
         >
           <p>
-            Compose {mins(asking.ms)} of music for scene {asking.number} for{" "}
+            Compose {mins(asking.ms)} of music for {forWhat(asking)} for{" "}
             <span className="font-medium">{usd(asking.price)}</span>?
           </p>
           <div className="flex gap-2">
@@ -223,8 +281,10 @@ export function MusicPanel({
                       ? s.failed
                       : s.current
                         ? s.current.fromScene
-                          ? `♪ scene ${s.current.fromScene}'s music`
-                          : "♪ its own music"
+                          ? `♪ scene ${s.current.fromScene}'s music, carried on`
+                          : s.covers.length
+                            ? `♪ its own music, carrying on through scene ${s.covers[s.covers.length - 1]}`
+                            : "♪ its own music"
                         : "silent"}
                 </span>
               </div>
@@ -238,6 +298,29 @@ export function MusicPanel({
                 data-testid="music-text"
               />
               <div className="flex flex-wrap items-center gap-2">
+                {s.reach.length ? (
+                  <>
+                    <label className="text-[11.5px] text-muted" htmlFor={`music-through-${s.id}`}>
+                      Make it for
+                    </label>
+                    <select
+                      id={`music-through-${s.id}`}
+                      className="!w-auto"
+                      value={through[s.id] ?? ""}
+                      onChange={(e) => setThrough((t) => ({ ...t, [s.id]: e.target.value }))}
+                      data-testid="music-through"
+                    >
+                      <option value="">
+                        scene {s.number} only ({mins(s.lengthMs)})
+                      </option>
+                      {s.reach.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          scenes {s.number} to {x.number} ({mins(x.ms)})
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                ) : null}
                 <Button
                   type="button"
                   size="sm"

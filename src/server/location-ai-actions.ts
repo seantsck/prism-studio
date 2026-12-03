@@ -173,7 +173,9 @@ async function fillLocations_impl(form: FormData) {
   if (total > 0) {
     const c = Number(str(form, "confirmedTotalUsd"));
     if (!str(form, "confirmedTotalUsd") || !Number.isFinite(c) || c + 1e-9 < total)
-      throw new UserFacingError("The price changed. Reload the page to see it, then try again. Nothing was started.");
+      throw new UserFacingError(
+        "The price changed. Reload the page to see it, then try again. Nothing was started.",
+      );
   }
   let started = 0;
   for (const l of chosen) {
@@ -188,7 +190,10 @@ async function fillLocations_impl(form: FormData) {
     await queue(loaded.data, slug, loaded.location, locationAsText(loaded.location), {}, f);
     started++;
   }
-  return { ok: true as const, message: `Prism is filling in ${started} location${started === 1 ? "" : "s"}…` };
+  return {
+    ok: true as const,
+    message: `Prism is filling in ${started} location${started === 1 ? "" : "s"}…`,
+  };
 }
 
 export async function fillLocations(form: FormData): Promise<ActionResult> {

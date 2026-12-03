@@ -3,13 +3,13 @@
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { GenerationSubmitError } from "@/data/generation-repository";
-import { MUSIC_DESCRIPTION_MAX, musicDescriptionFor, sceneLengthFor } from "@/domain/music";
+import { MUSIC_DESCRIPTION_MAX, musicDescriptionFor, scenesLengthFor } from "@/domain/music";
 import { userPrice } from "@/domain/pricing/user-price";
-import { sceneSchema, type ProjectData } from "@/domain/schemas";
+import { episodeSchema, sceneSchema, type ProjectData } from "@/domain/schemas";
 import { prepareMusic, type MusicWork } from "@/generation/music-submission";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
-import { musicAttempts } from "./episode-music";
+import { coversOf, musicAttempts } from "./episode-music";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { getRepo, requireProjectFresh } from "./repo";
 
@@ -20,11 +20,15 @@ import { getRepo, requireProjectFresh } from "./repo";
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = (slug: string) => revalidatePath(`/projects/${slug}`, "layout");
 const NEEDS_0075 = "Music needs a one-time database update (migration 0075) that has not been applied yet.";
+const NEEDS_0076 =
+  "The episode's music style needs a one-time database update (migration 0076) that has not been applied yet.";
+const MUSIC_STYLE_MAX = 300;
 const LATER = new Set(["project_busy", "throttled"]);
 
 export interface MusicQuote {
   ok: true;
-  scenes: Array<{ id: string; usd: number; ms: number }>;
+  /** each piece: the scene it starts at, and the later scenes it is also made for */
+  scenes: Array<{ id: string; usd: number; ms: number; covers: string[] }>;
   skipped: Array<{ id: string; why: string }>;
 }
 
@@ -53,6 +57,19 @@ function textsOf(form: FormData): Record<string, string> {
 
 const missing = (err: unknown) => (err as { code?: string }).code === "42703";
 
+/** How far each piece reaches: the scene it runs to, by the scene it starts at (a JSON object in the form). */
+function throughOf(form: FormData): Record<string, string> {
+  try {
+    const raw = JSON.parse(str(form, "through") || "{}") as unknown;
+    if (!raw || typeof raw !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(raw as Record<string, unknown>).filter(([, v]) => typeof v === "string" && v),
+    ) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
 /** What would be made: each scene asked for (always named: music is made only where the creator asks for it). */
 async function planOf(form: FormData, data: ProjectData) {
   const episodeId = str(form, "episodeId");
@@ -61,9 +78,15 @@ async function planOf(form: FormData, data: ProjectData) {
   const asked = str(form, "sceneIds").split(",").filter(Boolean);
   if (asked.length === 0) throw new UserFacingError("Choose which scenes get music.");
   const texts = textsOf(form);
+  const through = throughOf(form);
+  const episode = data.episodes.find((e) => e.id === episodeId)!;
+  const inOrder = data.scenes
+    .filter((s) => s.episodeId === episodeId && data.shots.some((x) => x.sceneId === s.id))
+    .sort((a, b) => a.order - b.order);
+  let views: Awaited<ReturnType<typeof musicAttempts>>["views"];
   let by: Awaited<ReturnType<typeof musicAttempts>>["by"];
   try {
-    by = (await musicAttempts(data.project.id)).by;
+    ({ views, by } = await musicAttempts(data.project.id));
   } catch (err) {
     if (missing(err)) throw new UserFacingError(NEEDS_0075);
     throw err;
@@ -78,10 +101,44 @@ async function planOf(form: FormData, data: ProjectData) {
       skipped.push({ id, why: "that scene is not in this episode" });
       continue;
     }
-    const views = by.get(id) ?? [];
-    if (views.some((v) => v.attempt.status === "queued" || v.attempt.status === "running")) continue;
-    const text = texts[id] || (views[0]?.attempt.prompt ?? "").trim() || musicDescriptionFor(scene, data);
-    const work: MusicWork = { sceneId: id, text, durationMs: sceneLengthFor(data, id).ms };
+    const mine = by.get(id) ?? [];
+    if (mine.some((v) => v.attempt.status === "queued" || v.attempt.status === "running")) continue;
+    // the run: from this scene to the one asked for (a later scene of the episode), else this scene alone
+    const from = inOrder.findIndex((s) => s.id === id);
+    const to = through[id] ? inOrder.findIndex((s) => s.id === through[id]) : from;
+    if (from >= 0 && to >= 0 && to < from) {
+      skipped.push({ id, why: "a piece runs forward, to a later scene" });
+      continue;
+    }
+    const run = from >= 0 && to > from ? inOrder.slice(from, to + 1).map((s) => s.id) : [id];
+    const length = scenesLengthFor(data, run);
+    if (run.length > 1 && length.cut) {
+      skipped.push({ id, why: "those scenes are longer than 5 minutes together: choose fewer" });
+      continue;
+    }
+    // a piece being made for any scene of the run: not twice
+    if (
+      views.some(
+        (v) =>
+          (v.attempt.status === "queued" || v.attempt.status === "running") &&
+          run.some((r) => v.attempt.musicSceneId === r || coversOf(v).includes(r)),
+      )
+    )
+      continue;
+    const newest = mine[0];
+    const said = newest
+      ? String(
+          (newest.attempt.packageSnapshot as Record<string, unknown>)?.text ?? newest.attempt.prompt ?? "",
+        )
+      : "";
+    const text = texts[id] || said.trim() || musicDescriptionFor(scene, data);
+    const work: MusicWork = {
+      sceneId: id,
+      text,
+      durationMs: length.ms,
+      style: episode.musicStyle ?? "",
+      coverSceneIds: run.slice(1),
+    };
     const priced = prepareMusic({ data, work, registry, userId: null, idempotencyKey: "price-only", config });
     if (!priced.ok) skipped.push({ id, why: priced.reasons[0] ?? "it cannot be made" });
     else todo.push({ id, work, usd: priced.estimate.amount ?? 0 });
@@ -92,7 +149,16 @@ async function planOf(form: FormData, data: ProjectData) {
 async function quoteMusic_impl(form: FormData): Promise<MusicQuote | ActionResult> {
   const data = await requireProjectFresh(str(form, "projectSlug"));
   const { todo, skipped } = await planOf(form, data);
-  return { ok: true, scenes: todo.map((t) => ({ id: t.id, usd: t.usd, ms: t.work.durationMs })), skipped };
+  return {
+    ok: true,
+    scenes: todo.map((t) => ({
+      id: t.id,
+      usd: t.usd,
+      ms: t.work.durationMs,
+      covers: t.work.coverSceneIds ?? [],
+    })),
+    skipped,
+  };
 }
 
 async function submit(data: ProjectData, work: MusicWork, key: string) {
@@ -152,10 +218,11 @@ async function makeMusic_impl(form: FormData): Promise<MakeMusicResult | ActionR
       waiting.push(t.id);
     } else skipped.push({ id: t.id, why: out.why });
   }
-  // a scene that asked for its own music plays it once made (not another scene's, not silence)
+  // every scene a new piece is made for plays it once made (not another scene's, not silence)
   if (started.length) {
     const repo = await getRepo();
-    for (const id of started) {
+    const runOf = new Map(todo.map((t) => [t.id, [t.id, ...(t.work.coverSceneIds ?? [])]]));
+    for (const id of started.flatMap((x) => runOf.get(x) ?? [x])) {
       const scene = data.scenes.find((s) => s.id === id)!;
       if (scene.musicAttemptId || scene.musicSilent)
         await repo.upsert(
@@ -221,6 +288,34 @@ async function chooseMusic_impl(form: FormData): Promise<ActionResult> {
     message:
       choice === "none" ? "This scene has no music." : "Music chosen. Put it under the scene in the edit.",
   };
+}
+
+/** The episode's music style: one line sent with every piece composed for it from now on (free). */
+async function setMusicStyle_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  if (!episode) throw new UserFacingError("Choose one of this project's Episodes.");
+  const style = str(form, "style").replace(/\s+/g, " ").slice(0, MUSIC_STYLE_MAX);
+  try {
+    await (
+      await getRepo()
+    ).upsert(data.project.id, "episodes", episodeSchema.parse({ ...episode, musicStyle: style }));
+  } catch (err) {
+    if (missing(err)) throw new UserFacingError(NEEDS_0076);
+    throw err;
+  }
+  refresh(slug);
+  return {
+    ok: true,
+    message: style
+      ? "Style saved. Every piece you compose from now on uses it (pieces already made stay as they are)."
+      : "Style cleared.",
+  };
+}
+
+export async function setMusicStyle(form: FormData): Promise<ActionResult> {
+  return runAction(() => setMusicStyle_impl(form), { name: "setMusicStyle" });
 }
 
 export async function quoteMusic(form: FormData): Promise<MusicQuote | ActionResult> {

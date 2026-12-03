@@ -3,7 +3,7 @@ import path from "node:path";
 import { execMediaTool } from "@/media/ffmpeg";
 import { MediaError } from "@/media/types";
 import type { ResolvedFont } from "./fonts";
-import { MUSIC_VOLUME } from "@/domain/edit/music";
+import { BACKGROUND_VOLUME, MUSIC_VOLUME } from "@/domain/edit/music";
 import { SOUND_VOLUME } from "@/domain/edit/playback";
 import type { AudioSource, PictureSource, RenderPiece } from "./plan";
 import { AUDIO_SAMPLE_RATE, type RenderProfile } from "./profile";
@@ -282,11 +282,13 @@ export class FfmpegEpisodeRenderer {
             `aresample=${AUDIO_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,` +
             // a Shot's sound plays below the lines (docs/sound.md)
             (a.kind === "sound" ? `volume=${SOUND_VOLUME},` : "") +
-            // a scene's music plays below everything, fading out at the end of its run (docs/music.md)
-            (a.kind === "music"
-              ? a.fadeOut
-                ? `volume='${MUSIC_VOLUME}*min(1,max(0,(${sec(a.fadeOut.endAfterMs)}-t)/${sec(a.fadeOut.fadeMs)}))':eval=frame,`
-                : `volume=${MUSIC_VOLUME},`
+            // a scene's music plays below everything, and its background below the lines, each fading out at the
+            // end of its run (docs/music.md, docs/sound.md)
+            (a.kind === "music" || a.kind === "background"
+              ? ((v: number) =>
+                  a.fadeOut
+                    ? `volume='${v}*min(1,max(0,(${sec(a.fadeOut.endAfterMs)}-t)/${sec(a.fadeOut.fadeMs)}))':eval=frame,`
+                    : `volume=${v},`)(a.kind === "music" ? MUSIC_VOLUME : BACKGROUND_VOLUME)
               : "") +
             `adelay=delays=${delay}S:all=1[s${k}]`,
         );

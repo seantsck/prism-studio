@@ -437,9 +437,9 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       // the subject must exist IN THIS PROJECT (the composite foreign key enforces it too)
       const subject = a.projectCover
         ? { rowCount: 1 }
-        : a.musicSceneId
+        : (a.musicSceneId ?? a.ambienceSceneId)
           ? await c.query("select 1 from scenes where id = $1 and project_id = $2", [
-              a.musicSceneId,
+              a.musicSceneId ?? a.ambienceSceneId,
               a.projectId,
             ])
           : a.soundShotId
@@ -464,7 +464,7 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       if (subject.rowCount === 0)
         throw new GenerationSubmitError(
           "not_found",
-          a.musicSceneId
+          (a.musicSceneId ?? a.ambienceSceneId)
             ? "That scene no longer exists."
             : a.soundShotId
               ? "That shot no longer exists."
@@ -502,19 +502,26 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       const num = await c.query(
         a.projectCover
           ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where project_id = $1 and project_cover"
-          : a.musicSceneId
-            ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where music_scene_id = $1"
-            : a.soundShotId
-              ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where sound_shot_id = $1"
-              : a.dialogueLineId
-                ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where dialogue_line_id = $1"
-                : a.characterId
-                  ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where character_id = $1"
-                  : "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where location_id = $1",
+          : a.ambienceSceneId
+            ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where ambience_scene_id = $1"
+            : a.musicSceneId
+              ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where music_scene_id = $1"
+              : a.soundShotId
+                ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where sound_shot_id = $1"
+                : a.dialogueLineId
+                  ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where dialogue_line_id = $1"
+                  : a.characterId
+                    ? "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where character_id = $1"
+                    : "select coalesce(max(attempt_number), 0) + 1 as n from generation_attempts where location_id = $1",
         [
           a.projectCover
             ? a.projectId
-            : (a.musicSceneId ?? a.soundShotId ?? a.dialogueLineId ?? a.characterId ?? a.locationId),
+            : (a.ambienceSceneId ??
+              a.musicSceneId ??
+              a.soundShotId ??
+              a.dialogueLineId ??
+              a.characterId ??
+              a.locationId),
         ],
       );
       const attempt: SubjectImageAttempt = subjectImageAttemptSchema.parse({
@@ -630,7 +637,9 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       // a Shot's sound (0074) is not a voice; a database without the column has none
       return this.viewsOf(
         c,
-        rows.filter((r) => r.sound_shot_id == null && r.music_scene_id == null),
+        rows.filter(
+          (r) => r.sound_shot_id == null && r.music_scene_id == null && r.ambience_scene_id == null,
+        ),
         parseSubjectAttempt,
       );
     });
@@ -641,6 +650,19 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       const rows = (
         await c.query(
           `select * from generation_attempts where project_id = $1 and music_scene_id is not null
+            order by created_at desc, attempt_number desc`,
+          [projectId],
+        )
+      ).rows;
+      return this.viewsOf(c, rows, parseSubjectAttempt);
+    });
+  }
+
+  async listAmbienceAttempts(projectId: string) {
+    return this.tx(async (c) => {
+      const rows = (
+        await c.query(
+          `select * from generation_attempts where project_id = $1 and ambience_scene_id is not null
             order by created_at desc, attempt_number desc`,
           [projectId],
         )

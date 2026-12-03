@@ -8,6 +8,7 @@ import type {
   EditTitleCard,
   EpisodeEdit,
   PlacementBasis,
+  EditBackground,
   EditMusic,
   EditSound,
   SourceAudio,
@@ -89,6 +90,8 @@ export type EditOp =
   | { op: "set_sound"; itemId: string; sound: EditSound | null }
   /** Music (docs/music.md): the music under each scene (the complete list; empty = none). */
   | { op: "set_music"; music: EditMusic[] }
+  /** Backgrounds (docs/sound.md): the background under each scene (the complete list; empty = none). */
+  | { op: "set_ambience"; ambience: EditBackground[] }
   | {
       op: "set_performance";
       itemId: string;
@@ -126,7 +129,13 @@ export type EditOp =
       style: TitleStyle;
     }
   | { op: "remove_title"; placement: TitlePlacement }
-  | { op: "restore"; items: EditItem[]; titles: EditTitleCard[]; music?: EditMusic[] };
+  | {
+      op: "restore";
+      items: EditItem[];
+      titles: EditTitleCard[];
+      music?: EditMusic[];
+      ambience?: EditBackground[];
+    };
 
 export interface CreateEpisodeEditInput {
   projectId: string;
@@ -183,6 +192,8 @@ export interface EditSnapshot {
   titles: EditTitleCard[];
   /** absent on revisions saved before music (none) */
   music?: EditMusic[];
+  /** absent on revisions saved before backgrounds (none) */
+  ambience?: EditBackground[];
 }
 
 export interface SaveEditRevisionInput {

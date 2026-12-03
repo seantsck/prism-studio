@@ -91,8 +91,7 @@ async function planOf(form: FormData, data: ProjectData) {
       ? ((current.view.attempt.request?.durationMs as number | null | undefined) ?? null)
       : null;
     if (!again && made != null && Math.abs(made - length.ms) <= 100) continue;
-    const text =
-      texts[shot.id] || (views[0]?.attempt.prompt ?? "").trim() || soundDescriptionFor(data, shot);
+    const text = texts[shot.id] || (views[0]?.attempt.prompt ?? "").trim() || soundDescriptionFor(data, shot);
     const work: SoundWork = { shotId: shot.id, text, durationMs: length.ms };
     const priced = prepareSound({ data, work, registry, userId: null, idempotencyKey: "price-only", config });
     if (!priced.ok) skipped.push({ id: shot.id, why: priced.reasons[0] ?? "it cannot be made" });
@@ -122,7 +121,8 @@ async function submit(data: ProjectData, work: SoundWork, key: string) {
     idempotencyKey: key,
     config: getGenerationConfig(),
   });
-  if (!prepared.ok) return { ok: false as const, why: prepared.reasons.slice(0, 2).join(" · "), later: false };
+  if (!prepared.ok)
+    return { ok: false as const, why: prepared.reasons.slice(0, 2).join(" · "), later: false };
   try {
     await (await getGenerationRepo()).createSubjectImageAttempt(prepared.input);
     return { ok: true as const };

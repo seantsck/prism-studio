@@ -1,4 +1,4 @@
-import { musicRuns } from "./music";
+import { backgroundCopies, backgroundRuns, musicRuns } from "./music";
 import { canonicalJson, fingerprint } from "@/domain/hash";
 import type { ProjectData } from "@/domain/schemas";
 import type { EditRate } from "./edit-rate";
@@ -105,6 +105,18 @@ export interface RenderManifest {
      * before the run's end. Present only when the edit has music, so a manifest without it is exactly as before.
      */
     music?: Array<{
+      sceneId: string;
+      assetId: string | null;
+      startMs: number;
+      durationMs: number;
+      fadeMs: number;
+    }>;
+    /**
+     * Backgrounds (docs/sound.md, migration 0076): each scene's background, one entry per copy of its looping piece
+     * laid end to end over each run of the scene's items, the last copy faded out over `fadeMs`. Present only when the
+     * edit has a background, so a manifest without it is exactly as before.
+     */
+    background?: Array<{
       sceneId: string;
       assetId: string | null;
       startMs: number;
@@ -262,6 +274,23 @@ export function buildRenderManifest(data: ProjectData, edit: EpisodeEdit): Rende
                 durationMs: r.endMs - r.startMs,
                 fadeMs: r.fadeMs,
               }),
+            ),
+          }
+        : {}),
+      ...(edit.ambience?.length
+        ? {
+            background: backgroundRuns(
+              edit,
+              (shotId) => data.shots.find((s) => s.id === shotId)?.sceneId ?? null,
+            ).flatMap((r) =>
+              backgroundCopies(r).map((c) => ({
+                sceneId: r.sceneId,
+                // a background whose file is not in the project is silence
+                assetId: asset(r.assetId)?.id ?? null,
+                startMs: c.startMs,
+                durationMs: c.endMs - c.startMs,
+                fadeMs: c.fadeMs,
+              })),
             ),
           }
         : {}),

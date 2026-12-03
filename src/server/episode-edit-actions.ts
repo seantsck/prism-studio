@@ -1,6 +1,7 @@
 "use server";
 
 import { currentMediaChanges, isStoryOrder, storyOrderIds } from "@/domain/edit/sequence";
+import { currentBackgroundsOf, sameBackgrounds } from "./episode-background";
 import { currentMusicOf, sameMusic } from "./episode-music";
 import { currentSoundsOf, soundOps } from "./episode-sounds";
 import { revalidatePath } from "next/cache";
@@ -108,9 +109,11 @@ async function createEpisodeEdit_impl(form: FormData): Promise<ActionResult> {
     }
     throw new UserFacingError(err.message);
   }
-  // each scene's current music goes under it too (none before migration 0075, or for silent scenes)
+  // each scene's current music and background go under it too (none before migrations 0075 / 0076, or for silent
+  // scenes)
   const music = await currentMusicOf(data, episodeId);
-  if (music.length) {
+  const ambience = await currentBackgroundsOf(data, episodeId);
+  if (music.length || ambience.length) {
     const created = await edits.getForEpisode(data.project.id, episodeId);
     if (created)
       try {
@@ -118,12 +121,15 @@ async function createEpisodeEdit_impl(form: FormData): Promise<ActionResult> {
           editId: created.id,
           projectId: data.project.id,
           expectedRevision: created.revision,
-          ops: [{ op: "set_music", music }],
+          ops: [
+            ...(music.length ? [{ op: "set_music" as const, music }] : []),
+            ...(ambience.length ? [{ op: "set_ambience" as const, ambience }] : []),
+          ],
           userId: (await getRepo()).currentUserId(),
           now: now(),
         });
       } catch (err) {
-        // the edit stands without music; "Put each scene's music under it" can add it
+        // the edit stands without them; "Put each scene's music / background under it" can add them
         if (!(err instanceof EpisodeEditError)) throw err;
       }
   }
@@ -561,7 +567,11 @@ export async function useCurrentShotMedia(form: FormData): Promise<ActionResult>
           const sounds = soundOps(edit, await currentSoundsOf(data));
           const music = await currentMusicOf(data, edit.episodeId);
           const musicOp = sameMusic(edit, music) ? [] : [{ op: "set_music" as const, music }];
-          if (changes.length === 0 && sounds.length === 0 && musicOp.length === 0)
+          const ambience = await currentBackgroundsOf(data, edit.episodeId);
+          const ambienceOp = sameBackgrounds(edit, ambience)
+            ? []
+            : [{ op: "set_ambience" as const, ambience }];
+          if (changes.length === 0 && sounds.length === 0 && musicOp.length === 0 && ambienceOp.length === 0)
             throw new UserFacingError("Every item already uses its Shot's current media.");
           return [
             ...changes.map((c) =>
@@ -575,9 +585,10 @@ export async function useCurrentShotMedia(form: FormData): Promise<ActionResult>
             ),
             ...sounds,
             ...musicOp,
+            ...ambienceOp,
           ];
         },
-        "Current Shot Clips, frames, sounds and music pinned.",
+        "Current Shot Clips, frames, sounds, backgrounds and music pinned.",
       ),
     { name: "useCurrentShotMedia" },
   );
@@ -617,6 +628,24 @@ export async function useCurrentMusic(form: FormData): Promise<ActionResult> {
         "Each scene's music is under it.",
       ),
     { name: "useCurrentMusic" },
+  );
+}
+
+/** Backgrounds (docs/sound.md): ONE revision that puts each scene's current background under it. */
+export async function useCurrentBackgrounds(form: FormData): Promise<ActionResult> {
+  return runAction(
+    () =>
+      mutate(
+        form,
+        async ({ data, edit }) => {
+          const ambience = await currentBackgroundsOf(data, edit.episodeId);
+          if (sameBackgrounds(edit, ambience))
+            throw new UserFacingError("Every scene already has its current background.");
+          return [{ op: "set_ambience", ambience }];
+        },
+        "Each scene's background is under it.",
+      ),
+    { name: "useCurrentBackgrounds" },
   );
 }
 

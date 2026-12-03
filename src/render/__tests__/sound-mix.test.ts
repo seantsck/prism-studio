@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { MUSIC_VOLUME } from "@/domain/edit/music";
+import { BACKGROUND_VOLUME, MUSIC_VOLUME } from "@/domain/edit/music";
 import { SOUND_VOLUME } from "@/domain/edit/playback";
 import { toneWav } from "@/generation/providers/elevenlabs/fake-transport";
 import { FfmpegEpisodeRenderer, type LocalSource } from "../ffmpeg-renderer";
@@ -77,5 +77,27 @@ describe("the render's mix of a shot's sound and a scene's music", () => {
     const tail = path.join(dir, "tail.wav");
     spawnSync("ffmpeg", ["-v", "error", "-y", "-ss", "1.5", "-i", path.join(dir, faded), tail]);
     expect(meanDb(path.join(dir, music)) - meanDb(tail)).toBeGreaterThan(6);
+  });
+
+  it("plays a scene's background about 12 dB below a line, and fades it at its run's end", async () => {
+    const file = path.join(dir, "tone.wav");
+    writeFileSync(file, toneWav(2, 220));
+    const sources = new Map<string, LocalSource>([["tone", { file, demuxer: "wav", hasAudio: true }]]);
+    const r = new FfmpegEpisodeRenderer();
+    const line = await r.renderSound(piece("take"), dir, "line3", sources);
+    const bg = await r.renderSound(piece("background"), dir, "bg", sources);
+    expect(meanDb(path.join(dir, line)) - meanDb(path.join(dir, bg))).toBeCloseTo(
+      -20 * Math.log10(BACKGROUND_VOLUME),
+      0,
+    );
+    const faded = await r.renderSound(
+      piece("background", { fadeOut: { endAfterMs: 2000, fadeMs: 400 } }),
+      dir,
+      "bgfaded",
+      sources,
+    );
+    const tail = path.join(dir, "bgtail.wav");
+    spawnSync("ffmpeg", ["-v", "error", "-y", "-ss", "1.8", "-i", path.join(dir, faded), tail]);
+    expect(meanDb(path.join(dir, bg)) - meanDb(tail)).toBeGreaterThan(6);
   });
 });

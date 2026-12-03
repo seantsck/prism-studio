@@ -10,6 +10,7 @@ import {
   type VideoSourceViolation,
 } from "@/domain/edit/eligibility";
 import {
+  type EditBackground,
   type EditMusic,
   DISSOLVE_DEFAULT_MS,
   editShapeViolations,
@@ -226,6 +227,7 @@ export function applyEditOps(
   let items: EditItem[] = structuredClone(current.items);
   let titles: EditTitleCard[] = structuredClone(current.titles ?? []);
   let music: EditMusic[] = structuredClone(current.music ?? []);
+  let ambience: EditBackground[] = structuredClone(current.ambience ?? []);
   const visualChanged = new Set<string>();
   const performanceChanged = new Set<string>();
   const replace = (next: EditItem) => {
@@ -345,6 +347,22 @@ export function applyEditOps(
         music = op.music.map((m) => ({ sceneId: m.sceneId, attemptId: m.attemptId, assetId: m.assetId }));
         break;
       }
+      case "set_ambience": {
+        const seen = new Set<string>();
+        for (const m of op.ambience) {
+          if (seen.has(m.sceneId))
+            throw new EpisodeEditError("invalid", "A scene has at most one background.");
+          if (!(m.durationMs > 0)) throw new EpisodeEditError("invalid", "A background needs its length.");
+          seen.add(m.sceneId);
+        }
+        ambience = op.ambience.map((m) => ({
+          sceneId: m.sceneId,
+          attemptId: m.attemptId,
+          assetId: m.assetId,
+          durationMs: m.durationMs,
+        }));
+        break;
+      }
       case "set_sound":
         replace({
           ...itemOf(items, op.itemId),
@@ -458,6 +476,7 @@ export function applyEditOps(
         });
         titles = structuredClone(op.titles);
         music = structuredClone(op.music ?? []);
+        ambience = structuredClone(op.ambience ?? []);
         break;
       }
     }
@@ -479,7 +498,7 @@ export function applyEditOps(
     transitionCleared.add(item.id);
     return { ...item, incomingTransition: null };
   });
-  const next: EpisodeEdit = { ...current, items, titles, music };
+  const next: EpisodeEdit = { ...current, items, titles, music, ambience };
   return { next, visualChanged, performanceChanged, intentCleared, transitionCleared };
 }
 

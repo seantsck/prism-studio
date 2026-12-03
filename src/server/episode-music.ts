@@ -1,13 +1,15 @@
 import type { SubjectAttemptView } from "@/data/generation-repository";
 import type { EditMusic, EpisodeEdit } from "@/domain/edit/model";
-import { musicDescriptionFor, sceneLengthFor } from "@/domain/music";
+import { MUSIC_MAX_MS, musicDescriptionFor, sceneLengthFor, scenesLengthFor } from "@/domain/music";
 import type { Episode, ProjectData, Scene } from "@/domain/schemas";
 import { musicAvailability } from "@/generation/music-submission";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 
 /**
- * MUSIC FOR EACH SCENE (docs/music.md). A scene is silent unless it has music: its own newest finished music once made,
- * or the music it names (any finished music of the project: "same music as scene N"), unless it is set to silence.
+ * MUSIC FOR EACH SCENE (docs/music.md). A scene is silent unless it has music: the newest finished piece made for it
+ * (for it alone, or for a run of scenes starting earlier that includes it), or the music it names (any finished music
+ * of the project: "same music as scene N"), unless it is set to silence. Consecutive scenes playing the same piece hear
+ * it carry on across the cut.
  * The Episode Edit pins the exact music it lays under each scene; newer music never rewrites an edit.
  */
 export interface MusicScene {
@@ -27,12 +29,18 @@ export interface MusicScene {
   current: { attemptId: string; url: string; durationMs: number | null; fromScene: string | null } | null;
   /** its own newest finished music, whether chosen or not */
   own: { attemptId: string; url: string } | null;
+  /** the scenes after it that its own newest piece is also made for (their numbers) */
+  covers: string[];
+  /** how far a piece made from this scene can reach: each later scene of the episode, with the run's length */
+  reach: Array<{ id: string; number: string; ms: number }>;
   making: boolean;
   failed: string | null;
 }
 
 export interface EpisodeMusicState {
   scenes: MusicScene[];
+  /** the episode's music style, sent with every piece ("" = none) */
+  style: string;
   /** finished music the scenes can share: whose it is, and which */
   shareable: Array<{ sceneId: string; number: string; attemptId: string }>;
   unavailable: string | null;
@@ -53,6 +61,18 @@ export function musicFailureText(v: SubjectAttemptView): string {
   return v.job?.lastErrorMessage || "The last try did not finish.";
 }
 
+const snapshotOf = (v: SubjectAttemptView) => (v.attempt.packageSnapshot ?? {}) as Record<string, unknown>;
+/** The words the creator wrote for a piece (what was sent, without the episode's style). */
+const wordsOf = (v: SubjectAttemptView) =>
+  typeof snapshotOf(v).text === "string" ? String(snapshotOf(v).text) : v.attempt.prompt;
+/** The later scenes a piece was made for, besides its own. */
+export const coversOf = (v: SubjectAttemptView): string[] => {
+  const c = snapshotOf(v).coverSceneIds;
+  return Array.isArray(c) ? c.filter((x): x is string => typeof x === "string") : [];
+};
+const madeFor = (v: SubjectAttemptView, sceneId: string) =>
+  v.attempt.musicSceneId === sceneId || coversOf(v).includes(sceneId);
+
 /** Every music attempt of the project, newest first, and by scene. */
 export async function musicAttempts(projectId: string) {
   const views = await (await getGenerationRepo({ startInlineWorker: false })).listMusicAttempts(projectId);
@@ -68,7 +88,6 @@ export async function musicAttempts(projectId: string) {
 export function musicOfScene(
   scene: Scene,
   views: SubjectAttemptView[],
-  by: Map<string, SubjectAttemptView[]>,
 ): { view: SubjectAttemptView; assetId: string } | null {
   if (scene.musicSilent) return null;
   const finished = (v: SubjectAttemptView | undefined) => {
@@ -76,7 +95,9 @@ export function musicOfScene(
     return v && a ? { view: v, assetId: a.id } : null;
   };
   if (scene.musicAttemptId) return finished(views.find((v) => v.attempt.id === scene.musicAttemptId));
-  for (const v of by.get(scene.id) ?? []) {
+  // the newest finished piece made for it: its own, or one made for a run of scenes that includes it
+  for (const v of views) {
+    if (!madeFor(v, scene.id)) continue;
     const f = finished(v);
     if (f) return f;
   }
@@ -95,11 +116,18 @@ export async function episodeMusicState(data: ProjectData, episode: Episode): Pr
     .filter((s) => s.episodeId === episode.id && data.shots.some((x) => x.sceneId === s.id))
     .sort((a, b) => a.order - b.order);
   const shareable: EpisodeMusicState["shareable"] = [];
-  const rows = scenes.map((scene): MusicScene => {
+  const rows = scenes.map((scene, i): MusicScene => {
     const mine = by.get(scene.id) ?? [];
+    const reach: MusicScene["reach"] = [];
+    for (let k = i + 1; k < scenes.length; k++) {
+      const ids = scenes.slice(i, k + 1).map((x) => x.id);
+      const run = scenesLengthFor(data, ids);
+      if (run.cut || run.ms >= MUSIC_MAX_MS) break;
+      reach.push({ id: scenes[k]!.id, number: scenes[k]!.sceneNumber, ms: run.ms });
+    }
     const own = mine.find((v) => v.attempt.status === "succeeded" && audioOf(v));
     if (own) shareable.push({ sceneId: scene.id, number: scene.sceneNumber, attemptId: own.attempt.id });
-    const current = musicOfScene(scene, views, by);
+    const current = musicOfScene(scene, views);
     const newest = mine[0] ?? null;
     const length = sceneLengthFor(data, scene.id);
     const fallback = musicDescriptionFor(scene, data);
@@ -111,7 +139,7 @@ export async function episodeMusicState(data: ProjectData, episode: Episode): Pr
       lengthMs: length.ms,
       filmed: length.filmed,
       cut: length.cut,
-      description: (newest?.attempt.prompt || "").trim() || fallback,
+      description: (newest ? wordsOf(newest) : "").trim() || fallback,
       defaultDescription: fallback,
       choice: !current ? "silent" : fromScene === scene.id ? "own" : "other",
       current: current
@@ -123,7 +151,9 @@ export async function episodeMusicState(data: ProjectData, episode: Episode): Pr
           }
         : null,
       own: own ? { attemptId: own.attempt.id, url: `/api/assets/${audioOf(own)!.id}` } : null,
-      making: mine.some(inFlight),
+      covers: own ? coversOf(own).map((id) => sceneNumber.get(id) ?? "?") : [],
+      reach,
+      making: views.some((v) => inFlight(v) && madeFor(v, scene.id)),
       failed:
         newest && (newest.attempt.status === "failed" || newest.attempt.status === "cancelled")
           ? musicFailureText(newest)
@@ -132,6 +162,7 @@ export async function episodeMusicState(data: ProjectData, episode: Episode): Pr
   });
   return {
     scenes: rows,
+    style: episode.musicStyle ?? "",
     shareable,
     unavailable: can.ok ? null : can.reason,
     atOnce: getGenerationConfig().limits.maxActivePerProject,
@@ -152,12 +183,12 @@ export async function episodeMusicStateOrNull(data: ProjectData, episode: Episod
 /** Each scene of the Episode's CURRENT music, as an edit pins it. Empty before 0075 or when it cannot be read. */
 export async function currentMusicOf(data: ProjectData, episodeId: string): Promise<EditMusic[]> {
   try {
-    const { views, by } = await musicAttempts(data.project.id);
+    const { views } = await musicAttempts(data.project.id);
     return data.scenes
       .filter((s) => s.episodeId === episodeId)
       .sort((a, b) => a.order - b.order)
       .flatMap((scene) => {
-        const m = musicOfScene(scene, views, by);
+        const m = musicOfScene(scene, views);
         return m ? [{ sceneId: scene.id, attemptId: m.view.attempt.id, assetId: m.assetId }] : [];
       });
   } catch {

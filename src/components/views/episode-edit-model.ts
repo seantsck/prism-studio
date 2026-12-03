@@ -230,6 +230,9 @@ export interface EditPageVM {
   /** Music (docs/music.md): the scenes' current music differs from the edit's; scenes with music in the edit */
   musicChanged?: boolean;
   musicScenes?: number;
+  /** Backgrounds (docs/sound.md): whether "Put each scene's background under it" would change anything */
+  backgroundChanged?: boolean;
+  backgroundScenes?: number;
   /** 5B-V3: the title card slots */
   titles: TitleSlotVM[];
   /** 5B-V3: saved revisions (oldest first) and which one the working edit is */

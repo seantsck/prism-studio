@@ -171,7 +171,7 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
       label: "Sound",
       detail: sounds ? `${sounded}/${shots.length} shots have their sound` : "sound unavailable right now",
       next: {
-        text: "Make each filmed shot's ambience and sound effects, at the length of its clip.",
+        text: "Make each scene's background, then each filmed shot's sound effects, at the length of its clip.",
         href: soundHref,
         go: "Make the sound",
       },

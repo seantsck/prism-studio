@@ -26,7 +26,7 @@ interface Asking {
 }
 
 /**
- * SOUND FOR EVERY SHOT (docs/sound.md): each filmed shot's ambience and effects, from its written sound notes (edit
+ * SOUND FOR EVERY SHOT (docs/sound.md): each filmed shot's effects (its scene's background runs under it), from its notes (edit
  * them here), exactly as long as its clip. One price, one confirmation; each can be played and made again.
  */
 export function SoundsPanel({
@@ -45,9 +45,10 @@ export function SoundsPanel({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   // what was confirmed and waits for a free slot, at the price confirmed for each (never re-priced upward)
-  const [waiting, setWaiting] = useState<{ items: Array<{ id: string; usd: number }>; again: boolean } | null>(
-    null,
-  );
+  const [waiting, setWaiting] = useState<{
+    items: Array<{ id: string; usd: number }>;
+    again: boolean;
+  } | null>(null);
 
   const all = scenes.flatMap((s) => s.shots);
   const inScope = scenes.filter((s) => !sceneId || s.id === sceneId).flatMap((s) => s.shots);
@@ -58,7 +59,9 @@ export function SoundsPanel({
   const active = making > 0 || !!waiting?.items.length;
   const textOf = (s: SoundShot) => texts[s.id] ?? s.description;
   const edited = (ids: string[]) =>
-    JSON.stringify(Object.fromEntries(ids.filter((id) => texts[id] !== undefined).map((id) => [id, texts[id]])));
+    JSON.stringify(
+      Object.fromEntries(ids.filter((id) => texts[id] !== undefined).map((id) => [id, texts[id]])),
+    );
 
   const formOf = (extra: Record<string, string>) => {
     const form = new FormData();
@@ -155,9 +158,10 @@ export function SoundsPanel({
     <div className="space-y-3 text-[12.5px]" data-testid="sounds">
       <RefreshWhileActive active={active} intervalMs={3000} />
       <p className="max-w-[80ch] text-muted">
-        Each filmed shot gets its own ambience and sound effects, exactly as long as its clip, from what is
-        written below (Prism starts from the shot&apos;s sound notes and its place; change the words to change
-        the sound). Voices are not in it: your recorded lines are laid over it in the episode edit.
+        Each filmed shot gets its own sound effects (footsteps, the ball, a door), exactly as long as its
+        clip, from what is written below (Prism starts from the shot&apos;s effects notes and its action;
+        change the words to change the sound). No background and no voices: the scene&apos;s background runs
+        under every shot, and your recorded lines are laid over both in the episode edit.
       </p>
       {unavailable ? (
         <p className="text-warn" data-testid="sounds-unavailable">
@@ -210,7 +214,10 @@ export function SoundsPanel({
       ) : null}
 
       {asking ? (
-        <div className="max-w-[80ch] space-y-1.5 border border-line bg-panel2 p-2" data-testid="sounds-confirm">
+        <div
+          className="max-w-[80ch] space-y-1.5 border border-line bg-panel2 p-2"
+          data-testid="sounds-confirm"
+        >
           <p>
             Make the sound of {plural(asking.items.length, "shot")} for{" "}
             <span className="font-medium">{usd(asking.total)}</span>? ElevenLabs charges per second of sound.

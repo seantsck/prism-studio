@@ -324,7 +324,7 @@ describe("ElevenLabs sound", () => {
     const { fake, p } = provider();
     expect(p.estimateCost(sound())).toMatchObject({ amount: 0.008, currency: "USD", units: 4 });
     const sub = await p.submit(sound(), plan, ctx());
-    expect(fake.calls).toEqual([{ op: "sound", text: "Rain on a roof.", durationSeconds: 4 }]);
+    expect(fake.calls).toEqual([{ op: "sound", text: "Rain on a roof.", durationSeconds: 4, loop: false }]);
     const res = await p.fetchResult(
       {
         providerJobId: sub.providerJobId,
@@ -369,6 +369,58 @@ describe("ElevenLabs sound", () => {
     expect(JSON.parse(String(seen[0]!.init.body))).toEqual({
       text: "Rain",
       duration_seconds: 4.2,
+      prompt_influence: 0.5,
+    });
+  });
+
+  it("a scene's background is the same engine and price, asked for as a loop", async () => {
+    const { fake, p } = provider();
+    const bg = sound({
+      purpose: "scene_ambience",
+      prompt: { positive: "A busy gym.", negative: "" },
+      durationMs: 30_000,
+    });
+    expect(p.validateRequest(bg).ok).toBe(true);
+    expect(p.estimateCost(bg)).toMatchObject({ amount: 0.06, units: 30 });
+    expect(p.compileRequest(bg).endpoint).toBe("POST /v1/sound-generation");
+    const sub = await p.submit(bg, plan, ctx());
+    expect(fake.calls).toEqual([{ op: "sound", text: "A busy gym.", durationSeconds: 30, loop: true }]);
+    const res = await p.fetchResult(
+      {
+        providerJobId: sub.providerJobId,
+        model: "eleven-v4",
+        pollCount: 0,
+        submittedAt: null,
+        idempotencyKey: "k",
+      },
+      bg,
+    );
+    expect(res.outputs[0]).toMatchObject({ kind: "audio", filename: "background-1.wav" });
+    expect(
+      p.validateRequest(sound({ purpose: "scene_ambience", prompt: { positive: "", negative: "" } })).errors,
+    ).toEqual(["Describe the background of this scene."]);
+    expect(p.validateRequest(sound({ purpose: "scene_ambience", durationMs: 31_000 })).ok).toBe(false);
+  });
+
+  it("HTTP: a loop is asked for only when wanted", async () => {
+    const seen: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      seen.push({ url, init });
+      return new Response(new Uint8Array([1]), { status: 200, headers: { "content-type": "audio/mpeg" } });
+    }) as unknown as typeof fetch;
+    const t = new HttpElevenLabsTransport({ apiKey: "secret-key", fetchImpl });
+    await t.sound({
+      text: "Gym",
+      durationSeconds: 30,
+      loop: true,
+      promptInfluence: 0.5,
+      outputFormat: "mp3_44100_128",
+      timeoutMs: 1000,
+    });
+    expect(JSON.parse(String(seen[0]!.init.body))).toEqual({
+      text: "Gym",
+      duration_seconds: 30,
+      loop: true,
       prompt_influence: 0.5,
     });
   });
