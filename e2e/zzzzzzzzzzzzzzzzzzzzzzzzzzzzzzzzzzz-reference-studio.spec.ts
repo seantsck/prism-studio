@@ -229,10 +229,13 @@ test("A: the Studio is in the navigation, opens on the first Character and offer
   await nav.getByRole("link", { name: "Clips", exact: true }).click();
   await expect(page.getByRole("heading", { name: /^Film — / })).toBeVisible();
   await expect(page.locator("#clips")).toBeVisible();
-  // 7 · Sound: the sound of every shot (the seed's shots have no clips, so none can be made yet)
-  await nav.getByRole("link", { name: "Sound", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /^Sound — / })).toBeVisible();
+  // 7 · Sound & music: the sound of every shot (the seed's shots have no clips, so none can be made yet)
+  await nav.getByRole("link", { name: "Sound & music", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /^Sound & music — / })).toBeVisible();
   await expect(page.locator("#sounds")).toBeVisible();
+  // and the music for each scene, every scene silent at first
+  await expect(page.locator("#music")).toBeVisible();
+  await expect(page.getByTestId("music-scene").first()).toHaveAttribute("data-choice", "silent");
   // 8 · Watch ends with the episode's edit and render
   await nav.getByRole("link", { name: "Edit & render" }).click();
   await expect(page).toHaveURL(/\/edit$/);

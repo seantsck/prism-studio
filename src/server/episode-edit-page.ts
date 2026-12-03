@@ -12,6 +12,7 @@ import {
 import { loadEditMediaFacts } from "./episode-edit-media";
 import { getEpisodeEditRepo } from "./episode-edits";
 import { getEpisodeRenderRepo } from "./episode-renders";
+import { currentMusicOf, sameMusic } from "./episode-music";
 import { currentSoundsOf, soundOps } from "./episode-sounds";
 
 export type EpisodeEditPage = ProposalPageVM | EditPageVM | { state: "error"; message: string };
@@ -43,6 +44,9 @@ export async function loadEpisodeEditPage(data: ProjectData, episodeId: string):
         ...page,
         soundChanges: soundOps(edit, await currentSoundsOf(data)).length,
         soundItems: edit.items.filter((i) => i.sound).length,
+        // Music (docs/music.md): whether "Use current music" would change anything; how many scenes have music
+        musicChanged: !sameMusic(edit, await currentMusicOf(data, episodeId)),
+        musicScenes: (edit.music ?? []).length,
       };
     }
     return proposalPage(data, proposeEpisodeAssembly(data, episodeId, media), media);

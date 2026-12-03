@@ -11,7 +11,10 @@ import {
  * voices `fake-voice-<n>`.
  */
 export class FakeElevenLabsTransport implements ElevenLabsTransport {
-  readonly calls: Array<{ op: "speak" | "design" | "keep" | "clone" | "sound"; [k: string]: unknown }> = [];
+  readonly calls: Array<{
+    op: "speak" | "design" | "keep" | "clone" | "sound" | "music";
+    [k: string]: unknown;
+  }> = [];
   failures: ElevenLabsTransportError[] = [];
   private n = 0;
 
@@ -27,6 +30,18 @@ export class FakeElevenLabsTransport implements ElevenLabsTransport {
       bytes: toneWav(secondsFor(call.text), pitchOf(call.voiceId)),
       contentType: "audio/wav",
       characterCost: [...call.text].length,
+      requestId: `fake-req-${++this.n}`,
+    };
+  }
+
+  /** Music exactly as long as asked: a soft tone (no network, no key). */
+  async music(call: Parameters<ElevenLabsTransport["music"]>[0]): Promise<ElevenLabsAudio> {
+    this.calls.push({ op: "music", prompt: call.prompt, lengthMs: call.lengthMs });
+    this.fail();
+    return {
+      bytes: toneWav(call.lengthMs / 1000, 330),
+      contentType: "audio/wav",
+      characterCost: null,
       requestId: `fake-req-${++this.n}`,
     };
   }

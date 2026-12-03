@@ -1,3 +1,4 @@
+import { MUSIC_VOLUME, musicRuns } from "./music";
 import { frameAtMs, frameTimecode, type EditRate } from "./edit-rate";
 import {
   placementDurationMs,
@@ -20,6 +21,8 @@ import { editTimeline } from "./timeline";
 export interface PlaybackMedia {
   pictureUrl(item: EpisodeEdit["items"][number]): string | null;
   takeUrl(takeId: string): string | null;
+  /** Music (docs/music.md): the scene of a shot, to find each scene's runs (absent: no music plays) */
+  sceneOf?(shotId: string): string | null;
 }
 
 export interface PlaybackItem {
@@ -70,6 +73,9 @@ export interface PlaybackPlacement {
   audioUrl: string | null;
   /** the Shot's sound (docs/sound.md), not a line: no caption, played at `volume` */
   sound?: boolean;
+  /** a scene's music (docs/music.md), not a line: no caption, played at `volume`, faded out over `fadeMs` before `endMs` */
+  music?: boolean;
+  fadeMs?: number;
   /** 0..1 (absent: full) */
   volume?: number;
 }
@@ -147,6 +153,23 @@ export function buildPlaybackPlan(
         volume: SOUND_VOLUME,
       });
   }
+  // each scene's music over each run of its items (docs/music.md)
+  if (media.sceneOf)
+    for (const run of musicRuns(edit, (shotId) => media.sceneOf!(shotId)))
+      placements.push({
+        key: `music:${run.sceneId}:${run.startMs}`,
+        itemId: "",
+        dialogueLineId: "",
+        takeId: "",
+        startMs: run.startMs,
+        endMs: run.endMs,
+        takeInMs: 0,
+        takeOutMs: run.endMs - run.startMs,
+        audioUrl: `/api/assets/${run.assetId}`,
+        music: true,
+        volume: MUSIC_VOLUME,
+        fadeMs: run.fadeMs,
+      });
   return {
     editId: edit.id,
     revision: edit.revision,

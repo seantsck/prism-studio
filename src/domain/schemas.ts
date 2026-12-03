@@ -386,6 +386,13 @@ export const sceneSchema = z.object({
   propIds: z.array(id),
   continuityNotes: text,
   order: z.number().int(),
+  /**
+   * Music (migration 0075, docs/music.md): the scene's chosen music (any finished music of the project: "same music as
+   * scene N"); absent / null = its own newest music. `musicSilent`: no music. Both absent on a database before 0075 and
+   * never written unless set, so code before it keeps working.
+   */
+  musicAttemptId: nullableId.optional(),
+  musicSilent: z.boolean().optional(),
 });
 export type Scene = z.infer<typeof sceneSchema>;
 
@@ -719,17 +726,25 @@ export const subjectImageAttemptSchema = generationAttemptSchema
      * every other attempt (and never written for them), so a database without the column keeps working for them.
      */
     soundShotId: nullableId.optional(),
+    /** Music (migration 0075, docs/music.md): an attempt that is music made for one scene. Absent on every other. */
+    musicSceneId: nullableId.optional(),
   })
   .refine(
     (a) => {
-      const subjects = [a.characterId, a.locationId, a.dialogueLineId ?? null, a.soundShotId ?? null].filter(
+      const subjects = [
+        a.characterId,
+        a.locationId,
+        a.dialogueLineId ?? null,
+        a.soundShotId ?? null,
+        a.musicSceneId ?? null,
+      ].filter(
         (x) => x !== null,
       ).length;
       return a.projectCover ? subjects === 0 : subjects === 1;
     },
     {
       message:
-        "a subject attempt names exactly one Character, Location, dialogue line or Shot sound, or is the project's cover art",
+        "a subject attempt names exactly one Character, Location, dialogue line, Shot sound or scene music, or is the project's cover art",
     },
   );
 export type SubjectImageAttempt = z.infer<typeof subjectImageAttemptSchema>;

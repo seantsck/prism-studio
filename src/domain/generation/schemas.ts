@@ -75,6 +75,8 @@ export const GENERATION_PURPOSES = [
    * Audio whose subject is the Shot's SOUND, never the Shot itself: never a Shot output, never its approval.
    */
   "shot_sound",
+  /** A scene's music (docs/music.md, migration 0075): an instrumental underscore made for the scene from a mood. */
+  "scene_music",
 ] as const;
 export type GenerationPurpose = (typeof GENERATION_PURPOSES)[number];
 

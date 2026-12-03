@@ -1,3 +1,4 @@
+import { musicFadeGain } from "@/domain/edit/music";
 import {
   clampTimeline,
   dissolveMix,
@@ -72,7 +73,7 @@ export interface PlaybackSnapshot {
   underSourceMs: number | null;
   videoMuted: boolean;
   /** the placements sounding now, with where in its take each should be */
-  placements: Array<{ key: string; sourceMs: number; audible: boolean; sound?: boolean }>;
+  placements: Array<{ key: string; sourceMs: number; audible: boolean; sound?: boolean; music?: boolean }>;
   failedPictures: ReadonlySet<string>;
   failedTakes: ReadonlySet<string>;
   /** the browser refused to start media (e.g. no user gesture); the clock still runs */
@@ -136,6 +137,7 @@ export class RoughCutController {
         sourceMs: placementSourceMs(p, this.t),
         audible: Boolean(p.audioUrl) && !this.failedTakes.has(p.key),
         ...(p.sound ? { sound: true } : {}),
+        ...(p.music ? { music: true } : {}),
       })),
       failedPictures: this.failedPictures,
       failedTakes: this.failedTakes,
@@ -273,6 +275,9 @@ export class RoughCutController {
         this.audio.set(p.key, entry);
       } else if (force || Math.abs(entry.port.currentTimeMs() - expected) > DRIFT_MS)
         entry.port.seekMs(expected);
+      // music fades out at the end of its run (docs/music.md)
+      if (p.fadeMs && p.volume !== undefined)
+        entry.port.setVolume?.(p.volume * musicFadeGain({ endMs: p.endMs, fadeMs: p.fadeMs }, this.t));
       if (this.playing && !entry.started) {
         entry.started = true;
         const key = p.key;

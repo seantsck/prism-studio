@@ -129,6 +129,16 @@ export interface EditSound {
   assetId: string;
 }
 
+/**
+ * Music (migration 0075, docs/music.md): the music pinned under a scene of the edit. It plays from the start of each
+ * run of that scene's items, cut at the run's end (faded out), below the lines and the shots' sounds.
+ */
+export interface EditMusic {
+  sceneId: string;
+  attemptId: string;
+  assetId: string;
+}
+
 export interface EditItem {
   id: string;
   shotId: string;
@@ -161,6 +171,8 @@ export interface EpisodeEdit {
   items: EditItem[];
   /** 5B-V3: opening / closing title cards (absent = none). */
   titles?: EditTitleCard[];
+  /** Music under the scenes (absent / empty = none), at most one per scene. */
+  music?: EditMusic[];
 }
 
 /** Phase 2I.1 invariants that a later phase may relax (each names exactly one check below). */

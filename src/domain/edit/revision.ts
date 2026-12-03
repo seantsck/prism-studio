@@ -1,5 +1,5 @@
 import { fingerprint } from "@/domain/hash";
-import type { EditItem, EditTitleCard, EpisodeEdit } from "./model";
+import type { EditItem, EditMusic, EditTitleCard, EpisodeEdit } from "./model";
 
 /**
  * Phase 5B-V3: the editorial STATE of an edit, as a saved revision freezes it and as its fingerprint identifies it:
@@ -11,10 +11,12 @@ export interface EditState {
   editRate: EpisodeEdit["editRate"];
   items: EditItem[];
   titles: EditTitleCard[];
+  /** 0075: only when there is some, so an edit with no music fingerprints exactly as before music existed */
+  music?: EditMusic[];
 }
 
 /** The state in one canonical shape: every optional field present (null) so absent and null fingerprint alike. */
-export function editState(edit: Pick<EpisodeEdit, "editRate" | "items" | "titles">): EditState {
+export function editState(edit: Pick<EpisodeEdit, "editRate" | "items" | "titles" | "music">): EditState {
   return {
     editRate: { num: edit.editRate.num, den: edit.editRate.den },
     items: edit.items.map((i) => ({
@@ -32,9 +34,17 @@ export function editState(edit: Pick<EpisodeEdit, "editRate" | "items" | "titles
     titles: [...(edit.titles ?? [])]
       .sort((a, b) => (a.placement < b.placement ? -1 : a.placement > b.placement ? 1 : 0))
       .map((t) => ({ ...t })),
+    ...(edit.music?.length
+      ? {
+          music: [...edit.music]
+            .sort((a, b) => (a.sceneId < b.sceneId ? -1 : a.sceneId > b.sceneId ? 1 : 0))
+            .map((m) => ({ sceneId: m.sceneId, attemptId: m.attemptId, assetId: m.assetId })),
+        }
+      : {}),
   };
 }
 
 /** Equal fingerprints = the same edit (same order, media, trims, holds, audio, transitions, titles). */
-export const editStateFingerprint = (edit: Pick<EpisodeEdit, "editRate" | "items" | "titles">): string =>
-  fingerprint(editState(edit));
+export const editStateFingerprint = (
+  edit: Pick<EpisodeEdit, "editRate" | "items" | "titles" | "music">,
+): string => fingerprint(editState(edit));

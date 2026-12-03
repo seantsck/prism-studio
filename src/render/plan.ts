@@ -39,14 +39,19 @@ export interface PictureSource {
 
 /** One sound inside a piece: `durationMs` of `assetId` from `sourceStartMs`, starting `offsetMs` after the piece start. */
 export interface AudioSource {
-  /** `sound`: a Shot's sound (docs/sound.md), mixed at SOUND_VOLUME below the lines */
-  kind: "clip" | "take" | "sound";
+  /** `sound`: a Shot's sound (docs/sound.md), mixed at SOUND_VOLUME below the lines; `music`: a scene's music */
+  kind: "clip" | "take" | "sound" | "music";
   assetId: string;
   checksum: string | null;
   sourceStartMs: number;
   offsetMs: number;
   durationMs: number;
   itemId: string;
+  /**
+   * Music (docs/music.md): the run ends `endAfterMs` after this fragment starts, fading out over the last `fadeMs`
+   * (relative, so a piece's identity never depends on where it sits in the episode).
+   */
+  fadeOut?: { endAfterMs: number; fadeMs: number };
 }
 
 interface PieceBase {
@@ -170,6 +175,7 @@ export function buildRenderPlan(
       startMs: number;
       endMs: number;
       sourceAtStartMs: number;
+      fadeMs?: number;
     }
   > = [];
   for (const seg of manifest.segments) {
@@ -212,6 +218,19 @@ export function buildRenderPlan(
       startMs: s.startMs,
       endMs: s.startMs + s.durationMs,
       sourceAtStartMs: 0,
+    });
+  }
+  for (const m of manifest.audio.music ?? []) {
+    if (!m.assetId) continue; // music whose file is missing is silence
+    sounds.push({
+      kind: "music",
+      assetId: m.assetId,
+      checksum: null,
+      itemId: "",
+      startMs: m.startMs,
+      endMs: m.startMs + m.durationMs,
+      sourceAtStartMs: 0,
+      fadeMs: m.fadeMs,
     });
   }
   const hasAudio = sounds.length > 0;
@@ -285,6 +304,10 @@ export function buildRenderPlan(
         sourceStartMs: Math.round((s.sourceAtStartMs + (from - s.startMs)) * 1000) / 1000,
         offsetMs: Math.round((from - a) * 1000) / 1000,
         durationMs: Math.round((to - from) * 1000) / 1000,
+        // a fade only where this fragment reaches into it
+        ...(s.fadeMs && to > s.endMs - s.fadeMs
+          ? { fadeOut: { endAfterMs: Math.round((s.endMs - from) * 1000) / 1000, fadeMs: s.fadeMs } }
+          : {}),
       });
     }
     if (audio.length > MAX_AUDIO_SOURCES_PER_PIECE)

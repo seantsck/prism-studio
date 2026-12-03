@@ -28,6 +28,11 @@ import {
   ELEVENLABS_MODEL_ID,
   ELEVENLABS_OUTPUT_FORMAT,
   ELEVENLABS_PRICING_VERSION,
+  ELEVENLABS_MUSIC_MAX_MS,
+  ELEVENLABS_MUSIC_MIN_MS,
+  ELEVENLABS_MUSIC_PRICING_VERSION,
+  ELEVENLABS_MUSIC_TEXT_MAX,
+  elevenLabsMusicUsdPerMin,
   ELEVENLABS_SOUND_MAX_S,
   ELEVENLABS_SOUND_MIN_S,
   ELEVENLABS_SOUND_PRICING_VERSION,
@@ -55,6 +60,8 @@ import { ElevenLabsTransportError, type ElevenLabsTransport } from "./transport"
  *    idempotency key exists, so an ambiguous call is never re-sent (the worker's resubmission guard).
  */
 const CALL_TIMEOUT_MS = 90_000;
+/** composing music takes longer than speaking a line */
+const MUSIC_TIMEOUT_MS = 240_000;
 const chars = (s: string) => [...s].length;
 
 interface HeldOutput {
@@ -194,7 +201,9 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
               ? "POST /v1/voices/add"
               : op === "shot_sound"
                 ? "POST /v1/sound-generation"
-                : "POST /v1/text-to-speech/{voice_id}",
+                : op === "scene_music"
+                  ? "POST /v1/music"
+                  : "POST /v1/text-to-speech/{voice_id}",
       fields: {
         operation: op ?? null,
         model:
@@ -242,11 +251,31 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
       const sec = (request.durationMs ?? 0) / 1000;
       if (!(sec >= ELEVENLABS_SOUND_MIN_S && sec <= ELEVENLABS_SOUND_MAX_S))
         errors.push(`A sound is ${ELEVENLABS_SOUND_MIN_S} to ${ELEVENLABS_SOUND_MAX_S} seconds long.`);
-    } else errors.push("ElevenLabs is used only for voices and sound.");
+    } else if (request.purpose === "scene_music") {
+      const n = chars(request.prompt.positive.trim());
+      if (n === 0) errors.push("Describe the music for this scene.");
+      if (n > ELEVENLABS_MUSIC_TEXT_MAX)
+        errors.push(`A music description can be at most ${ELEVENLABS_MUSIC_TEXT_MAX} characters.`);
+      const ms = request.durationMs ?? 0;
+      if (!(ms >= ELEVENLABS_MUSIC_MIN_MS && ms <= ELEVENLABS_MUSIC_MAX_MS))
+        errors.push(
+          `Music is ${ELEVENLABS_MUSIC_MIN_MS / 1000} seconds to ${ELEVENLABS_MUSIC_MAX_MS / 60_000} minutes long.`,
+        );
+    } else errors.push("ElevenLabs is used only for voices, sound and music.");
     return { ok: errors.length === 0, errors };
   }
 
   estimateCost(request: GenerationRequest): CostEstimate {
+    if (request.purpose === "scene_music") {
+      const perMin = elevenLabsMusicUsdPerMin(this.env);
+      const sec = Math.max(0, (request.durationMs ?? 0) / 1000);
+      return {
+        amount: Math.ceil((sec / 60) * perMin * 10_000) / 10_000,
+        currency: "USD",
+        basis: `ElevenLabs music: ${sec} s at $${perMin} per minute (${ELEVENLABS_MUSIC_PRICING_VERSION})`,
+        units: sec,
+      };
+    }
     if (request.purpose === "shot_sound") {
       const perMin = this.soundUsdPerMin();
       const sec = Math.max(0, (request.durationMs ?? 0) / 1000);
@@ -315,7 +344,22 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
       startedAt,
     };
     try {
-      if (request.purpose === "shot_sound") {
+      if (request.purpose === "scene_music") {
+        const r = await transport.music({
+          ...call,
+          timeoutMs: MUSIC_TIMEOUT_MS,
+          prompt: request.prompt.positive.trim(),
+          lengthMs: request.durationMs ?? 0,
+          outputFormat: ELEVENLABS_OUTPUT_FORMAT,
+        });
+        held.outputs.push({
+          bytes: r.bytes,
+          mime: audioMime(r.contentType),
+          durationMs: request.durationMs,
+          facts: {},
+        });
+        held.requestId = r.requestId;
+      } else if (request.purpose === "shot_sound") {
         const r = await transport.sound({
           ...call,
           text: request.prompt.positive.trim(),
@@ -469,7 +513,9 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
           ? "voice"
           : request.purpose === "shot_sound"
             ? "sound"
-            : "line";
+            : request.purpose === "scene_music"
+              ? "music"
+              : "line";
     const outputs: ProviderOutput[] = held.outputs.map((o, i) => ({
       role: i === 0 ? "primary" : "variant",
       position: i,
@@ -504,7 +550,11 @@ export class ElevenLabsProvider implements GenerationProviderAdapter {
         settings: { operation: request.purpose ?? null, outputFormat: ELEVENLABS_OUTPUT_FORMAT },
         metadata: {
           pricingVersion:
-            request.purpose === "shot_sound" ? ELEVENLABS_SOUND_PRICING_VERSION : ELEVENLABS_PRICING_VERSION,
+            request.purpose === "shot_sound"
+              ? ELEVENLABS_SOUND_PRICING_VERSION
+              : request.purpose === "scene_music"
+                ? ELEVENLABS_MUSIC_PRICING_VERSION
+                : ELEVENLABS_PRICING_VERSION,
           characterCost: held.characterCost,
         },
       },
@@ -577,7 +627,7 @@ export function mapElevenLabsError(err: unknown): GenerationProviderError {
     return new GenerationProviderError(
       "auth",
       `elevenlabs_http_${s}`,
-      `ElevenLabs refused the key, or the key lacks a permission (Text to Speech, Voices, Voice Generation, Sound Effects). ${ps ? `${ps}: ` : ""}${err.message}`.slice(
+      `ElevenLabs refused the key, or the key lacks a permission (Text to Speech, Voices, Voice Generation, Sound Effects, Music). ${ps ? `${ps}: ` : ""}${err.message}`.slice(
         0,
         300,
       ),

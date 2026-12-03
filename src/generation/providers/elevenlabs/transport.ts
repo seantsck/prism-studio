@@ -43,6 +43,10 @@ export interface ElevenLabsTransport {
   keep(
     call: CallOptions & { name: string; description: string; generatedVoiceId: string },
   ): Promise<{ voiceId: string }>;
+  /** Music (docs/music.md): an instrumental piece from a mood, exactly as long as asked. */
+  music(
+    call: CallOptions & { prompt: string; lengthMs: number; outputFormat: string },
+  ): Promise<ElevenLabsAudio>;
   /** Sound effects (docs/sound.md): a sound made from a description, exactly as long as asked. */
   sound(
     call: CallOptions & {

@@ -78,7 +78,11 @@ export const COLLECTIONS: Record<CollectionName, CollectionSpec> = {
   }),
   props: spec("props", propSchema),
   episodes: spec("episodes", episodeSchema, { optional: ["targetMinutes"] }),
-  scenes: spec("scenes", sceneSchema, { virtual: ["scriptRange", "characterIds", "propIds"] }),
+  scenes: spec("scenes", sceneSchema, {
+    virtual: ["scriptRange", "characterIds", "propIds"],
+    // 0075: written only when set (a scene built without them keeps what is stored)
+    optional: ["musicAttemptId", "musicSilent"],
+  }),
   shots: spec("shots", shotSchema, { virtual: ["*"] }),
   dialogueLines: spec("dialogue_lines", dialogueLineSchema),
   actionBlocks: spec("action_blocks", actionBlockSchema),

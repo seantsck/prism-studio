@@ -1,6 +1,7 @@
 "use server";
 
 import { currentMediaChanges, isStoryOrder, storyOrderIds } from "@/domain/edit/sequence";
+import { currentMusicOf, sameMusic } from "./episode-music";
 import { currentSoundsOf, soundOps } from "./episode-sounds";
 import { revalidatePath } from "next/cache";
 import {
@@ -106,6 +107,25 @@ async function createEpisodeEdit_impl(form: FormData): Promise<ActionResult> {
       return { ok: true, message: ALREADY_CREATED_MESSAGE };
     }
     throw new UserFacingError(err.message);
+  }
+  // each scene's current music goes under it too (none before migration 0075, or for silent scenes)
+  const music = await currentMusicOf(data, episodeId);
+  if (music.length) {
+    const created = await edits.getForEpisode(data.project.id, episodeId);
+    if (created)
+      try {
+        await edits.apply({
+          editId: created.id,
+          projectId: data.project.id,
+          expectedRevision: created.revision,
+          ops: [{ op: "set_music", music }],
+          userId: (await getRepo()).currentUserId(),
+          now: now(),
+        });
+      } catch (err) {
+        // the edit stands without music; "Put each scene's music under it" can add it
+        if (!(err instanceof EpisodeEditError)) throw err;
+      }
   }
   refresh(slug);
   return { ok: true, message: `Edit created: ${proposal.items.length} Shots, revision 0.` };
@@ -539,7 +559,9 @@ export async function useCurrentShotMedia(form: FormData): Promise<ActionResult>
           const changes = currentMediaChanges(data, edit, await loadEditMediaFacts(data, edit.episodeId));
           // and each Shot's current sound (docs/sound.md)
           const sounds = soundOps(edit, await currentSoundsOf(data));
-          if (changes.length === 0 && sounds.length === 0)
+          const music = await currentMusicOf(data, edit.episodeId);
+          const musicOp = sameMusic(edit, music) ? [] : [{ op: "set_music" as const, music }];
+          if (changes.length === 0 && sounds.length === 0 && musicOp.length === 0)
             throw new UserFacingError("Every item already uses its Shot's current media.");
           return [
             ...changes.map((c) =>
@@ -552,9 +574,10 @@ export async function useCurrentShotMedia(form: FormData): Promise<ActionResult>
                 : { op: "set_visual" as const, itemId: c.itemId, visual: c.visual },
             ),
             ...sounds,
+            ...musicOp,
           ];
         },
-        "Current Shot Clips, frames and sounds pinned.",
+        "Current Shot Clips, frames, sounds and music pinned.",
       ),
     { name: "useCurrentShotMedia" },
   );
@@ -577,6 +600,23 @@ export async function useCurrentSounds(form: FormData): Promise<ActionResult> {
         "Each shot's sound is under its clip.",
       ),
     { name: "useCurrentSounds" },
+  );
+}
+
+/** Music (docs/music.md): ONE revision that puts each scene's current music under it (or takes it away). */
+export async function useCurrentMusic(form: FormData): Promise<ActionResult> {
+  return runAction(
+    () =>
+      mutate(
+        form,
+        async ({ data, edit }) => {
+          const music = await currentMusicOf(data, edit.episodeId);
+          if (sameMusic(edit, music)) throw new UserFacingError("Every scene already has its current music.");
+          return [{ op: "set_music", music }];
+        },
+        "Each scene's music is under it.",
+      ),
+    { name: "useCurrentMusic" },
   );
 }
 
