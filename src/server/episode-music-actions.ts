@@ -22,7 +22,7 @@ const refresh = (slug: string) => revalidatePath(`/projects/${slug}`, "layout");
 const NEEDS_0075 = "Music needs a one-time database update (migration 0075) that has not been applied yet.";
 const NEEDS_0076 =
   "The episode's music style needs a one-time database update (migration 0076) that has not been applied yet.";
-export const MUSIC_STYLE_MAX = 300;
+const MUSIC_STYLE_MAX = 300;
 const LATER = new Set(["project_busy", "throttled"]);
 
 export interface MusicQuote {
