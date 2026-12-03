@@ -7,7 +7,7 @@ import { spokenText } from "./voices";
 /**
  * CLIPS FOR EVERY SHOT (docs/film-every-shot.md): how long each Shot's clip is.
  *
- *   1. a length the creator set on the Shot is kept, when the engine can make it;
+ *   1. a length set on the Shot is kept (rounded UP to a length the engine makes; longer than it makes: rule 2);
  *   2. otherwise the Shot is as long as what is said in it (the Shot's own timing rule: lead-in, each line's recorded
  *      take, the gaps between lines, the tail), rounded UP to a length the engine can make;
  *   3. a line not recorded yet is estimated from its words (said plainly: record the voices first for exact lengths);
@@ -87,8 +87,12 @@ export function clipLengthFor(
 ): ClipLength | null {
   const lengths = lengthsOf(v);
   if (lengths.length === 0) return null;
-  if (shot.targetDurationMs != null && lengths.includes(shot.targetDurationMs))
-    return { ms: shot.targetDurationMs, source: "set", tooLong: false };
+  // a length set on the Shot (by hand, from the story, or by an earlier clip): kept, or the nearest longer length the
+  // engine makes (never shorter: what the Shot was set to hold is never cut)
+  if (shot.targetDurationMs != null && shot.targetDurationMs > 0) {
+    const set = lengths.find((ms) => ms >= shot.targetDurationMs!);
+    if (set !== undefined) return { ms: set, source: "set", tooLong: false };
+  }
   const need = spoken ? Math.max(spoken.ms, MIN_SPOKEN_MS) : SILENT_MS;
   // whole seconds read best; a half second only where the engine makes no whole second that fits
   const fits = lengths.filter((ms) => ms >= need);

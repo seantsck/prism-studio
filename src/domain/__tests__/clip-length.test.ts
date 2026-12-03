@@ -63,15 +63,15 @@ describe("clip length", () => {
       source: "silent",
       tooLong: false,
     });
-    // a length the creator set is kept when the engine makes it, else worked out again
+    // a length set on the shot is kept, rounded UP to one the engine makes (never cut shorter)
     expect(clipLengthFor(shot(7000), { ms: 2000, source: "voices" }, turbo)).toEqual({
       ms: 7000,
       source: "set",
       tooLong: false,
     });
     expect(clipLengthFor(shot(7000), { ms: 2000, source: "voices" }, veo)).toMatchObject({
-      ms: 4000,
-      source: "voices",
+      ms: 8000,
+      source: "set",
     });
     // more is said than the longest clip: the longest, flagged
     expect(clipLengthFor(shot(null), { ms: 12_400, source: "voices" }, turbo)).toEqual({

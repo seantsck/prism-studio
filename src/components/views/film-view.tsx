@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { ClipsPanel } from "@/components/shots/clips-panel";
+import { StoryLengthsPanel } from "@/components/shots/story-lengths-panel";
 import { PageHeader, Panel } from "@/components/ui";
 import type { Episode, ProjectData } from "@/domain/schemas";
 import { autoUseShotClips, episodeClipsStateOrNull } from "@/server/episode-clips";
 import { autoUseVoices } from "@/server/episode-voices";
+import { storyLengthsStateOrNull } from "@/server/story-lengths";
 
 /** FILM (docs/film-every-shot.md): approve the shots of an episode, then film each shot's picture as its clip. */
 export async function FilmView({ data: loaded, episode }: { data: ProjectData; episode: Episode }) {
@@ -12,6 +14,7 @@ export async function FilmView({ data: loaded, episode }: { data: ProjectData; e
   const slug = data.project.slug;
   const shots = data.shots.filter((s) => s.episodeId === episode.id);
   const clips = shots.length ? await episodeClipsStateOrNull(data, episode) : null;
+  const lengths = shots.length ? storyLengthsStateOrNull(data, episode) : null;
   const all = clips ? clips.scenes.flatMap((s) => s.shots) : [];
   const filmed = all.filter((s) => s.clip && !s.clip.outOfDate).length;
   return (
@@ -41,11 +44,20 @@ export async function FilmView({ data: loaded, episode }: { data: ProjectData; e
             </p>
           </Panel>
         ) : (
-          <Panel title="Clips for every shot">
-            <div id="clips" className="scroll-mt-4">
-              <ClipsPanel slug={slug} episodeId={episode.id} episodeSlug={episode.slug} {...clips} />
-            </div>
-          </Panel>
+          <>
+            {lengths ? (
+              <Panel title="Shot lengths from the story">
+                <div id="lengths" className="scroll-mt-4">
+                  <StoryLengthsPanel slug={slug} episodeId={episode.id} {...lengths} />
+                </div>
+              </Panel>
+            ) : null}
+            <Panel title="Clips for every shot">
+              <div id="clips" className="scroll-mt-4">
+                <ClipsPanel slug={slug} episodeId={episode.id} episodeSlug={episode.slug} {...clips} />
+              </div>
+            </Panel>
+          </>
         )}
       </div>
     </div>
