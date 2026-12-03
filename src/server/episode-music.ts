@@ -102,7 +102,7 @@ export async function episodeMusicState(data: ProjectData, episode: Episode): Pr
     const current = musicOfScene(scene, views, by);
     const newest = mine[0] ?? null;
     const length = sceneLengthFor(data, scene.id);
-    const fallback = musicDescriptionFor(scene);
+    const fallback = musicDescriptionFor(scene, data);
     const fromScene = current ? (current.view.attempt.musicSceneId ?? null) : null;
     return {
       id: scene.id,

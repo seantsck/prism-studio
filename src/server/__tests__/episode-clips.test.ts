@@ -96,7 +96,7 @@ import {
   type MusicQuote,
 } from "../episode-music-actions";
 import { episodeMusicState } from "../episode-music";
-import { sceneLengthFor } from "@/domain/music";
+import { musicDescriptionFor, sceneLengthFor } from "@/domain/music";
 import { buildRenderManifest } from "@/domain/edit/render-manifest";
 import { editStateFingerprint } from "@/domain/edit/revision";
 import { soundDescriptionFor, soundLengthFor } from "@/domain/sound";
@@ -839,6 +839,50 @@ describe("music for each scene", () => {
     ).toMatchObject({
       ok: false,
     });
+  });
+
+  it("writes a scene's music from its summary, else its place and what happens in it; never a spoken line", async () => {
+    const data = await load();
+    const scene = data.scenes.find((sc) => data.shots.some((x) => x.sceneId === sc.id))!;
+    const bare = { ...scene, summary: "", emotionEntering: "", emotionLeaving: "" };
+    const lines = data.dialogueLines.filter((l) => l.sceneId === scene.id).map((l) => l.originalText.trim());
+    // a shot whose beat is a spoken line contributes nothing; one with real action does
+    const withAction = {
+      ...data,
+      shots: data.shots.map((x, i) =>
+        x.sceneId !== scene.id
+          ? x
+          : {
+              ...x,
+              storyBeat: "",
+              action: {
+                ...x.action,
+                beats: [
+                  {
+                    id: `b${i}`,
+                    order: 0,
+                    atMs: 0,
+                    description: i % 2 ? (lines[0] ?? "x") : "The gym doors swing open",
+                  },
+                ],
+              },
+            },
+      ),
+    };
+    const words = musicDescriptionFor(bare, withAction);
+    expect(words).toContain(scene.slugline.trim());
+    expect(words).toContain("The gym doors swing open.");
+    for (const line of lines.filter((l) => l.length > 3)) expect(words).not.toContain(line);
+    expect(words).toMatch(/No vocals\.$/);
+    // a summary and a mood, when written, are used instead
+    expect(
+      musicDescriptionFor(
+        { ...bare, summary: "Yumeko trains alone.", emotionEntering: "calm", emotionLeaving: "resolve" },
+        data,
+      ),
+    ).toBe(
+      "Instrumental anime underscore for this scene: Yumeko trains alone. The mood moves from calm to resolve. Subtle and low, made to sit under dialogue. No vocals.",
+    );
   });
 
   it("the edit pins each scene's current music; the manifest plays it over each run of the scene, fading out", async () => {

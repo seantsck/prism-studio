@@ -80,7 +80,7 @@ async function planOf(form: FormData, data: ProjectData) {
     }
     const views = by.get(id) ?? [];
     if (views.some((v) => v.attempt.status === "queued" || v.attempt.status === "running")) continue;
-    const text = texts[id] || (views[0]?.attempt.prompt ?? "").trim() || musicDescriptionFor(scene);
+    const text = texts[id] || (views[0]?.attempt.prompt ?? "").trim() || musicDescriptionFor(scene, data);
     const work: MusicWork = { sceneId: id, text, durationMs: sceneLengthFor(data, id).ms };
     const priced = prepareMusic({ data, work, registry, userId: null, idempotencyKey: "price-only", config });
     if (!priced.ok) skipped.push({ id, why: priced.reasons[0] ?? "it cannot be made" });
