@@ -36,7 +36,7 @@ Stored as `voice_profiles.scene_id` (migration 0073): null is the Character's ow
 puts an older kept voice back over one the creator copied. A voice an extra had before 0073 (no scene) is not used for
 its numbered speakers: each gets its own.
 
-Voices have their own page (sidebar: Voices) and are step 6 of "Get ready to film". The Shots page links to it.
+Voices have their own page (sidebar step 5 · Voices) and are step 6 of "Next step". The Shots page links to it.
 
 ## How it is built
 

@@ -428,7 +428,7 @@ export function projectAreas(data: ProjectData): AreaCard[] {
   const bare = data.locations.find((l) => !pictured.includes(l));
   const world: AreaCard = {
     id: "world",
-    title: "World",
+    title: "Places",
     summary:
       data.locations.length === 0
         ? "No places yet"
@@ -455,7 +455,7 @@ export function projectAreas(data: ProjectData): AreaCard[] {
     next: shotsNext,
     waiting:
       !shotsNext && data.shots.length > 0 && blocked > 0
-        ? `${blocked} shot${blocked === 1 ? "" : "s"} waiting on Cast or World`
+        ? `${blocked} shot${blocked === 1 ? "" : "s"} waiting on Cast or Places`
         : null,
     href: `${base}/storyboard`,
   };

@@ -1,0 +1,53 @@
+import Link from "next/link";
+import { ClipsPanel } from "@/components/shots/clips-panel";
+import { PageHeader, Panel } from "@/components/ui";
+import type { Episode, ProjectData } from "@/domain/schemas";
+import { autoUseShotClips, episodeClipsStateOrNull } from "@/server/episode-clips";
+import { autoUseVoices } from "@/server/episode-voices";
+
+/** FILM (docs/film-every-shot.md): approve the shots of an episode, then film each shot's picture as its clip. */
+export async function FilmView({ data: loaded, episode }: { data: ProjectData; episode: Episode }) {
+  // a finished recording becomes its line's chosen take, and a finished clip its shot's clip, before the page is drawn
+  const data = await autoUseShotClips(await autoUseVoices(loaded), episode.id);
+  const slug = data.project.slug;
+  const shots = data.shots.filter((s) => s.episodeId === episode.id);
+  const clips = shots.length ? await episodeClipsStateOrNull(data, episode) : null;
+  const all = clips ? clips.scenes.flatMap((s) => s.shots) : [];
+  const filmed = all.filter((s) => s.clip && !s.clip.outOfDate).length;
+  return (
+    <div>
+      <PageHeader
+        title={`Film — ${episode.title}`}
+        subtitle={clips ? `${filmed} of ${all.length} shots filmed` : undefined}
+      />
+      <div className="space-y-6 p-6">
+        {shots.length === 0 ? (
+          <Panel title="Clips for every shot">
+            <p className="text-[12.5px] text-muted" data-testid="film-no-shots">
+              This episode has no shots yet. Plan them first in{" "}
+              <Link
+                className="text-accent hover:underline"
+                href={`/projects/${slug}/shots?ep=${episode.slug}`}
+              >
+                Shots &amp; pictures
+              </Link>
+              .
+            </p>
+          </Panel>
+        ) : !clips ? (
+          <Panel title="Clips for every shot">
+            <p className="text-[12.5px] text-warn" data-testid="film-unavailable">
+              Clips could not be shown right now. Reload the page to try again.
+            </p>
+          </Panel>
+        ) : (
+          <Panel title="Clips for every shot">
+            <div id="clips" className="scroll-mt-4">
+              <ClipsPanel slug={slug} episodeId={episode.id} episodeSlug={episode.slug} {...clips} />
+            </div>
+          </Panel>
+        )}
+      </div>
+    </div>
+  );
+}

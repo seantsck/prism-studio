@@ -196,15 +196,40 @@ test("A: the Studio is in the navigation, opens on the first Character and offer
   page,
 }) => {
   await page.goto(P);
-  // the navigation is Home, the four areas (Story, Cast, World, Shots), then the specialist pages under More tools
+  // the navigation is Home, Next step, the seven numbered steps in the order an episode is made, then the
+  // specialist pages (Import Story and the Reference Studio among them) under More tools
   const nav = page.getByRole("navigation");
   await expect(nav.getByRole("link").first()).toHaveText("Home");
-  for (const area of ["Story", "Cast", "World", "Shots"])
-    await expect(nav.getByText(area, { exact: true })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Import Story" })).toBeVisible();
+  await expect(nav.getByRole("link").nth(1)).toHaveText("Next step");
+  const steps = ["1 · Story", "2 · Cast", "3 · Places", "4 · Shots", "5 · Voices", "6 · Film", "7 · Watch"];
+  for (const area of steps) await expect(nav.getByText(area, { exact: true })).toBeVisible();
+  // in that order: Voices before the Storyboard
+  const order = await nav
+    .locator("a, div")
+    .evaluateAll((els) =>
+      els.map((e) => (e.children.length ? "" : (e.textContent ?? "").trim())).filter(Boolean),
+    );
+  expect(steps.map((x) => order.indexOf(x))).toEqual(
+    [...steps.map((x) => order.indexOf(x))].sort((a, b) => a - b),
+  );
+  expect(order.indexOf("Voices")).toBeLessThan(order.indexOf("Storyboard"));
+  // 4 · Shots and 6 · Film open the first episode's shots and its clips; the Shots page points to Film
+  await nav.getByRole("link", { name: "Shots & pictures" }).click();
+  await expect(page.getByRole("heading", { name: /^Shots — / })).toBeVisible();
+  await expect(page.getByTestId("shots-film-link")).toBeVisible();
+  await nav.getByRole("link", { name: "Clips", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /^Film — / })).toBeVisible();
+  await expect(page.locator("#clips")).toBeVisible();
+  // Next step: seven steps, the last one the clips
+  await nav.getByRole("link", { name: "Next step" }).click();
+  await expect(page.getByTestId("prep-step")).toHaveCount(7);
+  await expect(page.getByTestId("prep-step").nth(6)).toContainText("Clips");
+  await page.goto(P);
+  await expect(nav.getByRole("link", { name: "Import Story" })).toBeHidden();
   await expect(nav.getByRole("link", { name: "Shot QA" })).toBeHidden();
   await nav.getByText("More tools").click();
   await expect(nav.getByRole("link", { name: "Shot QA" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Import Story" })).toBeVisible();
   await page.getByRole("link", { name: "Reference Studio", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${STUDIO}$`));
   await expect(page.getByRole("heading", { name: "Reference Studio" })).toBeVisible();
@@ -3113,7 +3138,7 @@ test("ZY: every new episode draft is accepted together in one click, after a con
     "/projects/night-counter/prepare?ep=ep-1",
   );
   await page.goto("/projects/night-counter/story");
-  await expect(page.getByTestId("story-episode-note")).toContainText("Get ready to film");
+  await expect(page.getByTestId("story-episode-note")).toContainText("Next step");
 });
 
 test("ZZ: an episode is got ready to film: its places become locations and its speakers characters, in one free click", async ({

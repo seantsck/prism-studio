@@ -137,7 +137,7 @@ describe("Home's four areas", () => {
     expect(shots!.summary).toBe(`${data.shots.length} shots · 0 frames`);
     // nothing in Shots can be done yet: it says what it is waiting on, and nothing is locked
     expect(shots!.next).toBeNull();
-    expect(shots!.waiting).toMatch(/waiting on Cast or World/);
+    expect(shots!.waiting).toMatch(/waiting on Cast or Places/);
   });
 
   it("an empty project starts anywhere", () => {
