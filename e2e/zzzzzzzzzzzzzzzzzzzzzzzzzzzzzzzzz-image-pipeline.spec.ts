@@ -1390,6 +1390,8 @@ test("S — Render Episode: saved revision → segmented render → Final MP4 �
     .toBe(true);
   await changed(() => page.getByTestId("use-current-media").click());
   await expect(item(otherCode).first().getByTestId("sequence-line")).toContainText("Production Frame");
+  // the facts and every render sit under "Details" below the one button
+  await page.getByTestId("render-details").locator("summary").click();
   for (let i = 0; i < 40; i++) {
     const missing = (await page.getByTestId("render-fact-missing").innerText()).trim();
     if (missing === "None") break;
@@ -1403,9 +1405,7 @@ test("S — Render Episode: saved revision → segmented render → Final MP4 �
 
   // ── save the current revision; the render facts ──
   if ((await page.getByTestId("edit-saved-state").getAttribute("data-saved-as")) === "") {
-    await expect(page.getByTestId("render-blocked")).toHaveText(
-      "Save this Edit revision before rendering it.",
-    );
+    await expect(page.getByTestId("render-fact-revision")).toContainText("Saved when you make the video");
     await page.getByTestId("revision-label").fill("For the final render");
     await page.getByTestId("save-revision").click();
     await expect(page.getByTestId("edit-saved-state")).toHaveAttribute("data-saved-as", /^\d+$/, {
@@ -1507,7 +1507,8 @@ test("S — Render Episode: saved revision → segmented render → Final MP4 �
   await expect(renderRow(1).getByTestId("render-revision")).toHaveText(
     `Rendered from Edit revision #${savedA}`,
   );
-  await expect(page.getByTestId("render-episode")).toBeDisabled(); // unsaved changes
+  // unsaved changes: the one button saves them first ("Make the episode video" = save + render)
+  await expect(page.getByTestId("render-episode")).toHaveText("Make the video again from this edit");
   await page.getByTestId("revision-label").fill("Shorter opening");
   await page.getByTestId("save-revision").click();
   await expect(page.getByTestId("edit-saved-state")).toHaveAttribute(

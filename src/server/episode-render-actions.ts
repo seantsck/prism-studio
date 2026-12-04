@@ -39,9 +39,23 @@ async function requestEpisodeRender_impl(form: FormData): Promise<ActionResult> 
   if (!episode) throw new UserFacingError("Episode not found.");
   // the render is of a SAVED revision: the exact state, recoverable later
   const state = editStateFingerprint(edit);
-  const saved = [...(await edits.listRevisions(data.project.id, edit.id))]
+  let saved = [...(await edits.listRevisions(data.project.id, edit.id))]
     .reverse()
     .find((r) => r.fingerprint === state);
+  // "Make the episode video": one press saves the edit as it is (a new numbered revision) and renders that
+  if (!saved && str(form, "saveFirst") === "1") {
+    await edits.saveRevision({
+      editId: edit.id,
+      projectId: data.project.id,
+      expectedRevision: edit.revision,
+      label: "Episode video",
+      userId: (await getRepo()).currentUserId(),
+      now: new Date().toISOString(),
+    });
+    saved = [...(await edits.listRevisions(data.project.id, edit.id))]
+      .reverse()
+      .find((r) => r.fingerprint === state);
+  }
   if (!saved) throw new UserFacingError("Save this Edit revision before rendering it.");
 
   const manifest = buildRenderManifest(data, edit);
