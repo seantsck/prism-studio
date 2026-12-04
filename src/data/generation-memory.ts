@@ -1,4 +1,4 @@
-import { WAITING_RUN_AT } from "./generation-waiting";
+import { REFUSED_PAUSE, WAITING_RUN_AT } from "./generation-waiting";
 import { randomUUID } from "node:crypto";
 import { fingerprint } from "@/domain/hash";
 import {
@@ -501,19 +501,42 @@ export class MemoryGenerationService implements GenerationRepository, Generation
     return job;
   }
 
-  /** The Film waiting list: as the Postgres store, each project's oldest waiting jobs into its free slots. */
+  /** The waiting list: as the Postgres store, each project's oldest waiting jobs into its free slots, gently with an
+   * engine that is turning the project's requests away (see PostgresGenerationData.releaseWaiting). */
   private releaseWaiting(now: string, maxActivePerProject: number) {
+    const t = ms(now);
     const jobs = [...this.jobs.values()];
     const waiting = jobs
       .filter((j) => j.waitingForSlot && j.status === "queued")
       .sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
+    const running = (j: GenerationJob) => ACTIVE_STATUSES.includes(j.status) && !j.waitingForSlot;
     const busy = new Map<string, number>();
-    for (const j of jobs)
-      if (ACTIVE_STATUSES.includes(j.status) && !j.waitingForSlot)
-        busy.set(j.projectId, (busy.get(j.projectId) ?? 0) + 1);
+    for (const j of jobs) if (running(j)) busy.set(j.projectId, (busy.get(j.projectId) ?? 0) + 1);
+    const engineOf = (projectId: string, provider: string) => {
+      const mine = jobs.filter((j) => j.projectId === projectId && j.provider === provider);
+      const lastOk = Math.max(
+        -Infinity,
+        ...mine.filter((j) => j.status === "succeeded" && j.completedAt).map((j) => ms(j.completedAt!)),
+      );
+      return {
+        running: mine.filter(running).length,
+        turnedAwayNow: mine.some((j) => running(j) && j.lastErrorCategory === "rate_limit"),
+        slow: mine.some((j) => j.lastErrorCategory === "rate_limit" && ms(j.updatedAt) > t - 15 * 60_000),
+        refusedInARow: mine.filter(
+          (j) =>
+            j.status === "failed" &&
+            j.lastErrorCategory === "rate_limit" &&
+            j.failedAt &&
+            ms(j.failedAt) > t - 2 * 60 * 60_000 &&
+            ms(j.failedAt) > lastOk,
+        ).length,
+      };
+    };
     for (const j of waiting) {
       const n = busy.get(j.projectId) ?? 0;
       if (n >= maxActivePerProject) continue;
+      const e = engineOf(j.projectId, j.provider);
+      if (e.turnedAwayNow || e.refusedInARow >= REFUSED_PAUSE || (e.slow && e.running > 0)) continue;
       j.waitingForSlot = false;
       j.nextRunAt = now;
       j.updatedAt = now;

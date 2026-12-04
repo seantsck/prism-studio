@@ -53,14 +53,38 @@ export function runNews(t: RunTally, now: number, stalledNotifiedAt: string | nu
   return null;
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** what one item of a run is called, and what was done to it, by the run's kind */
+const WORDS: Record<string, { one: string; many: string; done: string; again: string }> = {
+  film: { one: "shot", many: "shots", done: "filmed", again: "Press Film again to retry them." },
+  pictures: { one: "picture", many: "pictures", done: "made", again: "Make them again to retry them." },
+  redo: { one: "picture", many: "pictures", done: "redone", again: "Redo them again to retry them." },
+  voices: { one: "line", many: "lines", done: "recorded", again: "Record them again to retry them." },
+  sound: { one: "sound", many: "sounds", done: "made", again: "Make them again to retry them." },
+  music: {
+    one: "piece of music",
+    many: "pieces of music",
+    done: "composed",
+    again: "Make them again to retry them.",
+  },
+  backgrounds: {
+    one: "background",
+    many: "backgrounds",
+    done: "made",
+    again: "Make them again to retry them.",
+  },
+  looks: { one: "picture", many: "pictures", done: "made", again: "Make them again to retry them." },
+  places: { one: "picture", many: "pictures", done: "made", again: "Make them again to retry them." },
+  cast: { one: "picture", many: "pictures", done: "made", again: "Make them again to retry them." },
+};
 
 /** The words of a message: a short title (push) and a few lines (email). */
 export function runMessage(
   title: string,
   t: RunTally,
   news: Exclude<RunNews, null>,
+  kind = "film",
 ): { subject: string; body: string } {
+  const w = WORDS[kind] ?? WORDS.film!;
   if (news.kind === "stalled")
     return {
       subject: `${title}: nothing has moved for ${news.minutes} minutes`,
@@ -71,6 +95,6 @@ export function runMessage(
     .join(", ");
   return {
     subject: t.failed || t.stopped ? `${title}: done, ${extra}` : `${title}: all done`,
-    body: `${plural(t.done, "shot")} of ${t.total} filmed${extra ? `; ${extra}. Press Film again to retry them.` : "."}`,
+    body: `${t.done} ${t.done === 1 ? w.one : w.many} of ${t.total} ${w.done}${extra ? `; ${extra}. ${w.again}` : "."}`,
   };
 }

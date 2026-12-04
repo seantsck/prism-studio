@@ -4,6 +4,7 @@ import type { MemoryRepository } from "@/data/memory-repository";
 import {
   MemoryRunNotifications,
   PostgresRunNotifications,
+  type RunKind,
   type RunNotificationOwner,
 } from "@/data/run-notifications";
 import { rlsPreamble } from "@/data/postgres-repository";
@@ -54,10 +55,12 @@ export async function siteOrigin(): Promise<string> {
 }
 
 /**
- * Records a Film run to be told about when it is done. Never fails the run itself: a project without migration 0078
+ * Records a run (Film, pictures, …) to be told about when it is done. Never fails the run itself: a project without migration 0078
  * (or any other trouble) only means no message.
  */
 export async function recordRun(args: {
+  /** what the run makes (default: Film's clips) */
+  kind?: RunKind;
   projectId: string;
   title: string;
   path: string;
@@ -71,7 +74,7 @@ export async function recordRun(args: {
     ).createRun({
       projectId: args.projectId,
       userId: user.id,
-      kind: "film",
+      kind: args.kind ?? "film",
       title: args.title,
       link: `${await siteOrigin()}${args.path}`,
       email: user.email,

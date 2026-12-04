@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { CandidateError } from "@/data/candidates-repository";
 import { isOffered } from "@/domain/generation/models/offered";
 import { userPrice } from "@/domain/pricing/user-price";
 import { planStandInSwap } from "@/domain/shot-stand-in";
@@ -13,19 +12,16 @@ import {
   readyPlanIsEmpty,
   readyPlanOfScene,
 } from "@/domain/shot-ready";
-import {
-  CandidateSetBlockedError,
-  planCandidateSet,
-  submitCandidateSet,
-  type CandidateSetPlan,
-} from "@/generation/candidate-set";
-import type { Shot } from "@/domain/schemas";
+import { planCandidateSet, submitCandidateSet, type CandidateSetPlan } from "@/generation/candidate-set";
+import type { ProjectData, Shot } from "@/domain/schemas";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
 import { getCandidateRepo } from "./candidates";
 import { EPISODE_PICTURES_PURPOSE, finishedPictures, pictureTries } from "./episode-frames";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { getRepo, requireProjectFresh } from "./repo";
+import { recordRun } from "./run-notifications";
+import { costOfPlan, sendShotBatch } from "./shot-batch";
 
 /**
  * Pictures for every Shot of an Episode, the write side (see src/server/episode-frames.ts):
@@ -130,15 +126,14 @@ export type EpisodeFramesResult =
       ok: true;
       message: string;
       started: string[];
-      /** not started and not charged: sent again once a slot is free */
+      /** on the server's waiting list: started by the worker as slots free up (not charged before) */
       waiting: string[];
       /** not started, and not tried again: why, by Shot */
       skipped: Array<{ id: string; why: string }>;
+      /** recorded to be told about when it is done (email / push) */
+      told: boolean;
     }
   | Exclude<ActionResult, { ok: true }>;
-
-/** The repository's reasons that mean "not now": the same Shot is simply asked for again a little later. */
-const LATER = new Set(["project_busy", "throttled", "stale_package", "stale_shot"]);
 
 async function makeEpisodeFrames_impl(form: FormData): Promise<EpisodeFramesResult> {
   const slug = str(form, "projectSlug");
@@ -153,78 +148,74 @@ async function makeEpisodeFrames_impl(form: FormData): Promise<EpisodeFramesResu
   const wanted = new Set(str(form, "shotIds").split(",").filter(Boolean));
   if (wanted.size === 0) throw new UserFacingError("Choose which shots to make a picture of.");
 
-  const generation = await getGenerationRepo();
   const candidates = await getCandidateRepo();
-  // read before the project itself: a submission is refused if what a picture is made from changed in between
-  const revision = await generation.projectRevision(slug);
-  if (!revision) throw new UserFacingError("That project no longer exists.");
-  const data = await requireProjectFresh(slug);
-  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  const first = await requireProjectFresh(slug);
+  const episode = first.episodes.find((e) => e.id === str(form, "episodeId"));
   if (!episode) throw new UserFacingError("Choose one of this project's Episodes.");
   const config = getGenerationConfig();
-  const outcomes = await candidates.listOutcomeRecords(data.project.id);
-  const framed = framedShotIds(data);
-  const assets = new Map(data.assets.map((a) => [a.id, a]));
 
   // a Shot that got its picture meanwhile, whose picture is being made, or that has one waiting to be chosen is done
   // with: never drawn twice. Every other one is planned exactly as its own page would plan it.
-  const todo: Array<{ shot: Shot; plan: CandidateSetPlan }> = [];
-  const skipped: Array<{ id: string; why: string }> = [];
-  for (const shot of episodeShots(data, episode.id)) {
-    if (!wanted.has(shot.id) || framed.has(shot.id)) continue;
-    if (pictureTries(data, shot.id).some((a) => a.status === "queued" || a.status === "running")) continue;
-    const done = finishedPictures(data, shot.id, assets);
-    if (done.usable.length > 0 || done.refused?.settle) continue;
-    const plan = planCandidateSet({
-      data,
-      shotId: shot.id,
-      registry,
-      config,
-      selections: [selection],
-      outcomes,
-      purpose: "production_frame",
-    });
-    if (plan.allowed) todo.push({ shot, plan });
-    else
-      skipped.push({
-        id: shot.id,
-        why: `${shot.shotCode}: ${pictureBlockers(data, shot.id)[0] ?? plan.blockers[0] ?? "it cannot be drawn yet"}`,
+  const planFrames = async (data: ProjectData) => {
+    const outcomes = await candidates.listOutcomeRecords(data.project.id);
+    const framed = framedShotIds(data);
+    const assets = new Map(data.assets.map((a) => [a.id, a]));
+    const todo = new Map<string, { shot: Shot; plan: CandidateSetPlan }>();
+    const why = new Map<string, string>();
+    for (const shot of episodeShots(data, episode.id)) {
+      if (!wanted.has(shot.id) || framed.has(shot.id)) continue;
+      if (pictureTries(data, shot.id).some((a) => a.status === "queued" || a.status === "running")) continue;
+      const done = finishedPictures(data, shot.id, assets);
+      if (done.usable.length > 0 || done.refused?.settle) continue;
+      const plan = planCandidateSet({
+        data,
+        shotId: shot.id,
+        registry,
+        config,
+        selections: [selection],
+        outcomes,
+        purpose: "production_frame",
       });
-  }
+      if (plan.allowed) todo.set(shot.id, { shot, plan });
+      else
+        why.set(
+          shot.id,
+          `${shot.shotCode}: ${pictureBlockers(data, shot.id)[0] ?? plan.blockers[0] ?? "it cannot be drawn yet"}`,
+        );
+    }
+    return { todo, why };
+  };
+  const planned = await planFrames(first);
+  const todo = [...planned.todo.values()];
+  const skipped = [...planned.why].map(([id, why]) => ({ id, why }));
 
-  const costOf = (p: CandidateSetPlan) => (p.spend.paidCount > 0 ? (p.spend.totalUsd ?? NaN) : 0);
   if (todo.some((t) => t.plan.spend.paidCount > 0)) {
-    const total = todo.reduce((s, t) => s + costOf(t.plan), 0);
+    const total = todo.reduce((s, t) => s + costOfPlan(t.plan), 0);
     const raw = str(form, "confirmedTotalUsd");
     const confirmed = Number(raw);
     if (!Number.isFinite(total))
       throw new UserFacingError("The price of these pictures could not be worked out. Nothing was started.");
     if (!raw || !Number.isFinite(confirmed) || confirmed + 1e-9 < total) {
       // the price the page shows: each picture's own price, added up
-      const price = todo.reduce((s, t) => s + (userPrice(costOf(t.plan)) ?? 0), 0);
+      const price = todo.reduce((s, t) => s + (userPrice(costOfPlan(t.plan)) ?? 0), 0);
       throw new UserFacingError(
         `The price is now $${price.toFixed(2)}. Reload the page to see it, then confirm again. Nothing was started.`,
       );
     }
   }
 
-  const active = await generation.listActiveProjectJobs(data.project.id);
-  let free = Math.max(0, config.limits.maxActivePerProject - active.length);
-  const started: string[] = [];
-  const waiting: string[] = [];
-  let held = false;
-  for (const t of todo) {
-    if (held || free <= 0) {
-      waiting.push(t.shot.id);
-      continue;
-    }
-    try {
-      const out = await submitCandidateSet({
+  // the free slots start now; the rest wait on the server and start on their own (see shot-batch.ts)
+  const batch = await sendShotBatch({
+    slug,
+    order: todo.map((t) => ({ id: t.shot.id, code: t.shot.shotCode, usd: costOfPlan(t.plan) })),
+    plan: planFrames,
+    submit: async (t, data, projectRevision, waitForSlot) =>
+      submitCandidateSet({
         data,
         shotId: t.shot.id,
         registry,
         config,
-        generation,
+        generation: await getGenerationRepo(),
         candidates,
         selections: [selection],
         // what the engine cannot use of a Shot is shown on the Shot's own page and on the picture's candidate page
@@ -234,55 +225,94 @@ async function makeEpisodeFrames_impl(form: FormData): Promise<EpisodeFramesResu
         // the mark by which a finished picture is put to use on its own (see autoUseShotPictures)
         purpose: EPISODE_PICTURES_PURPOSE,
         userId: user.kind === "supabase" ? user.id : null,
-        projectRevision: revision.revision,
+        projectRevision,
         generationPurpose: "production_frame",
-      });
-      if (out.submitted > 0) {
-        started.push(t.shot.id);
-        free--;
-        continue;
-      }
-      const failure = out.failed[0];
-      if (failure?.code && LATER.has(failure.code)) {
-        // every slot is taken after all (or something moved this second): this one and the rest wait their turn
-        held = true;
-        waiting.push(t.shot.id);
-      } else
-        skipped.push({
-          id: t.shot.id,
-          why: `${t.shot.shotCode}: ${failure?.error ?? "it could not be started"}`,
-        });
-    } catch (err) {
-      if (!(err instanceof CandidateSetBlockedError) && !(err instanceof CandidateError)) throw err;
-      skipped.push({ id: t.shot.id, why: `${t.shot.shotCode}: ${err.message}` });
-    }
-  }
-  if (started.length) refresh(slug);
+        waitForSlot,
+      }),
+  });
+  const { started, waiting } = batch;
+  skipped.push(...batch.skipped);
+  const told =
+    batch.tries.length > 0 &&
+    (await recordRun({
+      kind: "pictures",
+      projectId: first.project.id,
+      title: `${episode.title || "Episode"}: shot pictures`,
+      path: `/projects/${slug}/shots?ep=${episode.slug}`,
+      attemptIds: batch.tries,
+    }));
+  if (started.length || waiting.length) refresh(slug);
   const s = (n: number) => (n === 1 ? "" : "s");
+  const not = skipped.length
+    ? ` Not started: ${skipped
+        .slice(0, 3)
+        .map((x) => x.why)
+        .join("; ")}.`
+    : "";
   return {
     ok: true,
     started,
     waiting,
     skipped,
+    told,
     message:
       started.length === 0
         ? waiting.length
-          ? "Every slot is busy: the pictures start on their own as slots free up. Nothing is charged until each starts."
-          : skipped.length
-            ? `Not started: ${skipped
-                .slice(0, 3)
-                .map((x) => x.why)
-                .join("; ")}.`
-            : "Nothing left to make."
-        : `Making ${started.length} picture${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait${waiting.length === 1 ? "s" : ""} for a free slot.` : ""}${
-            skipped.length
-              ? ` Not started: ${skipped
-                  .slice(0, 3)
-                  .map((x) => x.why)
-                  .join("; ")}.`
-              : ""
-          }`,
+          ? `Every slot is busy: ${waiting.length} picture${s(waiting.length)} wait${waiting.length === 1 ? "s" : ""} on the server and start on their own as slots free up. Nothing is charged until each starts.`
+          : not.trim() || "Nothing left to make."
+        : `Making ${started.length} picture${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait${waiting.length === 1 ? "s" : ""} on the server for a free slot (the page can be closed).` : ""}${not}`,
   };
+}
+
+/**
+ * STOP the Episode's pictures being made or waiting (or only the Shots named): one not sent yet (waiting on the
+ * server, or not yet with the engine) is cancelled here and never charged; one already with the engine is asked to
+ * stop there. For Pictures for every shot and Redo pictures alike: both are a Shot's picture tries.
+ */
+async function stopEpisodePictures_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  if (!episode) throw new UserFacingError("Choose one of this project's Episodes.");
+  const only = new Set(str(form, "shotIds").split(",").filter(Boolean));
+  const tries = new Set(
+    episodeShots(data, episode.id)
+      .filter((s) => only.size === 0 || only.has(s.id))
+      .flatMap((s) => pictureTries(data, s.id).map((a) => a.id)),
+  );
+  const generation = await getGenerationRepo();
+  const active = (await generation.listActiveProjectJobs(data.project.id, { withWaiting: true })).filter(
+    (j) => tries.has(j.attemptId),
+  );
+  const now = new Date().toISOString();
+  let unsent = 0;
+  let sent = 0;
+  for (const job of active) {
+    if (job.status === "cancel_requested") continue;
+    const after = await generation.requestCancel(job.id, now);
+    if (after?.status === "cancelled") unsent++;
+    else sent++;
+  }
+  refresh(slug);
+  const s = (n: number) => (n === 1 ? "" : "s");
+  return {
+    ok: true,
+    message:
+      unsent + sent === 0
+        ? "No picture is being made."
+        : [
+            unsent ? `${unsent} picture${s(unsent)} not started yet: stopped, never charged.` : "",
+            sent
+              ? `${sent} picture${s(sent)} already with the engine: asked to stop (the engine may charge for what it has done).`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+  };
+}
+
+export async function stopEpisodePictures(form: FormData): Promise<ActionResult> {
+  return runAction(() => stopEpisodePictures_impl(form), { name: "stopEpisodePictures" });
 }
 
 export async function makeEpisodeFrames(form: FormData): Promise<EpisodeFramesResult> {

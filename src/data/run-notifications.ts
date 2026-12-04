@@ -6,11 +6,26 @@ import type { RunJob } from "@/domain/run-notify";
  * Run notifications (migration 0078, docs/run-notifications.md). The owner's side records a run and the devices to
  * notify; the worker's side watches open runs, marks them, and drops devices the push service no longer knows.
  */
+/** what a run made (0079): the words of its message follow it */
+export const RUN_KINDS = [
+  "film",
+  "pictures",
+  "redo",
+  "voices",
+  "sound",
+  "music",
+  "backgrounds",
+  "looks",
+  "places",
+  "cast",
+] as const;
+export type RunKind = (typeof RUN_KINDS)[number];
+
 export interface RunNotification {
   id: string;
   projectId: string;
   userId: string;
-  kind: "film";
+  kind: RunKind;
   title: string;
   link: string;
   email: string | null;
@@ -36,7 +51,7 @@ export interface PushSubscriptionRow {
 export interface NewRun {
   projectId: string;
   userId: string;
-  kind: "film";
+  kind: RunKind;
   title: string;
   link: string;
   email: string | null;
@@ -81,7 +96,7 @@ const runOf = (r: Record<string, unknown>): RunNotification => ({
   id: String(r.id),
   projectId: String(r.project_id),
   userId: String(r.user_id),
-  kind: "film",
+  kind: (RUN_KINDS as readonly string[]).includes(String(r.kind)) ? (String(r.kind) as RunKind) : "film",
   title: String(r.title),
   link: String(r.link),
   email: r.email == null ? null : String(r.email),

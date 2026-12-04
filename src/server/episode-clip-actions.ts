@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { CandidateError } from "@/data/candidates-repository";
 import { buildShotContext } from "@/domain/context";
 import { clipLengthFor, spokenLength, type ClipLength } from "@/domain/clip-length";
 import { isAnimationAttempt } from "@/domain/generation/schemas";
@@ -10,7 +9,6 @@ import { userPrice } from "@/domain/pricing/user-price";
 import { shotSchema, type Episode, type ProjectData, type Shot } from "@/domain/schemas";
 import { episodeShots } from "@/domain/shot-ready";
 import {
-  CandidateSetBlockedError,
   planCandidateSet,
   preSpendChecks,
   submitCandidateSet,
@@ -31,6 +29,7 @@ import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generatio
 import { getProductionFrameRepo } from "./production-frames";
 import { getRepo, requireProjectFresh } from "./repo";
 import { recordRun } from "./run-notifications";
+import { sendShotBatch } from "./shot-batch";
 
 /**
  * CLIPS FOR EVERY SHOT (docs/film-every-shot.md), the write side.
@@ -250,105 +249,50 @@ async function filmShots_impl(form: FormData): Promise<FilmResult> {
         }),
       );
 
-  const generation = await getGenerationRepo();
   const candidates = await getCandidateRepo();
   const config = getGenerationConfig();
   const registry = getRegistry();
-  // the price confirmed for each shot: a shot planned again (below) is never started at a higher one
-  const confirmedUsd = new Map(planned.todo.map((t) => [t.shot.id, costOf(t.plan)]));
-  const order = planned.todo.map((t) => t.shot.id);
-  const skipped = [...planned.skipped];
-
-  // read the revision before the project itself: a submission is refused if what a clip is made from changed in
-  // between; then it is planned again from what is there now (a clip finishing meanwhile changes the project)
-  let revision = "";
-  let data = first;
-  let plans = new Map<string, Planned["todo"][number]>();
-  let why = new Map<string, string>();
-  const refresh = async () => {
-    const r = await generation.projectRevision(slug);
-    if (!r) throw new UserFacingError("That project no longer exists.");
-    revision = r.revision;
-    data = await requireProjectFresh(slug);
-    const p = planClips(data, episodeOf(data, form), form);
-    plans = new Map(p.todo.map((t) => [t.shot.id, t]));
-    why = new Map(p.skipped.map((x) => [x.id, x.why]));
-  };
-  await refresh();
-
-  // the first clips take the project's free slots; the rest go on the waiting list on the server, where the worker
-  // starts each in turn as a slot frees up (nothing is charged before a clip starts; Stop takes them off)
-  let free = Math.max(
-    0,
-    config.limits.maxActivePerProject - (await generation.listActiveProjectJobs(data.project.id)).length,
-  );
-  const started: string[] = [];
-  const waiting: string[] = [];
-  // the clip tries of this run, to tell the creator when they are all done (docs/run-notifications.md)
-  const runTries: string[] = [];
-  const submit = (t: Planned["todo"][number], waitForSlot: boolean) =>
-    submitCandidateSet({
-      data,
-      shotId: t.shot.id,
-      registry,
-      config,
-      generation,
-      candidates,
-      selections: [t.selection],
-      acknowledgeAll: true,
-      // confirmed on their own above (the creator ticked them, having seen them with the price)
-      acknowledgePreSpend: str(form, "preSpend") === "1",
-      confirmedTotalUsd: t.plan.spend.paidCount > 0 ? t.plan.spend.totalUsd : null,
-      title: "Clip of the shot",
-      // a picture chosen meanwhile (another tab) refuses the clip rather than mixing two first frames
-      currentProductionFrameId: async () =>
-        (await (await getProductionFrameRepo()).listForProject(data.project.id)).selections.find(
-          (x) => x.shotId === t.shot.id,
-        )?.productionFrameId ?? null,
-      // the mark by which a finished clip becomes the Shot's clip (see autoUseShotClips)
-      purpose: EPISODE_CLIPS_PURPOSE,
-      userId: user.kind === "supabase" ? user.id : null,
-      projectRevision: revision,
-      generationPurpose: "animate_production_frame",
-      waitForSlot,
-    });
-
-  for (const id of order) {
-    const code = planned.todo.find((t) => t.shot.id === id)!.shot.shotCode;
-    let outcome: "started" | "waiting" | string = "";
-    // at most: once into a free slot, once more after the project moved, once onto the waiting list
-    for (let tries = 0; tries < 3 && !outcome; tries++) {
-      const t = plans.get(id);
-      if (!t) {
-        outcome = why.get(id) ?? `${code}: it can no longer be filmed.`;
-        break;
-      }
-      if (costOf(t.plan) > (confirmedUsd.get(id) ?? 0) + 1e-9) {
-        outcome = `${code}: its price went up since you confirmed it; film it again to see the new price.`;
-        break;
-      }
-      const toWait = free <= 0;
-      try {
-        const out = await submit(t, toWait);
-        if (out.submitted > 0) {
-          for (const m of out.view.members) if (m.attemptId) runTries.push(m.attemptId);
-          outcome = toWait ? "waiting" : "started";
-          if (!toWait) free--;
-          break;
-        }
-        const failure = out.failed[0];
-        if (failure?.code === "project_busy" || failure?.code === "throttled") free = 0;
-        else if (failure?.code === "stale_package" || failure?.code === "stale_shot") await refresh();
-        else outcome = `${code}: ${failure?.error ?? "it could not be started"}`;
-      } catch (err) {
-        if (!(err instanceof CandidateSetBlockedError) && !(err instanceof CandidateError)) throw err;
-        outcome = `${code}: ${err.message}`;
-      }
-    }
-    if (outcome === "started") started.push(id);
-    else if (outcome === "waiting") waiting.push(id);
-    else skipped.push({ id, why: outcome || `${code}: it could not be sent. Press Film again.` });
-  }
+  const batch = await sendShotBatch({
+    slug,
+    order: planned.todo.map((t) => ({ id: t.shot.id, code: t.shot.shotCode, usd: costOf(t.plan) })),
+    plan: (now) => {
+      const p = planClips(now, episodeOf(now, form), form);
+      return {
+        todo: new Map(p.todo.map((t) => [t.shot.id, t])),
+        why: new Map(p.skipped.map((x) => [x.id, x.why])),
+      };
+    },
+    submit: async (t, data, projectRevision, waitForSlot) =>
+      submitCandidateSet({
+        data,
+        shotId: t.shot.id,
+        registry,
+        config,
+        generation: await getGenerationRepo(),
+        candidates,
+        selections: [t.selection],
+        acknowledgeAll: true,
+        // confirmed on their own above (the creator ticked them, having seen them with the price)
+        acknowledgePreSpend: str(form, "preSpend") === "1",
+        confirmedTotalUsd: t.plan.spend.paidCount > 0 ? t.plan.spend.totalUsd : null,
+        title: "Clip of the shot",
+        // a picture chosen meanwhile (another tab) refuses the clip rather than mixing two first frames
+        currentProductionFrameId: async () =>
+          (await (await getProductionFrameRepo()).listForProject(data.project.id)).selections.find(
+            (x) => x.shotId === t.shot.id,
+          )?.productionFrameId ?? null,
+        // the mark by which a finished clip becomes the Shot's clip (see autoUseShotClips)
+        purpose: EPISODE_CLIPS_PURPOSE,
+        userId: user.kind === "supabase" ? user.id : null,
+        projectRevision,
+        generationPurpose: "animate_production_frame",
+        waitForSlot,
+      }),
+  });
+  const { started, waiting } = batch;
+  const skipped = [...planned.skipped, ...batch.skipped];
+  const data = first;
+  const runTries = batch.tries;
   const told =
     runTries.length > 0 &&
     (await recordRun({

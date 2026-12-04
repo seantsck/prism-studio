@@ -481,5 +481,18 @@ describe("pictures for every shot: a picture the engine turned away", () => {
     expect(page).not.toContain('data-testid="all-frames-slow"');
     // …even while the engine is turning a picture of the project away (one made on a shot's own page, say)
     expect(html(state({ refusing: 1 }))).not.toContain('data-testid="all-frames-slow"');
+    // while pictures wait their turn on the server, the engine's pause is what holds them back: said
+    const waits = state({ refusing: 1 });
+    waits.scenes[0]!.shots[0] = shot("1A", {
+      making: {
+        status: "queued",
+        startedAt: null,
+        createdAt: "",
+        engine: PAID,
+        retrying: null,
+        waiting: true,
+      },
+    });
+    expect(html(waits)).toContain('data-testid="all-frames-slow"');
   });
 });

@@ -191,6 +191,54 @@ try {
     insertErr === null && !(await jobRow(waiting[3]!.id)).waiting_for_slot,
     insertErr ?? "",
   );
+
+  // ── an engine turning the project's requests away (a rate limit): released gently ──
+  // start clean: nothing of the project active or waiting
+  await pool.query(
+    `update generation_jobs set status = 'cancelled', cancelled_at = now(), cancel_outcome = 'local_only'
+      where attempt_id = any($1::uuid[]) and status = 'queued'`,
+    [created],
+  );
+  const more = [await submit(true), await submit(true), await submit(true)];
+  const held = await submit(false);
+  // a job of the engine waits to try again after the engine turned it away
+  await pool.query(
+    "update generation_jobs set last_error_category = 'rate_limit', last_error_message = 'busy' where id = $1",
+    [held.id],
+  );
+  await release();
+  const freed = async () =>
+    (await Promise.all(more.map((j) => jobRow(j.id)))).filter((r) => !r.waiting_for_slot).length;
+  check("while the engine turns a request away, nothing more of it starts", (await freed()) === 0);
+  // that request gives up (not charged); the engine turned one away moments ago: one at a time
+  await pool.query(
+    "update generation_jobs set status = 'failed', failed_at = now(), completed_at = now() where id = $1",
+    [held.id],
+  );
+  await release();
+  check("after a refusal, one at a time", (await freed()) === 1, `${await freed()} released`);
+  await release();
+  check("…and not the next while that one is going", (await freed()) === 1, `${await freed()} released`);
+  // three refusals in a row, none made since: nothing more starts for a while (a longer limit)
+  await pool.query(
+    `update generation_jobs set status = 'cancelled', cancelled_at = now(), cancel_outcome = 'local_only'
+      where id = any($1::uuid[]) and not waiting_for_slot and status = 'queued'`,
+    [more.map((j) => j.id)],
+  );
+  const refused = [await submit(false), await submit(false)];
+  await pool.query(
+    `update generation_jobs set status = 'failed', failed_at = now(), completed_at = now(),
+            last_error_category = 'rate_limit'
+      where id = any($1::uuid[])`,
+    [refused.map((j) => j.id)],
+  );
+  await release();
+  const left = (await Promise.all(more.map((j) => jobRow(j.id)))).filter((r) => r.waiting_for_slot).length;
+  check(
+    "after 3 refusals in a row (none made since), nothing more of that engine starts",
+    left === 2,
+    `${left} still waiting`,
+  );
 } catch (e) {
   check("ran to the end", false, (e as Error).stack ?? String(e));
 } finally {

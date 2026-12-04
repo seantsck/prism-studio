@@ -1,7 +1,7 @@
 # Run notifications
 
-A Film run of ~190 shots takes hours (Runway films one at a time). The creator hears when it is done: an email, and
-a push on every browser or phone they turned notifications on in. Nothing is needed on the page; it can be closed.
+A long run (a Film run of ~190 shots takes hours, as Runway films one at a time; or a batch of pictures) tells the
+creator when it is done: an email, and a push on every browser or phone they turned notifications on in. Nothing is needed on the page; it can be closed.
 
 ## What is said, and when
 
@@ -13,7 +13,8 @@ a push on every browser or phone they turned notifications on in. Nothing is nee
 
 ## How
 
-- Film records the run (`run_notifications`, migration 0078): its clip tries, the link, the creator's email address.
+- Film, Pictures for every shot and Redo pictures record their runs (`run_notifications`, migration 0078; 0079
+  allows every batch kind, so the message names pictures, lines… as fits): its clip tries, the link, the creator's email address.
   A run already going when this shipped can be added with "Tell me when this run is done" on the Film page.
 - The **generation worker** watches open runs every 30 s from its loop (`RunNotifier`), reading only the jobs'
   statuses. It claims a finished run first (`finished_at`), so two workers never both send, then marks it told

@@ -19,8 +19,10 @@ export interface RedoShot {
   href: string;
   pictureUrl: string | null;
   cast: Array<{ id: string; name: string }>;
-  /** a picture of it is being made now */
+  /** a picture of it is being made now (or waits its turn on the server) */
   redoing: boolean;
+  /** …waiting its turn on the server's list (docs/film-waiting-list.md) */
+  waiting: boolean;
   /**
    * its newest try finished a moment ago but is not the Shot's picture yet (the picture is still being stored, or it is
    * put in place on the next read): the page keeps refreshing until it is
@@ -50,8 +52,11 @@ const noteOf = (settings: unknown): string | null => {
 
 export async function episodeRedoState(data: ProjectData, episode: Episode): Promise<EpisodeRedoState> {
   const generation = await getGenerationRepo({ startInlineWorker: false });
-  const active = await generation.listActiveProjectJobs(data.project.id);
-  const jobs = new Set(active.map((j) => j.attemptId));
+  // the waiting list too: a picture waiting for a slot on the server is shown as such
+  const all = await generation.listActiveProjectJobs(data.project.id, { withWaiting: true });
+  const active = all.filter((j) => !j.waitingForSlot);
+  const jobs = new Set(all.map((j) => j.attemptId));
+  const waitingTries = new Set(all.filter((j) => j.waitingForSlot).map((j) => j.attemptId));
   const framed = framedShotIds(data);
   const assets = new Map(data.assets.map((a) => [a.id, a]));
   const frames = new Map((data.productionFrames ?? []).map((f) => [f.id, f]));
@@ -93,6 +98,7 @@ export async function episodeRedoState(data: ProjectData, episode: Episode): Pro
                 names.has(id) ? [{ id, name: names.get(id)! }] : [],
               ),
               redoing: tries.some((a) => jobs.has(a.id) || a.status === "queued" || a.status === "running"),
+              waiting: tries.some((a) => waitingTries.has(a.id)),
               finishing:
                 !!newest &&
                 newest.status === "succeeded" &&
