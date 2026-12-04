@@ -6,6 +6,7 @@ import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { RunProgress, useRun } from "@/components/images/run-progress";
 import { NotifyControl } from "@/components/notify/notify-control";
 import { Button } from "@/components/ui";
+import { MusicSuggestionBox } from "./music-suggestion";
 import { MUSIC_DESCRIPTION_MAX } from "@/domain/music";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
@@ -34,6 +35,7 @@ export function MusicPanel({
   shareable,
   unavailable,
   style,
+  suggestion,
 }: { slug: string; episodeId: string } & EpisodeMusicState) {
   const router = useRouter();
   const [texts, setTexts] = useState<Record<string, string>>({});
@@ -161,6 +163,16 @@ export function MusicPanel({
         starting again. A scene can also share another scene&apos;s music, or have none. Music plays under the
         lines and the sound, and fades out where its run of scenes ends.
       </p>
+      <MusicSuggestionBox
+        slug={slug}
+        episodeId={episodeId}
+        suggestion={suggestion}
+        scenes={scenes}
+        style={style}
+        blocked={!!unavailable}
+        onStarted={(ids) => ids.length && musicRun.start(ids)}
+        onMessage={setMessage}
+      />
       <div className="max-w-[80ch] space-y-1" data-testid="music-style">
         <label className="text-[11.5px] text-muted" htmlFor={`music-style-${episodeId}`}>
           Style of this episode&apos;s music (instruments and feel, sent with every piece so they sound like

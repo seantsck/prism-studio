@@ -3,7 +3,10 @@ import type { EditMusic, EpisodeEdit } from "@/domain/edit/model";
 import { MUSIC_MAX_MS, musicDescriptionFor, sceneLengthFor, scenesLengthFor } from "@/domain/music";
 import type { Episode, ProjectData, Scene } from "@/domain/schemas";
 import { musicAvailability } from "@/generation/music-submission";
+import { isMusicPlanRequest, parseMusicPlan, type MusicPlan, type MusicPlanScene } from "@/domain/music-plan";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
+import { quoteMusicPlan } from "./series-start";
+import { getWritingRepo } from "./story";
 
 /**
  * MUSIC FOR EACH SCENE (docs/music.md). A scene is silent unless it has music: the newest finished piece made for it
@@ -48,6 +51,57 @@ export interface EpisodeMusicState {
   unavailable: string | null;
   atOnce: number;
   activeInProject: number;
+  /** Prism's suggestion for the whole episode (src/domain/music-plan.ts): what asking costs, and the newest answer */
+  suggestion: MusicSuggestion;
+}
+
+export interface MusicSuggestion {
+  quote:
+    { ok: true; model: string; label: string; paid: boolean; usd: number } | { ok: false; reason: string };
+  /** the newest suggestion asked for, while it is neither used nor discarded */
+  request: { id: string; status: string; plan: MusicPlan | null } | null;
+}
+
+/** The episode's scenes as the music suggestion sees them: those with shots, in order, with their lengths. */
+export function musicPlanScenes(data: ProjectData, episode: Episode): MusicPlanScene[] {
+  return data.scenes
+    .filter((s) => s.episodeId === episode.id && data.shots.some((x) => x.sceneId === s.id))
+    .sort((a, b) => a.order - b.order)
+    .map((s) => ({
+      id: s.id,
+      number: s.sceneNumber,
+      heading: s.slugline,
+      ms: sceneLengthFor(data, s.id).ms,
+    }));
+}
+
+async function musicSuggestion(data: ProjectData, episode: Episode): Promise<MusicSuggestion> {
+  const scenes = musicPlanScenes(data, episode);
+  const q = quoteMusicPlan(episode, scenes, data);
+  let latest:
+    Awaited<ReturnType<Awaited<ReturnType<typeof getWritingRepo>>["listProposals"]>>[number] | null = null;
+  const writing = await getWritingRepo();
+  for (const session of await writing.listSessions(data.project.id, episode.id))
+    for (const p of await writing.listProposals(data.project.id, session.id))
+      if (isMusicPlanRequest(p.instruction, episode.id) && (!latest || p.createdAt > latest.createdAt))
+        latest = p;
+  const open = latest && latest.status !== "rejected" && latest.status !== "accepted" ? latest : null;
+  const byId = new Map(data.scenes.map((s) => [s.id, s]));
+  return {
+    quote: q.ok
+      ? { ok: true, model: q.model, label: q.label, paid: q.paid, usd: q.usd }
+      : { ok: false, reason: q.reason },
+    request: open
+      ? {
+          id: open.id,
+          status: open.status,
+          plan:
+            open.status === "ready" && open.result
+              ? parseMusicPlan(open.result.ideas, scenes, (id) => musicDescriptionFor(byId.get(id)!, data))
+              : null,
+        }
+      : null,
+  };
 }
 
 const inFlight = (v: SubjectAttemptView) => v.attempt.status === "queued" || v.attempt.status === "running";
@@ -170,6 +224,13 @@ export async function episodeMusicState(data: ProjectData, episode: Episode): Pr
     unavailable: can.ok ? null : can.reason,
     atOnce: getGenerationConfig().limits.maxActivePerProject,
     activeInProject: active.length,
+    suggestion: await musicSuggestion(data, episode).catch((err: unknown) => {
+      console.error("[episode-music] the music suggestion could not be read", { episodeId: episode.id, err });
+      return {
+        quote: { ok: false as const, reason: "Prism's suggestion cannot be read right now." },
+        request: null,
+      };
+    }),
   };
 }
 

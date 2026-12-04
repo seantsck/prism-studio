@@ -9,11 +9,15 @@ import { episodeSchema, sceneSchema, type ProjectData } from "@/domain/schemas";
 import { prepareMusic, type MusicWork } from "@/generation/music-submission";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
-import { coversOf, musicAttempts } from "./episode-music";
+import { isMusicPlanRequest } from "@/domain/music-plan";
+import { coversOf, musicAttempts, musicPlanScenes } from "./episode-music";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { getRepo, requireProjectFresh } from "./repo";
 import { recordRun } from "./run-notifications";
+import { quoteMusicPlan } from "./series-start";
+import { getWritingRepo } from "./story";
 import { sendSubjectBatch } from "./subject-batch";
+import { askPrism } from "./writing-actions";
 
 /**
  * MUSIC FOR EACH SCENE (docs/music.md): one quoted price for the scenes asked for, one confirmation, then each scene's
@@ -317,6 +321,63 @@ async function setMusicStyle_impl(form: FormData): Promise<ActionResult> {
       ? "Style saved. Every piece you compose from now on uses it (pieces already made stay as they are)."
       : "Style cleared.",
   };
+}
+
+/**
+ * PRISM'S SUGGESTION (src/domain/music-plan.ts): Prism reads the episode and proposes its whole score (a style, and
+ * for each scene a new piece, the piece before carrying on, or none). Writing it costs a few cents with a paid writer
+ * (confirmed first); nothing is composed until the creator presses Compose on the suggestion.
+ */
+async function suggestMusic_impl(form: FormData): Promise<ActionResult> {
+  await requireUser();
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  if (!episode) throw new UserFacingError("Choose one of this project's Episodes.");
+  const q = quoteMusicPlan(episode, musicPlanScenes(data, episode), data, str(form, "model") || null);
+  if (!q.ok) throw new UserFacingError(q.reason);
+  if (q.paid) {
+    const c = Number(str(form, "confirmedTotalUsd"));
+    if (!str(form, "confirmedTotalUsd") || !Number.isFinite(c) || c + 1e-9 < q.usd)
+      throw new UserFacingError("The price changed. Reload the page to see it, then try again.");
+  }
+  const f = new FormData();
+  const fields: Record<string, string> = {
+    projectSlug: slug,
+    episodeId: episode.id,
+    preset: "brainstorm",
+    scopeKind: "episode",
+    instruction: q.instruction!,
+    model: q.model,
+    noRedirect: "1",
+    ...(q.paid ? { confirmedTotalUsd: q.usd.toFixed(4) } : {}),
+  };
+  for (const [k, v] of Object.entries(fields)) f.set(k, v);
+  const r = await askPrism(f);
+  if (!r.ok) throw new UserFacingError(r.error);
+  refresh(slug);
+  return { ok: true, message: "Prism is listening to the episode…" };
+}
+
+/** Put a suggestion away (discarded, or used: its pieces were sent to be composed). Free. */
+async function closeMusicSuggestion_impl(form: FormData): Promise<ActionResult> {
+  await requireUser();
+  const data = await requireProjectFresh(str(form, "projectSlug"));
+  const writing = await getWritingRepo();
+  const p = await writing.getProposal(data.project.id, str(form, "proposalId"));
+  if (!p || !isMusicPlanRequest(p.instruction))
+    throw new UserFacingError("That suggestion is not here any more.");
+  await writing.rejectProposal(data.project.id, p.id, new Date().toISOString());
+  refresh(data.project.slug);
+  return { ok: true, message: "Suggestion put away." };
+}
+
+export async function suggestMusic(form: FormData): Promise<ActionResult> {
+  return runAction(() => suggestMusic_impl(form), { name: "suggestMusic" });
+}
+
+export async function closeMusicSuggestion(form: FormData): Promise<ActionResult> {
+  return runAction(() => closeMusicSuggestion_impl(form), { name: "closeMusicSuggestion" });
 }
 
 export async function setMusicStyle(form: FormData): Promise<ActionResult> {
