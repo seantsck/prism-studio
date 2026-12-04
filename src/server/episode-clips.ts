@@ -1,3 +1,4 @@
+import { filmPace } from "@/domain/film-pace";
 import "server-only";
 import { buildShotContext } from "@/domain/context";
 import { clipLengthFor, spokenLength, type ClipLength } from "@/domain/clip-length";
@@ -122,6 +123,11 @@ export interface EpisodeClipsState {
    * start-to-finish times (the last 20). null for an engine with no finished clip yet: no estimate is made up.
    */
   typicalSeconds: Record<string, number | null>;
+  /**
+   * How fast a run gets through its shots with each engine here, in seconds per shot: the median time between one
+   * clip finishing and the next (see film-pace.ts). null when there are too few finished clips to go by.
+   */
+  paceSeconds: Record<string, number | null>;
 }
 
 /** The median of a list of numbers (null for none). */
@@ -172,8 +178,10 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
       .map((a) => `${a.provider}/${a.model}`),
   );
   const typicalSeconds: Record<string, number | null> = {};
+  const paceSeconds: Record<string, number | null> = {};
   for (const e of engines) {
     typicalSeconds[e.value] = null;
+    paceSeconds[e.value] = null;
     if (!finishedWith.has(e.value)) continue;
     const [provider, ...rest] = e.value.split("/");
     const rows = await generation.listProjectGenerations(data.project.id, {
@@ -188,6 +196,9 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
       .filter((t) => Number.isFinite(t) && t >= 0);
     const m = median(times);
     typicalSeconds[e.value] = m === null ? null : Math.max(1, Math.round(m));
+    paceSeconds[e.value] = filmPace(
+      rows.filter((x) => animations.has(x.attempt.id) && x.job?.completedAt).map((x) => x.job!.completedAt!),
+    );
   }
 
   const rowOf = (shot: Shot): ClipShot => {
@@ -249,6 +260,7 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
     atOnce: getGenerationConfig().limits.maxActivePerProject,
     activeInProject: active.filter((j) => !j.waitingForSlot).length,
     typicalSeconds,
+    paceSeconds,
   };
 }
 
