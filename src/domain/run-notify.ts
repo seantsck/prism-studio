@@ -1,0 +1,76 @@
+/**
+ * Telling the creator about a long run (docs/run-notifications.md): what a run's jobs add up to, whether it is
+ * finished or seems stuck, and the words of the message. Pure: the worker supplies the job statuses and the clock.
+ */
+export interface RunJob {
+  status: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+export interface RunTally {
+  total: number;
+  done: number;
+  failed: number;
+  stopped: number;
+  /** not finished yet (being made, or waiting its turn) */
+  left: number;
+  /** the latest moment something in the run started or finished (ms) */
+  lastMoved: number;
+}
+
+const TERMINAL = new Set(["succeeded", "failed", "cancelled"]);
+
+/** A try with no job (removed) counts as finished: a run never waits forever for it. */
+export function tallyRun(attempts: number, jobs: RunJob[]): RunTally {
+  const done = jobs.filter((j) => j.status === "succeeded").length;
+  const failed = jobs.filter((j) => j.status === "failed").length;
+  const stopped = jobs.filter((j) => j.status === "cancelled").length;
+  const left = jobs.filter((j) => !TERMINAL.has(j.status)).length;
+  const lastMoved = Math.max(
+    0,
+    ...jobs
+      .flatMap((j) => [j.startedAt, j.completedAt, j.createdAt].filter((t): t is string => !!t))
+      .map(Date.parse),
+  );
+  return { total: attempts, done, failed, stopped, left, lastMoved };
+}
+
+/** Nothing finished or started for this long while shots are left: the creator is told once, then every few hours. */
+export const STALL_MS = 45 * 60_000;
+export const STALL_REPEAT_MS = 3 * 60 * 60_000;
+
+export type RunNews = { kind: "finished" } | { kind: "stalled"; minutes: number } | null;
+
+export function runNews(t: RunTally, now: number, stalledNotifiedAt: string | null): RunNews {
+  if (t.left === 0) return { kind: "finished" };
+  const still = now - t.lastMoved;
+  if (t.lastMoved > 0 && still >= STALL_MS) {
+    const last = stalledNotifiedAt ? Date.parse(stalledNotifiedAt) : 0;
+    if (now - last >= STALL_REPEAT_MS) return { kind: "stalled", minutes: Math.round(still / 60_000) };
+  }
+  return null;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** The words of a message: a short title (push) and a few lines (email). */
+export function runMessage(
+  title: string,
+  t: RunTally,
+  news: Exclude<RunNews, null>,
+): { subject: string; body: string } {
+  if (news.kind === "stalled")
+    return {
+      subject: `${title}: nothing has moved for ${news.minutes} minutes`,
+      body: `${t.done} of ${t.total} done, ${t.left} still to go, but nothing has started or finished for ${news.minutes} minutes. Open the page to check, or Stop.`,
+    };
+  const extra = [t.failed ? `${t.failed} failed` : "", t.stopped ? `${t.stopped} stopped` : ""]
+    .filter(Boolean)
+    .join(", ");
+  return {
+    subject: t.failed || t.stopped ? `${title}: done, ${extra}` : `${title}: all done`,
+    body: `${plural(t.done, "shot")} of ${t.total} filmed${extra ? `; ${extra}. Press Film again to retry them.` : "."}`,
+  };
+}

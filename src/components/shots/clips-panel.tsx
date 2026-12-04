@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { NotifyControl } from "@/components/notify/notify-control";
+import { tellMeWhenFilmed } from "@/server/run-notification-actions";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { filmTimeLeft, roughDuration } from "@/domain/film-pace";
 import { filmRunStage, stageOf, type Stage } from "./film-run-stage";
@@ -140,6 +142,7 @@ export function ClipsPanel({
   suggested,
   typicalSeconds,
   paceSeconds,
+  watched,
 }: { slug: string; episodeId: string; episodeSlug: string } & EpisodeClipsState) {
   const router = useRouter();
   const [model, setModel] = useState(suggested);
@@ -227,6 +230,20 @@ export function ClipsPanel({
     if (sceneId) form.set("sceneId", sceneId);
     for (const [k, v] of Object.entries(extra)) form.set(k, v);
     return form;
+  };
+
+  // a run already going when notifications came in (or started from another page): told about from now on
+  const watch = async () => {
+    setBusy(true);
+    try {
+      const r = await tellMeWhenFilmed(formOf());
+      setMessage(r.ok ? { ok: true, text: r.message ?? "" } : { ok: false, text: r.error });
+      router.refresh();
+    } catch {
+      setMessage({ ok: false, text: "The request did not go through. Try again." });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const approve = async () => {
@@ -541,6 +558,27 @@ export function ClipsPanel({
               : null
           }
         />
+      ) : null}
+      {busyCount + waitingCount > 0 ? (
+        <div className="max-w-[80ch] space-y-1 text-[11.5px] text-muted" data-testid="clips-notify">
+          {watched ? (
+            <p data-testid="clips-watched">
+              When this run is done you&apos;ll get an email, and a notification on each device that has them
+              on.
+            </p>
+          ) : (
+            <button
+              type="button"
+              className="text-accent hover:underline disabled:opacity-40"
+              disabled={busy}
+              onClick={() => void watch()}
+              data-testid="clips-watch"
+            >
+              Tell me when this run is done
+            </button>
+          )}
+          <NotifyControl />
+        </div>
       ) : null}
 
       {message ? (

@@ -60,5 +60,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
+  // prism-sw.js: the notifications service worker, a public static script (docs/run-notifications.md)
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|prism-sw\\.js|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
 };

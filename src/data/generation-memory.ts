@@ -522,6 +522,12 @@ export class MemoryGenerationService implements GenerationRepository, Generation
     }
   }
 
+  /** every job of these attempts (run notifications in memory mode; not part of the repository contract) */
+  async listJobsForAttempts(attemptIds: string[]) {
+    const ids = new Set(attemptIds);
+    return [...this.jobs.values()].filter((j) => ids.has(j.attemptId)).map(clone);
+  }
+
   async getJob(jobId: string) {
     const j = this.jobs.get(jobId);
     return j ? clone(j) : null;

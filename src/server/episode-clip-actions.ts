@@ -30,6 +30,7 @@ import {
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { getProductionFrameRepo } from "./production-frames";
 import { getRepo, requireProjectFresh } from "./repo";
+import { recordRun } from "./run-notifications";
 
 /**
  * CLIPS FOR EVERY SHOT (docs/film-every-shot.md), the write side.
@@ -199,6 +200,8 @@ export type FilmResult =
       started: string[];
       waiting: string[];
       skipped: Array<{ id: string; why: string }>;
+      /** the run is recorded to be told about when it is done (email / push, when they are set up) */
+      told: boolean;
     }
   | Exclude<ActionResult, { ok: true }>;
 
@@ -281,6 +284,8 @@ async function filmShots_impl(form: FormData): Promise<FilmResult> {
   );
   const started: string[] = [];
   const waiting: string[] = [];
+  // the clip tries of this run, to tell the creator when they are all done (docs/run-notifications.md)
+  const runTries: string[] = [];
   const submit = (t: Planned["todo"][number], waitForSlot: boolean) =>
     submitCandidateSet({
       data,
@@ -326,6 +331,7 @@ async function filmShots_impl(form: FormData): Promise<FilmResult> {
       try {
         const out = await submit(t, toWait);
         if (out.submitted > 0) {
+          for (const m of out.view.members) if (m.attemptId) runTries.push(m.attemptId);
           outcome = toWait ? "waiting" : "started";
           if (!toWait) free--;
           break;
@@ -343,6 +349,14 @@ async function filmShots_impl(form: FormData): Promise<FilmResult> {
     else if (outcome === "waiting") waiting.push(id);
     else skipped.push({ id, why: outcome || `${code}: it could not be sent. Press Film again.` });
   }
+  const told =
+    runTries.length > 0 &&
+    (await recordRun({
+      projectId: data.project.id,
+      title: `${episode.title || "Episode"}: filming`,
+      path: `/projects/${slug}/film?ep=${episode.slug}`,
+      attemptIds: runTries,
+    }));
   revalidatePath(`/projects/${slug}`, "layout");
   const s = (n: number) => (n === 1 ? "" : "s");
   const not = skipped.length
@@ -356,6 +370,7 @@ async function filmShots_impl(form: FormData): Promise<FilmResult> {
     started,
     waiting,
     skipped,
+    told,
     message:
       started.length === 0
         ? waiting.length

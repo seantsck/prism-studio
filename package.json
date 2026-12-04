@@ -37,6 +37,7 @@
     "daemon:acceptance": "tsx --env-file=.env.local scripts/daemon-acceptance.mts",
     "db:generation": "tsx --env-file=.env.local scripts/db-generation.mts",
     "db:film-waiting": "tsx --env-file=.env.local scripts/db-film-waiting.mts",
+    "db:run-notifications": "tsx --env-file=.env.local scripts/db-run-notifications.mts",
     "db:generation:cleanup": "tsx --env-file=.env.local scripts/generation-cleanup.mts",
     "worker:db:provision": "tsx --env-file=.env.local scripts/worker-db-provision.mts",
     "worker:db:check": "tsx --env-file=.env.local scripts/worker-db-check.mts",
@@ -111,6 +112,7 @@
     "sharp": "0.35.5",
     "tailwind-merge": "^3.3.1",
     "three": "^0.171.0",
+    "web-push": "^3.6.7",
     "zod": "^4.6.6",
     "zustand": "^5.0.15"
   },
@@ -122,6 +124,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@types/three": "^0.171.0",
+    "@types/web-push": "^3.6.4",
     "eslint": "^9.39.0",
     "eslint-config-next": "^16.4.0",
     "prettier": "^3.6.2",
