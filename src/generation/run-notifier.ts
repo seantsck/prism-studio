@@ -75,7 +75,9 @@ export class RunNotifier {
           await this.store.finishRun(run.id, { ...run.outcome, lost: true }, at);
         continue;
       }
-      const tally = tallyRun(run.attemptIds.length, await this.store.jobsOf(run.attemptIds));
+      const tally = run.renderId
+        ? tallyRun(1, await this.store.renderJobOf(run.renderId))
+        : tallyRun(run.attemptIds.length, await this.store.jobsOf(run.attemptIds));
       const news = runNews(tally, now.getTime(), run.stalledNotifiedAt);
       if (!news) continue;
       const claimed =

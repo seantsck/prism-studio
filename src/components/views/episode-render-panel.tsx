@@ -67,6 +67,12 @@ export function RenderPanel({
             {job.stage}
             {job.timeLeft ? <span className="text-muted"> · {job.timeLeft}</span> : null}
           </p>
+          {job.state === "working" || job.state === "waiting" ? (
+            <p className="text-[11.5px] text-muted" data-testid="render-job-tell">
+              You&apos;ll get an email (and a notification on any device you turned them on for) when
+              it&apos;s ready.
+            </p>
+          ) : null}
           {job.stuck ? (
             <p className="text-[12px] text-warn" data-testid="render-job-stuck">
               The render worker hasn&apos;t picked it up yet. If this stays, the worker may be down: tell

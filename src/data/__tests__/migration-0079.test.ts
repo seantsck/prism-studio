@@ -20,8 +20,9 @@ describe("migration 0079: every batch can be told about", () => {
     );
   });
 
-  it("allows exactly the kinds the app writes, and changes nothing else", () => {
-    expect(code).toContain(`check (kind in (${RUN_KINDS.map((k) => `'${k}'`).join(", ")}));`);
+  it("allows exactly the batch kinds (0080 adds the episode video), and changes nothing else", () => {
+    const batches = RUN_KINDS.filter((k) => k !== "render");
+    expect(code).toContain(`check (kind in (${batches.map((k) => `'${k}'`).join(", ")}));`);
     expect(code).not.toMatch(/\bgrant\b|\bpolicy\b|\bupdate \w+ set\b|\bdelete from\b|\bdrop table\b/i);
   });
 });
