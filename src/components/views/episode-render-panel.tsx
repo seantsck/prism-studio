@@ -12,7 +12,6 @@ import { RenderAutoRefresh } from "./episode-render-refresh";
  * of an earlier revision stays available, labelled with its revision.
  */
 
-const sectionTitle = "text-[11px] font-semibold uppercase tracking-[0.08em] text-muted";
 const TONE: Record<string, "neutral" | "pass" | "warn" | "fail" | "info" | "accent"> = {
   queued: "neutral",
   rendering_segments: "info",
@@ -32,69 +31,150 @@ export function RenderPanel({
   projectSlug: string;
   vm: RenderPanelVM;
 }) {
+  const job = vm.job;
+  const busy = !!job && (job.state === "waiting" || job.state === "working");
   return (
     <section className="space-y-3 border border-line bg-panel p-3" data-testid="render-panel">
       <RenderAutoRefresh active={vm.anyActive} />
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className={sectionTitle}>Render Episode</h2>
-        <span className="text-[11px] text-faint">Final MP4 of a saved Edit revision · segmented render</span>
-      </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11.5px]" data-testid="render-facts">
-        <dt className="text-faint">Edit revision</dt>
-        <dd data-testid="render-fact-revision">
-          {vm.savedAs != null ? `Saved revision #${vm.savedAs}` : "Unsaved changes"} (working revision{" "}
-          {vm.editRevision})
-        </dd>
-        <dt className="text-faint">Duration</dt>
-        <dd data-testid="render-fact-duration" data-ms={vm.durationMs}>
-          {vm.duration}
-        </dd>
-        <dt className="text-faint">Segments</dt>
-        <dd data-testid="render-fact-segments">
-          {vm.visualSegments} visual items → {vm.renderSegments} render segments
-        </dd>
-        <dt className="text-faint">Missing media</dt>
-        <dd data-testid="render-fact-missing" className={vm.missing.length ? "text-fail" : "text-pass"}>
-          {vm.missing.length ? vm.missing.join(", ") : "None"}
-        </dd>
-        <dt className="text-faint">Target</dt>
-        <dd data-testid="render-fact-target">{vm.target}</dd>
-        <dt className="text-faint">Format</dt>
-        <dd>{vm.format}</dd>
-        <dt className="text-faint">Estimated cost</dt>
-        <dd data-testid="render-fact-cost">{vm.cost}</dd>
-      </dl>
-      <ActionForm
-        action={requestEpisodeRender}
-        successMessage=""
-        className="flex flex-wrap items-center gap-2"
-      >
-        <input type="hidden" name="projectSlug" value={target.projectSlug} />
-        <input type="hidden" name="editId" value={target.editId} />
-        <input type="hidden" name="expectedRevision" value={target.revision} />
-        <Button
-          type="submit"
-          variant="primary"
-          size="sm"
-          disabled={!vm.canRender}
-          data-testid="render-episode"
-        >
-          Render Episode
-        </Button>
-        {vm.blockedReason ? (
-          <span className="text-[11.5px] text-warn" data-testid="render-blocked">
-            {vm.blockedReason}
-          </span>
-        ) : null}
-      </ActionForm>
-      {vm.renders.length ? (
-        <ol className="space-y-2" data-testid="render-list">
-          {[...vm.renders].reverse().map((r) => (
-            <RenderRow key={r.id} r={r} projectSlug={projectSlug} />
-          ))}
-        </ol>
+      <h2 className="text-[13px] font-semibold">The episode video</h2>
+      <p className="max-w-[80ch] text-[12px] text-muted">
+        Puts every clip, line, effect, background and piece of music of this edit together into one video (
+        {vm.duration}) you can watch and download. Free, done on Prism&apos;s server. A full episode takes a
+        while (tens of minutes); you can close the page while it works and come back.
+      </p>
+
+      {job && (busy || job.state === "failed") ? (
+        <div className="max-w-[80ch] space-y-1.5" data-testid="render-job" data-state={job.state}>
+          <div
+            className="h-2 w-full overflow-hidden bg-panel2"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(job.fraction * 100)}
+            aria-label="How far the episode video has got"
+          >
+            <div
+              className={`h-full transition-[width] duration-700 ${job.state === "failed" ? "bg-fail" : "bg-accent"}`}
+              style={{
+                width: `${Math.max(job.state === "waiting" ? 2 : 4, Math.round(job.fraction * 100))}%`,
+              }}
+            />
+          </div>
+          <p
+            className={`text-[12px] ${job.state === "failed" ? "text-fail" : ""}`}
+            data-testid="render-job-stage"
+          >
+            {job.stage}
+            {job.timeLeft ? <span className="text-muted"> · {job.timeLeft}</span> : null}
+          </p>
+          {job.stuck ? (
+            <p className="text-[12px] text-warn" data-testid="render-job-stuck">
+              The render worker hasn&apos;t picked it up yet. If this stays, the worker may be down: tell
+              Claude.
+            </p>
+          ) : null}
+          {job.state === "failed" ? (
+            <ActionForm action={retryEpisodeRender} successMessage="" quiet>
+              <input type="hidden" name="projectSlug" value={projectSlug} />
+              <input type="hidden" name="renderId" value={job.id} />
+              <Button type="submit" size="sm" data-testid="render-job-retry">
+                Try again (the parts already made are kept)
+              </Button>
+            </ActionForm>
+          ) : null}
+        </div>
       ) : null}
+
+      {!busy && !vm.currentDone ? (
+        <ActionForm
+          action={requestEpisodeRender}
+          successMessage=""
+          className="flex flex-wrap items-center gap-2"
+        >
+          <input type="hidden" name="projectSlug" value={target.projectSlug} />
+          <input type="hidden" name="editId" value={target.editId} />
+          <input type="hidden" name="expectedRevision" value={target.revision} />
+          <input type="hidden" name="saveFirst" value="1" />
+          <Button type="submit" variant="primary" disabled={!!vm.missingMessage} data-testid="render-episode">
+            {vm.renders.some((r) => r.output)
+              ? "Make the video again from this edit"
+              : "Make the episode video"}
+          </Button>
+          {vm.missingMessage ? (
+            <span className="text-[11.5px] text-warn" data-testid="render-blocked">
+              {vm.missingMessage}
+            </span>
+          ) : null}
+        </ActionForm>
+      ) : null}
+
+      {[...vm.renders].reverse().find((r) => r.output) ? (
+        <LatestVideo r={[...vm.renders].reverse().find((r) => r.output)!} />
+      ) : null}
+
+      <details className="text-[11.5px]" data-testid="render-details">
+        <summary className="cursor-pointer text-muted">Details and every video made</summary>
+        <div className="mt-2 space-y-3">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5" data-testid="render-facts">
+            <dt className="text-faint">Edit revision</dt>
+            <dd data-testid="render-fact-revision">
+              {vm.savedAs != null ? `Saved revision #${vm.savedAs}` : "Saved when you make the video"}{" "}
+              (working revision {vm.editRevision})
+            </dd>
+            <dt className="text-faint">Duration</dt>
+            <dd data-testid="render-fact-duration" data-ms={vm.durationMs}>
+              {vm.duration}
+            </dd>
+            <dt className="text-faint">Segments</dt>
+            <dd data-testid="render-fact-segments">
+              {vm.visualSegments} visual items → {vm.renderSegments} render segments
+            </dd>
+            <dt className="text-faint">Missing media</dt>
+            <dd data-testid="render-fact-missing" className={vm.missing.length ? "text-fail" : "text-pass"}>
+              {vm.missing.length ? vm.missing.join(", ") : "None"}
+            </dd>
+            <dt className="text-faint">Target</dt>
+            <dd data-testid="render-fact-target">{vm.target}</dd>
+            <dt className="text-faint">Format</dt>
+            <dd>{vm.format}</dd>
+            <dt className="text-faint">Estimated cost</dt>
+            <dd data-testid="render-fact-cost">{vm.cost}</dd>
+          </dl>
+          {vm.renders.length ? (
+            <ol className="space-y-2" data-testid="render-list">
+              {[...vm.renders].reverse().map((r) => (
+                <RenderRow key={r.id} r={r} projectSlug={projectSlug} />
+              ))}
+            </ol>
+          ) : null}
+        </div>
+      </details>
     </section>
+  );
+}
+
+function LatestVideo({ r }: { r: RenderRowVM }) {
+  const o = r.output!;
+  return (
+    <div className="space-y-1.5" data-testid="render-latest" data-asset-id={o.assetId}>
+      <video controls preload="metadata" src={o.url} className="w-full max-w-[720px] bg-black">
+        <track kind="captions" />
+      </video>
+      <div className="flex flex-wrap items-center gap-3 text-[12px]">
+        <a
+          href={o.downloadUrl}
+          download={o.filename}
+          className="inline-flex items-center border border-accent px-2.5 py-1 text-accent hover:bg-accent/10"
+          data-testid="render-latest-download"
+        >
+          Download the episode ({o.size})
+        </a>
+        <span className="text-muted">
+          {o.duration} · {o.resolution}
+          {r.newerRevisionExists ? " · made from an earlier version of the edit" : ""}
+        </span>
+      </div>
+    </div>
   );
 }
 
