@@ -141,12 +141,15 @@ export class RunNotifier {
 export async function sendersFromEnv(env: NodeJS.ProcessEnv): Promise<Senders> {
   const key = env.RESEND_API_KEY?.trim();
   const from = env.RESEND_FROM?.trim() || "Prism Studio <onboarding@resend.dev>";
+  const to = env.RESEND_TO?.trim() || "";
   const email: Senders["email"] = key
     ? async (m) => {
         const r = await fetch("https://api.resend.com/emails", {
           method: "POST",
           headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-          body: JSON.stringify({ from, to: [m.to], subject: m.subject, text: m.text }),
+          // RESEND_TO: every message to this address instead (Resend's shared sender delivers only to the Resend
+          // account's own address, which need not be the one the creator signs in with)
+          body: JSON.stringify({ from, to: [to || m.to], subject: m.subject, text: m.text }),
           signal: AbortSignal.timeout(15_000),
         });
         // the service's own message, never the key

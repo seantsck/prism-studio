@@ -239,6 +239,33 @@ try {
     left === 2,
     `${left} still waiting`,
   );
+
+  // the engine says the account is out of credit: nothing more starts for a while (it would only fail too)
+  await pool.query(
+    `update generation_jobs set status = 'cancelled', cancelled_at = now(), cancel_outcome = 'local_only'
+      where attempt_id = any($1::uuid[]) and status = 'queued'`,
+    [created],
+  );
+  await pool.query(
+    `update generation_jobs set failed_at = now() - interval '3 hours'
+      where attempt_id = any($1::uuid[]) and status = 'failed'`,
+    [created],
+  );
+  const later = [await submit(true), await submit(true)];
+  const broke = await submit(false);
+  await pool.query(
+    `update generation_jobs set status = 'failed', failed_at = now(), completed_at = now(),
+            last_error_category = 'quota', last_error_code = 'runway_400_credits'
+      where id = $1`,
+    [broke.id],
+  );
+  await release();
+  const held2 = (await Promise.all(later.map((j) => jobRow(j.id)))).filter((r) => r.waiting_for_slot).length;
+  check(
+    "an engine out of credit starts nothing more: what waits keeps waiting",
+    held2 === 2,
+    `${held2} waiting`,
+  );
 } catch (e) {
   check("ran to the end", false, (e as Error).stack ?? String(e));
 } finally {
