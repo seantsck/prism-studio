@@ -112,6 +112,8 @@ export interface ClipShot {
   approved: boolean;
   /** no clip: its picture is held for its length in the edit (a cut to black, a title card); never filmed */
   noClip: boolean;
+  /** how many of its tries failed (a shot the engine keeps failing is offered "no clip" plainly) */
+  failures: number;
   lengths: Record<string, ClipLength | null>;
 }
 
@@ -248,6 +250,7 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
       recorded: linesRecorded(data, shot),
       approved: approvedForFilming(shot),
       noClip: shot.generation.noClip,
+      failures: tries.filter((a) => a.status === "failed").length,
       lengths: clipLengths(data, shot, engines),
     };
   };

@@ -345,6 +345,8 @@ export function ClipsPanel({
   const problemCount = count("problem");
   const clipCount = count("clip", all);
   const stillCount = count("still", all);
+  // shots the engine failed again and again: "no clip" is offered where it can't be missed
+  const stuck = all.filter((s) => !s.clip && !s.making && !s.noClip && s.failures >= 2);
   // no clip for a shot (a cut to black, a title card): its picture is held in the edit instead, free
   const [switching, setSwitching] = useState<string | null>(null);
   const noClip = async (s: ClipShot, on: boolean) => {
@@ -435,6 +437,30 @@ export function ClipsPanel({
           {waitingCount ? ` · ${waitingCount} waiting their turn` : ""}
         </span>
       </div>
+
+      {stuck.length ? (
+        <div className="max-w-[80ch] space-y-1.5 border border-warn/50 p-2" data-testid="clips-stuck">
+          <p className="text-warn">
+            The engine keeps failing {stuck.map((s) => `${s.code} (${s.failures} tries)`).join(", ")}. A black
+            frame, a title card or a still doesn&apos;t need a clip: use the shot&apos;s picture instead, held
+            for its length in the edit. Free, and nothing more is sent to the engine.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {stuck.map((s) => (
+              <Button
+                key={s.id}
+                type="button"
+                size="sm"
+                onClick={() => void noClip(s, true)}
+                disabled={switching === s.id}
+                data-testid="clips-stuck-no-clip"
+              >
+                Use {s.code}&apos;s picture (no clip)
+              </Button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {voicesCount || problemCount ? (
         <p className="text-muted" data-testid="clips-not-yet">
