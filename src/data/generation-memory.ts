@@ -1,3 +1,4 @@
+import { WAITING_RUN_AT } from "./generation-waiting";
 import { randomUUID } from "node:crypto";
 import { fingerprint } from "@/domain/hash";
 import {
@@ -178,23 +179,24 @@ export class MemoryGenerationService implements GenerationRepository, Generation
     const active = [...this.jobs.values()].filter(
       (j) => j.projectId === found.project.id && ACTIVE_STATUSES.includes(j.status),
     );
+    const running = active.filter((j) => !j.waitingForSlot);
     if (!input.allowConcurrentOnShot && active.some((j) => shotAttemptIds.has(j.attemptId))) {
       throw new GenerationSubmitError(
         "duplicate_active",
         "A generation for this shot is already in progress. Wait for it to finish or cancel it first.",
       );
     }
-    if (active.length >= input.limits.maxActivePerProject) {
+    if (!input.waitForSlot && running.length >= input.limits.maxActivePerProject) {
       throw new GenerationSubmitError(
         "project_busy",
-        `This project already has ${active.length} active generations (limit ${input.limits.maxActivePerProject}).`,
+        `This project already has ${running.length} active generations (limit ${input.limits.maxActivePerProject}).`,
       );
     }
     const since = ms(input.now) - 60_000;
     const recent = found.attempts.filter(
       (a) => a.createdBy === input.attempt.createdBy && ms(a.createdAt) >= since,
     ).length;
-    if (recent >= input.limits.maxSubmitsPerMinutePerUser) {
+    if (!input.waitForSlot && recent >= input.limits.maxSubmitsPerMinutePerUser) {
       throw new GenerationSubmitError(
         "throttled",
         "You are submitting generations too quickly. Wait a moment and try again.",
@@ -433,7 +435,7 @@ export class MemoryGenerationService implements GenerationRepository, Generation
   private enqueue(
     project: ProjectData,
     attempt: { id: string; provider: string; model: string; createdBy: string | null },
-    input: Pick<CreateAttemptInput, "job" | "estimate" | "now">,
+    input: Pick<CreateAttemptInput, "job" | "estimate" | "now" | "waitForSlot">,
   ): GenerationJob {
     const job: GenerationJob = {
       id: input.job.id,
@@ -449,7 +451,8 @@ export class MemoryGenerationService implements GenerationRepository, Generation
       attemptCount: 0,
       maxAttempts: input.job.maxAttempts,
       pollCount: 0,
-      nextRunAt: input.now,
+      // a job on the waiting list is never due until the worker releases it
+      nextRunAt: input.waitForSlot ? WAITING_RUN_AT : input.now,
       submittedAt: null,
       startedAt: null,
       completedAt: null,
@@ -469,6 +472,7 @@ export class MemoryGenerationService implements GenerationRepository, Generation
       actualCost: null,
       currency: input.job.currency,
       createdBy: attempt.createdBy,
+      waitingForSlot: !!input.waitForSlot,
       createdAt: input.now,
       updatedAt: input.now,
     };
@@ -487,8 +491,35 @@ export class MemoryGenerationService implements GenerationRepository, Generation
       units: input.estimate.units,
       recordedAt: input.now,
     });
-    this.addEvent(job, null, "queued", "Submitted by user", input.now);
+    this.addEvent(
+      job,
+      null,
+      "queued",
+      input.waitForSlot ? "Submitted by user: waiting for a free slot" : "Submitted by user",
+      input.now,
+    );
     return job;
+  }
+
+  /** The Film waiting list: as the Postgres store, each project's oldest waiting jobs into its free slots. */
+  private releaseWaiting(now: string, maxActivePerProject: number) {
+    const jobs = [...this.jobs.values()];
+    const waiting = jobs
+      .filter((j) => j.waitingForSlot && j.status === "queued")
+      .sort((a, b) => ms(a.createdAt) - ms(b.createdAt));
+    const busy = new Map<string, number>();
+    for (const j of jobs)
+      if (ACTIVE_STATUSES.includes(j.status) && !j.waitingForSlot)
+        busy.set(j.projectId, (busy.get(j.projectId) ?? 0) + 1);
+    for (const j of waiting) {
+      const n = busy.get(j.projectId) ?? 0;
+      if (n >= maxActivePerProject) continue;
+      j.waitingForSlot = false;
+      j.nextRunAt = now;
+      j.updatedAt = now;
+      busy.set(j.projectId, n + 1);
+      this.addEvent(j, "queued", "queued", "A slot came free", now);
+    }
   }
 
   async getJob(jobId: string) {
@@ -527,9 +558,11 @@ export class MemoryGenerationService implements GenerationRepository, Generation
       .sort((a, b) => a.attempt.attemptNumber - b.attempt.attemptNumber);
   }
 
-  async listActiveProjectJobs(projectId: string) {
+  async listActiveProjectJobs(projectId: string, opts: { withWaiting?: boolean } = {}) {
     return [...this.jobs.values()]
-      .filter((j) => j.projectId === projectId && !isTerminal(j.status))
+      .filter(
+        (j) => j.projectId === projectId && !isTerminal(j.status) && (opts.withWaiting || !j.waitingForSlot),
+      )
       .map(clone);
   }
 
@@ -638,7 +671,9 @@ export class MemoryGenerationService implements GenerationRepository, Generation
     now: string;
     leaseMs: number;
     limit: number;
+    maxActivePerProject?: number;
   }): Promise<ClaimedJob[]> {
+    if (opts.maxActivePerProject) this.releaseWaiting(opts.now, opts.maxActivePerProject);
     const now = ms(opts.now);
     const due = [...this.jobs.values()]
       .filter(

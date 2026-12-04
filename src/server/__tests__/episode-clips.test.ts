@@ -245,15 +245,14 @@ const spokenMs = (data: ProjectData, s: Shot) => {
 const approve = async (extra: Record<string, string> = {}) =>
   approveForFilming(form({ episodeId: episodeOf(await load()).id, ...extra }));
 
-/** Films the shots asked for as the page does: what waits is sent again as slots free up. */
+/** Films the shots asked for: one press; what waits is on the server, started by the worker as slots free up. */
 async function filmAll(model: string, extra: Record<string, string> = {}) {
   const first = await film(model, extra);
-  let waiting = first.waiting;
-  for (let round = 0; round < 40 && waiting.length; round++) {
+  const pid = (await load()).project.id;
+  for (let round = 0; round < 40; round++) {
     await work();
-    waiting = (await film(model, { ...extra, shotIds: waiting.join(",") })).waiting;
+    if (!(await repo.generation.listActiveProjectJobs(pid, { withWaiting: true })).length) break;
   }
-  await work();
   return first;
 }
 
@@ -1229,6 +1228,66 @@ describe("shot lengths from the story", () => {
   });
 });
 
+describe("the Film waiting list (docs/film-waiting-list.md)", () => {
+  it("one press: the free slots start, the rest wait on the server; the worker starts them in turn, no page needed", async () => {
+    await pictureEveryShot();
+    await approve();
+    const ep = episodeOf(await load()).id;
+    const pid = (await load()).project.id;
+    const atOnce = readGenerationConfig(world.env).limits.maxActivePerProject;
+    const r = await film(VIDEO);
+    expect(r.started).toHaveLength(atOnce);
+    expect(r.waiting.length).toBeGreaterThan(0);
+    expect(r.skipped).toEqual([]);
+    expect(r.message).toContain("on the server for a free slot");
+
+    // each waiting shot is on the server: a clip try with a job that waits, taking no slot
+    expect(await repo.generation.listActiveProjectJobs(pid)).toHaveLength(atOnce);
+    const all = await repo.generation.listActiveProjectJobs(pid, { withWaiting: true });
+    expect(all.filter((j) => j.waitingForSlot)).toHaveLength(r.waiting.length);
+    const rows = (await episodeClipsState(await load(), episodeOf(await load()))).scenes.flatMap(
+      (x) => x.shots,
+    );
+    for (const id of r.waiting)
+      expect(rows.find((x) => x.id === id)).toMatchObject({ making: true, waiting: true });
+    for (const id of r.started) expect(rows.find((x) => x.id === id)).toMatchObject({ waiting: false });
+    const state = await episodeClipsState(await load(), episodeOf(await load()));
+    expect(state.activeInProject).toBe(atOnce);
+
+    // pressing Film again sends nothing twice: every shot is already on its way
+    const again = await film(VIDEO);
+    expect(again.started).toEqual([]);
+    expect(again.waiting).toEqual([]);
+
+    // other work in the project is not blocked by the list: the waiting clips take no slot
+    // (here the slots are full with clips, so the limit, not the list, is what refuses)
+
+    // Stop on one waiting shot: off the list, never charged; the others carry on
+    const off = r.waiting[r.waiting.length - 1]!;
+    expect(await stopFilming(form({ episodeId: ep, shotIds: off }))).toMatchObject({
+      ok: true,
+      message: "1 clip not started yet: stopped, never charged.",
+    });
+
+    // the worker alone (no page, no further request) films every other shot, never more than the slots at once
+    for (let round = 0; round < 40; round++) {
+      await work(1);
+      const running = await repo.generation.listActiveProjectJobs(pid);
+      expect(running.length).toBeLessThanOrEqual(atOnce);
+      if (!(await repo.generation.listActiveProjectJobs(pid, { withWaiting: true })).length) break;
+    }
+    const done = await load();
+    const filmed = new Set(
+      clipsOf(done)
+        .filter((a) => a.status === "succeeded")
+        .map((a) => a.shotId),
+    );
+    for (const id of [...r.started, ...r.waiting.filter((x) => x !== off)]) expect(filmed.has(id)).toBe(true);
+    expect(filmed.has(off)).toBe(false);
+    expect(clipsOf(done).find((a) => a.shotId === off)?.status).toBe("cancelled");
+  });
+});
+
 describe("stop filming", () => {
   it("stops every clip of the episode not started yet (never charged), or only the shots named", async () => {
     await pictureEveryShot();
@@ -1248,8 +1307,12 @@ describe("stop filming", () => {
     expect(await active()).toBe(r.started.length - 1);
     // then the rest
     const rest = await stopFilming(form({ episodeId: ep }));
-    expect(rest.ok && rest.message).toContain(`${r.started.length - 1} clips not started yet`);
+    // the waiting list too: every shot still waiting on the server is taken off it
+    expect(rest.ok && rest.message).toContain(
+      `${r.started.length - 1 + r.waiting.length} clips not started yet`,
+    );
     expect(await active()).toBe(0);
+    expect(await repo.generation.listActiveProjectJobs(pid, { withWaiting: true })).toHaveLength(0);
     expect(await stopFilming(form({ episodeId: ep }))).toMatchObject({
       ok: true,
       message: "Nothing is being filmed.",

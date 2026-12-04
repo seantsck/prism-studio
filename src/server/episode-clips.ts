@@ -94,6 +94,8 @@ export interface ClipShot {
   lastTryAt: string | null;
   /** asked for, but no worker has started it yet */
   queued: boolean;
+  /** on the server's waiting list: started by the worker when one of the project's slots frees up */
+  waiting: boolean;
   /** a clip finished a moment ago and is being put in place (the page keeps refreshing) */
   finishing: boolean;
   failed: string | null;
@@ -132,9 +134,19 @@ export function median(values: number[]): number | null {
 
 const FINISHING_MS = 10 * 60_000;
 
+/**
+ * When a clip not started yet was asked for: when it was sent, or, for one that waited on the list, when the worker
+ * released it (its due time then), so its time does not count the wait.
+ */
+function askedAt(job: { createdAt: string; nextRunAt: string }): string {
+  const released = Date.parse(job.nextRunAt);
+  return released > Date.parse(job.createdAt) && released <= Date.now() ? job.nextRunAt : job.createdAt;
+}
+
 export async function episodeClipsState(data: ProjectData, episode: Episode): Promise<EpisodeClipsState> {
   const generation = await getGenerationRepo({ startInlineWorker: false });
-  const active = await generation.listActiveProjectJobs(data.project.id);
+  // the waiting list too: a shot waiting for a slot on the server is shown as such
+  const active = await generation.listActiveProjectJobs(data.project.id, { withWaiting: true });
   const jobs = new Set(active.map((j) => j.attemptId));
   const jobOf = new Map(active.map((j) => [j.attemptId, j]));
   const engines = shotClipEngines();
@@ -203,9 +215,11 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
           }
         : null,
       making: tries.some((a) => jobs.has(a.id) || inFlight(a)),
-      startedAt: live ? (live.startedAt ?? live.createdAt) : null,
+      // a clip waiting on the server's list has not started: its time starts when the worker releases it
+      startedAt: live && !live.waitingForSlot ? (live.startedAt ?? askedAt(live)) : null,
       lastTryAt: newest?.createdAt ?? null,
       queued: !!live && !live.startedAt,
+      waiting: !!live?.waitingForSlot,
       finishing: !approved && !!newest && newest.status === "succeeded" && newest.createdAt >= recent,
       failed: newest && !approved && newest.status === "failed" ? "The last try did not finish." : null,
       stopped: !!newest && !approved && newest.status === "cancelled",
@@ -233,7 +247,7 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
     engines: engines.map((e) => ({ value: e.value, label: e.label, paid: e.paid, test: e.test })),
     suggested,
     atOnce: getGenerationConfig().limits.maxActivePerProject,
-    activeInProject: active.length,
+    activeInProject: active.filter((j) => !j.waitingForSlot).length,
     typicalSeconds,
   };
 }

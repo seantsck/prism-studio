@@ -153,6 +153,8 @@ export class GenerationWorker {
       now: this.now().toISOString(),
       leaseMs: this.config.worker.leaseMs,
       limit,
+      // the Film waiting list: jobs waiting for a slot are started here as the project's slots free up
+      maxActivePerProject: this.config.limits.maxActivePerProject,
     });
     await Promise.all(claimed.map((c) => this.process(c)));
     return claimed.length;

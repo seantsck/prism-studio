@@ -36,6 +36,7 @@
     "story:db:provision": "tsx --env-file=.env.local scripts/story-db-provision.mts",
     "daemon:acceptance": "tsx --env-file=.env.local scripts/daemon-acceptance.mts",
     "db:generation": "tsx --env-file=.env.local scripts/db-generation.mts",
+    "db:film-waiting": "tsx --env-file=.env.local scripts/db-film-waiting.mts",
     "db:generation:cleanup": "tsx --env-file=.env.local scripts/generation-cleanup.mts",
     "worker:db:provision": "tsx --env-file=.env.local scripts/worker-db-provision.mts",
     "worker:db:check": "tsx --env-file=.env.local scripts/worker-db-check.mts",

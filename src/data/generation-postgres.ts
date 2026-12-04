@@ -1,3 +1,4 @@
+import { WAITING_RUN_AT } from "./generation-waiting";
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { ZodType } from "zod";
@@ -67,6 +68,9 @@ const EVENT = jobSpec("generation_job_events", generationEventSchema);
 
 const active = ACTIVE_STATUSES.map((s) => `'${s}'`).join(", ");
 const workable = WORKABLE_STATUSES.map((s) => `'${s}'`).join(", ");
+
+/** one worker at a time releases waiting jobs (several worker processes may claim at once) */
+const WAITING_LOCK = 770_077;
 
 const parseJob = (r: Row): GenerationJob => generationJobSchema.parse(flatFromRow(r, JOB));
 const parseOutput = (r: Row): GenerationOutput => generationOutputSchema.parse(flatFromRow(r, OUTPUT));
@@ -266,10 +270,11 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
         );
       }
       const open = await c.query(
-        `select count(*)::int as n from generation_jobs where project_id = $1 and status in (${active})`,
+        `select count(*)::int as n from generation_jobs
+          where project_id = $1 and status in (${active}) and not waiting_for_slot`,
         [a.projectId],
       );
-      if (open.rows[0].n >= input.limits.maxActivePerProject) {
+      if (!input.waitForSlot && open.rows[0].n >= input.limits.maxActivePerProject) {
         throw new GenerationSubmitError(
           "project_busy",
           `This project already has ${open.rows[0].n} active generations (limit ${input.limits.maxActivePerProject}).`,
@@ -281,7 +286,7 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
            and created_at > $3::timestamptz - interval '60 seconds'`,
         [a.projectId, a.createdBy, input.now],
       );
-      if (recent.rows[0].n >= input.limits.maxSubmitsPerMinutePerUser) {
+      if (!input.waitForSlot && recent.rows[0].n >= input.limits.maxSubmitsPerMinutePerUser) {
         throw new GenerationSubmitError(
           "throttled",
           "You are submitting generations too quickly. Wait a moment and try again.",
@@ -312,10 +317,12 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
         idempotency_key: input.job.idempotencyKey,
         queue_priority: input.job.queuePriority,
         max_attempts: input.job.maxAttempts,
-        next_run_at: input.now,
+        // a job on the waiting list is never due until the worker releases it (an older worker never claims it)
+        next_run_at: input.waitForSlot ? WAITING_RUN_AT : input.now,
         estimated_cost: input.estimate.amount,
         currency: input.job.currency,
         created_by: attempt.createdBy,
+        ...(input.waitForSlot ? { waiting_for_slot: true } : {}),
       };
       const cols = Object.keys(jobRow);
       const inserted = await c.query(
@@ -342,8 +349,14 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       );
       await c.query(
         `insert into generation_job_events (project_id, job_id, attempt_id, at, from_status, to_status, note)
-         values ($1, $2, $3, $4, null, 'queued', 'Submitted by user')`,
-        [a.projectId, job.id, attempt.id, input.now],
+         values ($1, $2, $3, $4, null, 'queued', $5)`,
+        [
+          a.projectId,
+          job.id,
+          attempt.id,
+          input.now,
+          input.waitForSlot ? "Submitted by user: waiting for a free slot" : "Submitted by user",
+        ],
       );
       return { attempt, job, duplicate: false };
     });
@@ -477,7 +490,8 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
 
       const open = await c.query(
         `select count(*)::int as n from generation_jobs
-          where project_id = $1 and status in ('queued','submitting','submitted','processing','ingesting','cancel_requested')`,
+          where project_id = $1 and status in ('queued','submitting','submitted','processing','ingesting','cancel_requested')
+            and not waiting_for_slot`,
         [a.projectId],
       );
       if (open.rows[0].n >= input.limits.maxActivePerProject) {
@@ -736,11 +750,12 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
     });
   }
 
-  async listActiveProjectJobs(projectId: string) {
+  async listActiveProjectJobs(projectId: string, opts: { withWaiting?: boolean } = {}) {
     return this.tx(async (c) =>
       (
         await c.query(
-          `select * from generation_jobs where project_id = $1 and status in (${active}) order by created_at`,
+          `select * from generation_jobs where project_id = $1 and status in (${active})
+             ${opts.withWaiting ? "" : "and not waiting_for_slot"} order by created_at`,
           [projectId],
         )
       ).rows.map(parseJob),
@@ -894,8 +909,10 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
     now: string;
     leaseMs: number;
     limit: number;
+    maxActivePerProject?: number;
   }): Promise<ClaimedJob[]> {
     return this.tx(async (c) => {
+      if (opts.maxActivePerProject) await this.releaseWaiting(c, opts.now, opts.maxActivePerProject);
       const claimed = (
         await c.query(
           `with due as (
@@ -935,6 +952,35 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
         ];
       });
     });
+  }
+
+  /**
+   * The Film waiting list: each project's waiting jobs, oldest first, are made due as far as the project has free
+   * slots (its active jobs that are not waiting). Same transaction as the claim, so a released job is claimed at once.
+   */
+  private async releaseWaiting(c: PoolClient, now: string, maxActivePerProject: number) {
+    await c.query("select pg_advisory_xact_lock($1)", [WAITING_LOCK]);
+    const released = (
+      await c.query(
+        `with waiting as (
+           select id, project_id, row_number() over (partition by project_id order by created_at, id) as n
+             from generation_jobs where waiting_for_slot and status = 'queued'
+         ),
+         busy as (
+           select project_id, count(*)::int as n from generation_jobs
+            where status in (${active}) and not waiting_for_slot
+              and project_id in (select project_id from waiting)
+            group by project_id
+         )
+         update generation_jobs j
+            set waiting_for_slot = false, next_run_at = $1::timestamptz
+           from waiting w left join busy b on b.project_id = w.project_id
+          where j.id = w.id and w.n <= $2::int - coalesce(b.n, 0)
+          returning j.*`,
+        [now, maxActivePerProject],
+      )
+    ).rows.map(parseJob);
+    for (const job of released) await this.event(c, job, "queued", "queued", "A slot came free", now);
   }
 
   async heartbeat(jobId: string, leaseToken: string, now: string, leaseMs: number) {

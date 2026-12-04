@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { filmRunStage, stageOf, type Stage } from "./film-run-stage";
@@ -137,8 +137,6 @@ export function ClipsPanel({
   scenes,
   engines,
   suggested,
-  atOnce,
-  activeInProject,
   typicalSeconds,
 }: { slug: string; episodeId: string; episodeSlug: string } & EpisodeClipsState) {
   const router = useRouter();
@@ -148,57 +146,6 @@ export function ClipsPanel({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [checked, setChecked] = useState(false);
-  // what was confirmed, at the price confirmed for each shot (sent again as slots free up; never re-priced upward)
-  const [waiting, setWaiting] = useState<{
-    model: string;
-    sceneId: string;
-    items: Array<{ id: string; usd: number }>;
-    preSpend: boolean;
-  } | null>(null);
-  // what waits is kept for this tab too, so a reload (or leaving and coming back) never drops it: it is sent again from
-  // where it was, at the price confirmed for it
-  const waitKey = `prism-film-waiting:${episodeId}`;
-  const restored = useRef(false);
-  useEffect(() => {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(waitKey) ?? "null") as {
-        model?: unknown;
-        sceneId?: unknown;
-        items?: unknown;
-        preSpend?: unknown;
-      } | null;
-      if (saved && typeof saved.model === "string" && Array.isArray(saved.items) && saved.items.length) {
-        const items = saved.items.filter(
-          (x): x is { id: string; usd: number } =>
-            !!x &&
-            typeof (x as { id?: unknown }).id === "string" &&
-            typeof (x as { usd?: unknown }).usd === "number",
-        );
-        // read after the first paint (the server has no storage), as the other boxes do
-        if (items.length)
-          // eslint-disable-next-line react-hooks/set-state-in-effect
-          setWaiting({
-            model: saved.model,
-            sceneId: typeof saved.sceneId === "string" ? saved.sceneId : "",
-            items,
-            preSpend: saved.preSpend === true,
-          });
-      }
-    } catch {
-      /* no storage here: what waits is kept while the page is open */
-    }
-    restored.current = true;
-  }, [waitKey]);
-  useEffect(() => {
-    if (!restored.current) return;
-    try {
-      if (waiting?.items.length) sessionStorage.setItem(waitKey, JSON.stringify(waiting));
-      else sessionStorage.removeItem(waitKey);
-    } catch {
-      /* kept while the page is open */
-    }
-  }, [waiting, waitKey]);
-
   // the shots asked for in this run (kept for this tab, so a reload still shows the run's progress)
   const [run, setRun] = useState<string[]>([]);
   // when this run was started: a failed or stopped try from BEFORE it is an old result, not this run's
@@ -232,13 +179,12 @@ export function ClipsPanel({
       /* the run is still shown until the page is left */
     }
   };
-  // STOP: what waits its turn here is dropped (never sent, never charged); what the server has is cancelled there
+  // STOP: on the server, a clip waiting its turn is taken off the list (never charged); one being made is cancelled
   const [stopping, setStopping] = useState(false);
+  // a Film request on its way (it may take a minute for a long list)
+  const [sending, setSending] = useState(false);
   const stop = async (shotIds: string[] | null) => {
     setStopping(true);
-    setWaiting((w) =>
-      !w || !shotIds ? null : { ...w, items: w.items.filter((x) => !shotIds.includes(x.id)) },
-    );
     try {
       const form = new FormData();
       form.set("projectSlug", slug);
@@ -265,8 +211,10 @@ export function ClipsPanel({
   const inScope = scenes.filter((s) => !sceneId || s.id === sceneId).flatMap((s) => s.shots);
   const all = scenes.flatMap((s) => s.shots);
   const count = (stage: Stage, list = inScope) => list.filter((s) => stageOf(s) === stage).length;
-  const busyCount = all.filter((s) => s.making || s.finishing).length;
-  const active = busyCount > 0 || !!waiting?.items.length;
+  // being filmed (or about to be); what waits on the server's list for a slot is counted on its own
+  const busyCount = all.filter((s) => (s.making && !s.waiting) || s.finishing).length;
+  const waitingCount = all.filter((s) => s.waiting).length;
+  const active = busyCount > 0 || waitingCount > 0 || sending;
   const filmable = inScope.filter((s) => ["ready", "failed", "stopped"].includes(stageOf(s)));
   const engineLabel = engines.find((e) => e.value === model)?.label ?? model;
 
@@ -278,46 +226,6 @@ export function ClipsPanel({
     for (const [k, v] of Object.entries(extra)) form.set(k, v);
     return form;
   };
-
-  // what was confirmed and waits for a free slot is sent again every few seconds, one request at a time
-  const inFlight = useRef(false);
-  const lastTry = useRef(0);
-  useEffect(() => {
-    if (!waiting?.items.length || inFlight.current) return;
-    if (Date.now() - lastTry.current < 3000) return;
-    if (atOnce - activeInProject <= 0) return;
-    lastTry.current = Date.now();
-    inFlight.current = true;
-    const form = new FormData();
-    form.set("projectSlug", slug);
-    form.set("episodeId", episodeId);
-    form.set("model", waiting.model);
-    if (waiting.sceneId) form.set("sceneId", waiting.sceneId);
-    form.set("shotIds", waiting.items.map((x) => x.id).join(","));
-    form.set("preSpend", waiting.preSpend ? "1" : "");
-    // the total confirmed for what waits: the server refuses to start anything that now costs more
-    form.set("confirmedTotalUsd", waiting.items.reduce((t, x) => t + x.usd, 0).toFixed(4));
-    void (async () => {
-      try {
-        const r = await filmShots(form);
-        if (!r.ok) {
-          setMessage({ ok: false, text: `Not started: ${r.error}` });
-          setWaiting(null);
-          return;
-        }
-        const done = new Set([...r.started, ...r.skipped.map((x) => x.id)]);
-        if (r.skipped.length)
-          setNotStarted((n) => ({ ...n, ...Object.fromEntries(r.skipped.map((x) => [x.id, x.why])) }));
-        setWaiting((w) => (w ? { ...w, items: w.items.filter((x) => !done.has(x.id)) } : w));
-        if (r.skipped.length) setMessage({ ok: false, text: r.message });
-        if (r.started.length) router.refresh();
-      } catch {
-        /* a network blip: what waits stays, and the next refresh tries again */
-      } finally {
-        inFlight.current = false;
-      }
-    })();
-  });
 
   const approve = async () => {
     setBusy(true);
@@ -333,14 +241,41 @@ export function ClipsPanel({
     }
   };
 
-  const start = (a: Asking, preSpend: boolean) => {
+  // FILM: one request at the confirmed price. The server starts what fits in the project's free slots and puts the
+  // rest on its waiting list, where the worker starts each in turn: nothing depends on this page staying open.
+  const start = async (a: Asking, preSpend: boolean) => {
     setAsking(null);
     setChecked(false);
-    lastTry.current = 0;
-    setWaiting({ model, sceneId, items: a.items, preSpend });
     remember(a.items.map((x) => x.id));
-    // the progress box says what is being filmed
     setMessage(null);
+    setSending(true);
+    try {
+      const r = await filmShots(
+        formOf({
+          model,
+          shotIds: a.items.map((x) => x.id).join(","),
+          preSpend: preSpend ? "1" : "",
+          // the total confirmed: the server refuses to start anything that now costs more
+          confirmedTotalUsd: a.items.reduce((t, x) => t + x.usd, 0).toFixed(4),
+        }),
+      );
+      if (!r.ok) {
+        setMessage({ ok: false, text: `Not started: ${r.error}` });
+        return;
+      }
+      if (r.skipped.length) {
+        setNotStarted(Object.fromEntries(r.skipped.map((x) => [x.id, x.why])));
+        setMessage({ ok: false, text: r.message });
+      }
+    } catch {
+      setMessage({
+        ok: false,
+        text: "The request did not finish. Some shots may be on their way: the page shows what was sent. Press Film again for the rest.",
+      });
+    } finally {
+      setSending(false);
+      router.refresh();
+    }
   };
 
   const ask = async () => {
@@ -389,19 +324,18 @@ export function ClipsPanel({
   const runShots = (run.length ? run : all.filter((x) => x.making || x.finishing).map((x) => x.id))
     .map((id) => byId.get(id))
     .filter((x): x is ClipShot => !!x);
-  const waitingIds = new Set(waiting?.items.map((x) => x.id) ?? []);
   const runIds = new Set(run);
   // what each shot of the run is now, for this run: an old failure or stop (from before the run) is not this run's,
   // a shot the server just took counts as about to start until the page catches up, and a shot this run could not
   // start says why
-  const runStageOf = (x: ClipShot) => filmRunStage(x, { waitingIds, notStarted, runAt });
+  const runStageOf = (x: ClipShot) => filmRunStage(x, { notStarted, runAt });
   const runStages = runShots.map(runStageOf);
   const n = (k: ReturnType<typeof runStageOf>) => runStages.filter((s) => s === k).length;
   const progress = {
     total: runShots.length,
     done: runShots.filter((x) => x.clip && !x.clip.outOfDate).length,
     filming: runShots.filter((x) => (x.making && !x.queued) || x.finishing).length,
-    queued: runShots.filter((x) => x.making && x.queued).length + n("sending"),
+    queued: runShots.filter((x) => x.making && x.queued && !x.waiting).length + n("sending"),
     waiting: n("waiting"),
     failed: n("failed"),
     stopped: n("stopped"),
@@ -455,7 +389,7 @@ export function ClipsPanel({
         <span className="text-muted" data-testid="clips-summary">
           {plural(clipCount, "shot")} of {all.length} {clipCount === 1 ? "has" : "have"} a clip
           {busyCount ? ` · ${busyCount} being filmed` : ""}
-          {waiting?.items.length ? ` · ${waiting.items.length} waiting their turn` : ""}
+          {waitingCount ? ` · ${waitingCount} waiting their turn` : ""}
         </span>
       </div>
 
@@ -506,14 +440,16 @@ export function ClipsPanel({
         <Button
           type="button"
           onClick={() => void ask()}
-          disabled={busy || !model || filmable.length === 0}
+          disabled={busy || sending || !model || filmable.length === 0}
           data-testid="clips-film"
         >
           {busy
             ? "Working out the price…"
-            : filmable.length
-              ? `${approveCount ? "2. " : ""}Film ${plural(filmable.length, "shot")}`
-              : "Nothing to film right now"}
+            : sending
+              ? "Sending the shots…"
+              : filmable.length
+                ? `${approveCount ? "2. " : ""}Film ${plural(filmable.length, "shot")}`
+                : "Nothing to film right now"}
         </Button>
         {clipCount ? (
           <Link
@@ -646,7 +582,7 @@ export function ClipsPanel({
                       ) : (
                         <div className="aspect-video w-full bg-panel2" />
                       )}
-                      {s.making && s.startedAt ? (
+                      {s.making && !s.waiting && s.startedAt ? (
                         <ShotTimer
                           elapsed={(now - Date.parse(s.startedAt)) / 1000}
                           typical={typical}
@@ -680,9 +616,9 @@ export function ClipsPanel({
                         >
                           {stage === "clip" && s.clip?.outOfDate
                             ? "out of date"
-                            : stage === "making" && s.queued
+                            : stage === "making" && s.queued && !s.waiting
                               ? "about to start"
-                              : runIds.has(s.id) && waitingIds.has(s.id)
+                              : s.waiting
                                 ? "waiting its turn"
                                 : runIds.has(s.id) && notStarted[s.id]
                                   ? "not started"
@@ -695,7 +631,7 @@ export function ClipsPanel({
                               : ""
                             : ""}
                         </span>
-                        {s.making || waiting?.items.some((x) => x.id === s.id) ? (
+                        {s.making ? (
                           <button
                             type="button"
                             className="text-fail hover:underline disabled:opacity-40"
@@ -807,8 +743,8 @@ function FilmProgress({
         {parts.join(" · ")}
         {!finished
           ? typical
-            ? `. A clip usually takes ${roughly(typical)} with this engine; the engine may film them one after another. You can leave this page: what was started keeps going, and what waits its turn is sent while the page is open. Stop filming drops what has not started (never charged) and asks the engine to stop the rest (it may charge for what it has done).`
-            : ". No clip has been filmed with this engine here yet, so there is no time estimate. Keep this page open until every shot has started."
+            ? `. A clip usually takes ${roughly(typical)} with this engine; the engine may film them one after another. You can close this page: the shots waiting their turn are kept by Prism and start on their own. Stop filming drops what has not started (never charged) and asks the engine to stop the rest (it may charge for what it has done).`
+            : ". No clip has been filmed with this engine here yet, so there is no time estimate. You can close this page: the shots waiting their turn are kept by Prism and start on their own."
           : failed || stopped
             ? ". Press Film again to film the failed or stopped ones."
             : ""}
