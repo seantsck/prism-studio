@@ -65,8 +65,10 @@ export async function recordRun(args: {
   title: string;
   path: string;
   attemptIds: string[];
+  /** an episode video: the render to tell about (0080) */
+  renderId?: string;
 }): Promise<boolean> {
-  if (!args.attemptIds.length) return false;
+  if (!args.attemptIds.length && !args.renderId) return false;
   try {
     const user = await requireUser();
     await (
@@ -79,6 +81,7 @@ export async function recordRun(args: {
       link: `${await siteOrigin()}${args.path}`,
       email: user.email,
       attemptIds: args.attemptIds.slice(0, 1000),
+      renderId: args.renderId ?? null,
     });
     return true;
   } catch {

@@ -56,6 +56,7 @@ const worker = new PostgresRunNotifications(workerPool, WORKER_PREAMBLE);
 const attempts: string[] = [];
 const endpoints: string[] = [];
 let runId = "";
+let renderId = "";
 
 async function asWorker(sql: string, params: unknown[] = []) {
   const c = await workerPool.connect();
@@ -215,6 +216,77 @@ try {
     t4.error ?? "",
   );
 
+  // ── 0080: an episode video (a render, not clip tries) ──
+  const ep = data.episodes[0]!;
+  const hex = "a".repeat(64);
+  renderId = (
+    await pool.query(
+      `insert into episode_renders (project_id, episode_id, edit_id, number, edit_revision, manifest,
+         manifest_fingerprint, state_fingerprint, profile, profile_id, output_filename, status, segments_total,
+         segments_done, started_at, heartbeat_at)
+       values ($1, $2, gen_random_uuid(), (select coalesce(max(number), 0) + 1 from episode_renders where episode_id = $2),
+         0, '{"segments": []}', $3, $3, '{}', 'notify-test', 'notify-test.mp4', 'queued', 4, 0, null, null)
+       returning id`,
+      [projectId, ep.id, hex],
+    )
+  ).rows[0].id;
+  const renderRun = await owner.createRun({
+    ...run,
+    kind: "render",
+    title: "Notify test: filming",
+    attemptIds: [],
+    renderId,
+  });
+  check("the owner records a run for a render (no clip tries)", renderRun.renderId === renderId);
+  const r0 = emails.length;
+  await notifier.check();
+  check(
+    "nothing is said while the video is being made",
+    emails.length === r0,
+    `${emails.length - r0} emails`,
+  );
+  // through its lifecycle as the render worker would move it: making parts, then an error
+  await pool.query(
+    "update episode_renders set status = 'rendering_segments', started_at = now(), heartbeat_at = now() where id = $1",
+    [renderId],
+  );
+  await pool.query(
+    "update episode_renders set status = 'failed', failed_at = now(), error_code = 'test', error_message = 'test' where id = $1",
+    [renderId],
+  );
+  await notifier.check();
+  await notifier.check();
+  const said = emails.slice(r0).map((e) => e.subject);
+  check(
+    "told once that the video could not be made",
+    said.length === 1 && said[0] === "Notify test: filming could not be made",
+    JSON.stringify(said),
+  );
+  const t5 = await asWorker("select manifest from episode_renders where id = $1", [renderId]);
+  check(
+    "the worker cannot read a render's manifest",
+    !!t5.error && /permission denied/.test(t5.error),
+    t5.error ?? "",
+  );
+  const t6 = await asWorker("update episode_renders set status = 'queued' where id = $1", [renderId]);
+  check(
+    "the worker cannot change a render",
+    !!t6.error && /permission denied/.test(t6.error),
+    t6.error ?? "",
+  );
+  const t7 = await pool
+    .query(
+      "insert into run_notifications (project_id, user_id, kind, title, link, attempt_ids) values ($1, $2, 'render', 'Notify test: filming', 'https://x', '{}')",
+      [projectId, dev.id],
+    )
+    .then(() => null)
+    .catch((e: Error) => e.message);
+  check(
+    "a run with neither clip tries nor a render is refused",
+    !!t7 && /attempt_ids_check/.test(t7),
+    t7 ?? "",
+  );
+
   // ── a device the push service no longer knows ──
   gone.add(endpoint);
   await owner.createRun({ ...run, attemptIds: [attempts[1]!] });
@@ -230,6 +302,8 @@ try {
     await pool.query("delete from push_subscriptions where endpoint = any($1)", [endpoints]);
   if (attempts.length)
     await pool.query("delete from generation_attempts where id = any($1::uuid[])", [attempts]);
+  if (renderId)
+    await pool.query("delete from episode_renders where id = $1", [renderId]).catch(() => undefined);
   if (workerUrl) await workerPool.end();
 }
 

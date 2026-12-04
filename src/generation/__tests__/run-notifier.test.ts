@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MemoryRunNotifications } from "@/data/run-notifications";
+import { MemoryRunNotifications, renderJob } from "@/data/run-notifications";
 import type { RunJob } from "@/domain/run-notify";
 import { PushGone, RunNotifier, type Email, type Push } from "../run-notifier";
 
@@ -118,5 +118,54 @@ describe("run notifications, the worker's side", () => {
     await store.createRun(run);
     await new RunNotifier(store, { email: null, push: null }, silent, 0).check();
     expect(store.runs[0]!.notifiedAt).toBeNull();
+  });
+
+  it("an episode video: told once when it is ready, or that it could not be made", async () => {
+    for (const [status, subject] of [
+      ["completed", "Episode 1 video is ready"],
+      ["failed", "Episode 1 video could not be made"],
+    ] as const) {
+      let now = "assembling";
+      const at = new Date().toISOString();
+      const store = new MemoryRunNotifications(
+        async () => [],
+        async () => [renderJob({ status: now, created_at: at, heartbeat_at: at })],
+      );
+      const emails: Email[] = [];
+      const notifier = new RunNotifier(
+        store,
+        { email: async (m) => void emails.push(m), push: null },
+        silent,
+        0,
+      );
+      await store.createRun({
+        ...run,
+        kind: "render",
+        title: "Episode 1 video",
+        attemptIds: [],
+        renderId: "r1",
+      });
+      await notifier.check();
+      expect(emails).toHaveLength(0);
+      now = status;
+      await notifier.check();
+      await notifier.check();
+      expect(emails.map((e) => e.subject)).toEqual([subject]);
+      expect((await store.openRuns(10)).length).toBe(0);
+    }
+  });
+
+  it("a render's heartbeat counts as moving; one never picked up is said to be stuck", () => {
+    const t = "2026-12-04T12:00:00.000Z";
+    expect(
+      renderJob({ status: "rendering_segments", created_at: t, heartbeat_at: "2026-12-04T12:30:00Z" }),
+    ).toMatchObject({
+      status: "running",
+      startedAt: "2026-12-04T12:30:00Z",
+    });
+    expect(renderJob({ status: "queued", created_at: t })).toMatchObject({
+      status: "running",
+      startedAt: null,
+    });
   });
 });

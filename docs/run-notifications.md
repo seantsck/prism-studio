@@ -34,3 +34,13 @@ creator when it is done: an email, and a push on every browser or phone they tur
 Both tables are owner-only for the app. The worker role may read them, change only a run's status columns
 (`finished_at`, `notified_at`, `stalled_notified_at`, `outcome`, and only until it is told), mark a device welcomed,
 and delete a gone device. Checked on a disposable database by `npm run db:run-notifications`.
+
+## The episode video (0080)
+
+"Make the episode video" (and Try again) records a run of kind `render` that points at the render
+(`run_notifications.render_id`; its `attempt_ids` are empty). The notifier reads the render as one job: completed =
+done ("<episode> video is ready"), failed or cancelled = "could not be made" (with Try again), and its heartbeat counts
+as moving, so "nothing has moved for N minutes" means the render worker really stopped (or never picked it up). The
+generation worker may read only a render's id, status and times (`grant select (id, status, created_at, started_at,
+heartbeat_at, completed_at, failed_at)`); never its manifest, output or anything else, and it cannot change a render.
+Before 0080 is applied, recording the run fails quietly: the video is still made, only the message is missing.

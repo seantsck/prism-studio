@@ -84,6 +84,19 @@ export function runMessage(
   news: Exclude<RunNews, null>,
   kind = "film",
 ): { subject: string; body: string } {
+  if (kind === "render") {
+    if (news.kind === "stalled")
+      return {
+        subject: `${title}: nothing has moved for ${news.minutes} minutes`,
+        body: `The episode video hasn't moved for ${news.minutes} minutes. Open the page to check: if it stays stuck, the render worker may be down.`,
+      };
+    return t.done
+      ? { subject: `${title} is ready`, body: "Your episode video is ready to watch and download." }
+      : {
+          subject: `${title} could not be made`,
+          body: "The episode video stopped with an error. Open the page to see why, and press Try again (the parts already made are kept).",
+        };
+  }
   const w = WORDS[kind] ?? WORDS.film!;
   if (news.kind === "stalled")
     return {

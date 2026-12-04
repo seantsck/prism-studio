@@ -18,6 +18,8 @@ export const RUN_KINDS = [
   "looks",
   "places",
   "cast",
+  // 0080: an episode video (one render, not clip tries)
+  "render",
 ] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
 
@@ -30,6 +32,8 @@ export interface RunNotification {
   link: string;
   email: string | null;
   attemptIds: string[];
+  /** 0080: the render this run is about (its attempt ids are then empty) */
+  renderId: string | null;
   createdAt: string;
   stalledNotifiedAt: string | null;
   finishedAt: string | null;
@@ -56,6 +60,7 @@ export interface NewRun {
   link: string;
   email: string | null;
   attemptIds: string[];
+  renderId?: string | null;
 }
 
 /** the owner's side (RLS as the signed-in user) */
@@ -79,6 +84,8 @@ export interface RunNotificationOwner {
 export interface RunNotificationWorker {
   openRuns(limit: number): Promise<RunNotification[]>;
   jobsOf(attemptIds: string[]): Promise<RunJob[]>;
+  /** a render's state as one job (0080): ready = succeeded; its last heartbeat counts as moving */
+  renderJobOf(renderId: string): Promise<RunJob[]>;
   /** takes a finished run to tell about (finished_at); false when another worker already did (so only one sends) */
   claimFinished(id: string, at: string): Promise<boolean>;
   /** the run told about (notified_at), with what was sent: it leaves the open runs */
@@ -101,6 +108,7 @@ const runOf = (r: Record<string, unknown>): RunNotification => ({
   link: String(r.link),
   email: r.email == null ? null : String(r.email),
   attemptIds: (r.attempt_ids as string[]).map(String),
+  renderId: r.render_id == null ? null : String(r.render_id),
   createdAt: iso(r.created_at)!,
   stalledNotifiedAt: iso(r.stalled_notified_at),
   finishedAt: iso(r.finished_at),
@@ -146,9 +154,21 @@ export class PostgresRunNotifications implements RunNotificationOwner, RunNotifi
       runOf(
         (
           await c.query(
-            `insert into run_notifications (project_id, user_id, kind, title, link, email, attempt_ids)
-             values ($1, $2, $3, $4, $5, $6, $7::uuid[]) returning *`,
-            [run.projectId, run.userId, run.kind, run.title, run.link, run.email, run.attemptIds],
+            run.renderId
+              ? `insert into run_notifications (project_id, user_id, kind, title, link, email, attempt_ids, render_id)
+                 values ($1, $2, $3, $4, $5, $6, $7::uuid[], $8) returning *`
+              : `insert into run_notifications (project_id, user_id, kind, title, link, email, attempt_ids)
+                 values ($1, $2, $3, $4, $5, $6, $7::uuid[]) returning *`,
+            [
+              run.projectId,
+              run.userId,
+              run.kind,
+              run.title,
+              run.link,
+              run.email,
+              run.attemptIds,
+              ...(run.renderId ? [run.renderId] : []),
+            ],
           )
         ).rows[0],
       ),
@@ -218,6 +238,17 @@ export class PostgresRunNotifications implements RunNotificationOwner, RunNotifi
         completedAt: iso(r.completed_at),
         createdAt: iso(r.created_at)!,
       })),
+    );
+  }
+
+  async renderJobOf(renderId: string): Promise<RunJob[]> {
+    return this.tx(async (c) =>
+      (
+        await c.query(
+          "select status, created_at, started_at, heartbeat_at, completed_at, failed_at from episode_renders where id = $1",
+          [renderId],
+        )
+      ).rows.map((r) => renderJob(r)),
     );
   }
 
@@ -292,15 +323,36 @@ export class PostgresRunNotifications implements RunNotificationOwner, RunNotifi
   }
 }
 
+/** A render as one job of its run: completed = succeeded, failed / cancelled as they are, the rest still going. */
+export function renderJob(r: Record<string, unknown>): RunJob {
+  const status = String(r.status);
+  return {
+    status:
+      status === "completed"
+        ? "succeeded"
+        : status === "failed" || status === "cancelled"
+          ? status
+          : "running",
+    // its heartbeat is the latest sign of work (a render runs for minutes without a part finishing)
+    startedAt: iso(r.heartbeat_at) ?? iso(r.started_at),
+    completedAt: iso(r.completed_at) ?? iso(r.failed_at),
+    createdAt: iso(r.created_at)!,
+  };
+}
+
 /** Memory mode and tests: the same rules in a process. */
 export class MemoryRunNotifications implements RunNotificationOwner, RunNotificationWorker {
   runs: RunNotification[] = [];
   pushes: PushSubscriptionRow[] = [];
-  constructor(private readonly jobs: (attemptIds: string[]) => Promise<RunJob[]>) {}
+  constructor(
+    private readonly jobs: (attemptIds: string[]) => Promise<RunJob[]>,
+    private readonly renders: (renderId: string) => Promise<RunJob[]> = async () => [],
+  ) {}
 
   async createRun(run: NewRun) {
     const row: RunNotification = {
       ...run,
+      renderId: run.renderId ?? null,
       id: randomUUID(),
       createdAt: new Date().toISOString(),
       stalledNotifiedAt: null,
@@ -333,6 +385,9 @@ export class MemoryRunNotifications implements RunNotificationOwner, RunNotifica
   }
   jobsOf(attemptIds: string[]) {
     return this.jobs(attemptIds);
+  }
+  renderJobOf(renderId: string) {
+    return this.renders(renderId);
   }
   async claimFinished(id: string, at: string) {
     const r = this.runs.find((x) => x.id === id);

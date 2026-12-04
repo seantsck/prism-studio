@@ -10,6 +10,7 @@ import { RenderError } from "@/render/repository";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { getEpisodeEditRepo } from "./episode-edits";
 import { getEpisodeRenderRepo, kickInlineRenderWorker } from "./episode-renders";
+import { recordRun } from "./run-notifications";
 import { getRepo, requireProjectFresh } from "./repo";
 
 /**
@@ -85,6 +86,15 @@ async function requestEpisodeRender_impl(form: FormData): Promise<ActionResult> 
     now: new Date().toISOString(),
   });
   await kickInlineRenderWorker();
+  // tell the creator when the video is ready (or could not be made): never fails the request (0080)
+  await recordRun({
+    kind: "render",
+    projectId: data.project.id,
+    title: `${episode.title || "Episode"} video`,
+    path: `/projects/${slug}/episodes/${episode.slug}/edit`,
+    attemptIds: [],
+    renderId: render.id,
+  });
   refresh(slug);
   return { ok: true, message: `Render #${render.number} queued (Edit revision ${saved.number}).` };
 }
@@ -104,6 +114,15 @@ export async function retryEpisodeRender(form: FormData): Promise<ActionResult> 
           await getEpisodeRenderRepo()
         ).retry(data.project.id, str(form, "renderId"), new Date().toISOString());
         await kickInlineRenderWorker();
+        const episode = data.episodes.find((e) => e.id === r.episodeId);
+        await recordRun({
+          kind: "render",
+          projectId: data.project.id,
+          title: `${episode?.title || "Episode"} video`,
+          path: episode ? `/projects/${slug}/episodes/${episode.slug}/edit` : `/projects/${slug}`,
+          attemptIds: [],
+          renderId: r.id,
+        });
         refresh(slug);
         return { ok: true, message: `Render #${r.number} queued again.` };
       } catch (err) {
