@@ -356,6 +356,35 @@ describe("reference integrity: slots, origins and the Production Frame's lineage
     );
   });
 
+  it("no view chosen: the Location's main picture stands for the place, so a frame drawn from it is verified", () => {
+    const data = seed();
+    const shot = shotByCode(data, "3A");
+    const lobby = locationOf(data, "3A");
+    const main = addImage(data, "lobby-main", { width: 1536, height: 864 });
+    main.purpose = "location_ref";
+    lobby.visualBible = { canonicalAssetId: main.id, entries: [] };
+    // a shot with nobody in it: the place is its only reference
+    shot.characters = [];
+    generatedFrame(data, [main.id]);
+    const r = integrityOf(data);
+    expect(r.slots).toEqual([
+      expect.objectContaining({
+        kind: "location_view",
+        label: "Location main picture",
+        status: "ready",
+        assetId: main.id,
+      }),
+    ]);
+    expect(r.slots[0]!.detail).toMatch(/the Location's main picture stands for it/);
+    expect(r.lineage.status).toBe("verified");
+    expect(referenceIntegrityAcknowledgements(r)).toEqual([]);
+
+    // a frame drawn without it is named as such, never "no stored reference image"
+    generatedFrame(data, [], "frame-3A-words");
+    const again = referenceIntegrityAcknowledgements(integrityOf(data));
+    expect(again.map((x) => x.id)).not.toContain(ACK_REFERENCE_MISSING);
+  });
+
   it("without a designated Canonical Identity the first stored identity image is the slot, and it says so", () => {
     const data = seed();
     const front = uploadIdentity(data, "Yumeko", "front");
