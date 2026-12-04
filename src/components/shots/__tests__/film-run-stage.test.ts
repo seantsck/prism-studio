@@ -20,7 +20,6 @@ const shot = (over: Partial<ClipShot>): ClipShot =>
     ...over,
   }) as unknown as ClipShot;
 const run = (over: Partial<Parameters<typeof filmRunStage>[1]> = {}) => ({
-  waitingIds: new Set<string>(),
   notStarted: {},
   runAt: RUN_AT,
   ...over,
@@ -31,7 +30,8 @@ describe("a shot's stage in this run", () => {
     const old = { lastTryAt: "2026-12-03T14:57:00Z" };
     expect(filmRunStage(shot({ ...old, failed: "The last try did not finish." }), run())).toBe("sending");
     expect(filmRunStage(shot({ ...old, stopped: true }), run())).toBe("sending");
-    expect(filmRunStage(shot({ ...old, failed: "x" }), run({ waitingIds: new Set(["s"]) }))).toBe("waiting");
+    // on the server's waiting list: a waiting job is a try in flight, so the old failure is no longer the newest
+    expect(filmRunStage(shot({ ...old, making: true, waiting: true }), run())).toBe("waiting");
   });
 
   it("a failure in this run is a failure; a shot the server would not start says so", () => {
@@ -40,8 +40,9 @@ describe("a shot's stage in this run", () => {
     expect(filmRunStage(shot({ failed: "x" }), run({ notStarted: { s: "no picture" } }))).toBe("notStarted");
   });
 
-  it("filming and filmed are what the server says", () => {
-    expect(filmRunStage(shot({ making: true }), run({ waitingIds: new Set(["s"]) }))).toBe("making");
+  it("filming, waiting and filmed are what the server says", () => {
+    expect(filmRunStage(shot({ making: true }), run())).toBe("making");
+    expect(filmRunStage(shot({ making: true, queued: true, waiting: true }), run())).toBe("waiting");
     expect(filmRunStage(shot({ clip: { outOfDate: false } as never }), run())).toBe("clip");
   });
 });

@@ -175,6 +175,11 @@ export interface CreateAttemptInput {
    * same shot are expected and do not make it a duplicate. The project-wide active limit still applies.
    */
   allowConcurrentOnShot?: boolean;
+  /**
+   * The Film waiting list: the job is created waiting for a free slot (see `GenerationJob.waitingForSlot`). The
+   * project's active limit and the per-minute limit do not refuse it: it is started by the worker when a slot frees.
+   */
+  waitForSlot?: boolean;
   now: string;
 }
 
@@ -257,8 +262,11 @@ export interface GenerationRepository {
    * (they are in ProjectData.attempts and pin both inputs and outputs through asset-usage).
    */
   subjectImageAssetPins(projectId: string, assetId: string): Promise<string[]>;
-  /** Cheap polling query: jobs that are not terminal. */
-  listActiveProjectJobs(projectId: string): Promise<GenerationJob[]>;
+  /**
+   * Cheap polling query: jobs that are not terminal. Jobs on the Film waiting list are left out (they take no slot)
+   * unless `withWaiting` (the Film page and Stop, which show and cancel them).
+   */
+  listActiveProjectJobs(projectId: string, opts?: { withWaiting?: boolean }): Promise<GenerationJob[]>;
   listProjectGenerations(projectId: string, filters?: GenerationFilters): Promise<ProjectGenerationRow[]>;
   listJobEvents(jobId: string): Promise<GenerationEvent[]>;
   /** queued → cancelled locally; otherwise cancel_requested (the worker asks the provider). */
@@ -328,7 +336,17 @@ export interface FinalizeSuccess {
 }
 
 export interface GenerationStore {
-  claim(opts: { workerId: string; now: string; leaseMs: number; limit: number }): Promise<ClaimedJob[]>;
+  /**
+   * `maxActivePerProject` (given by the worker): first releases jobs waiting for a slot (the Film waiting list),
+   * oldest first, as far as each project has free slots; then claims due work as before.
+   */
+  claim(opts: {
+    workerId: string;
+    now: string;
+    leaseMs: number;
+    limit: number;
+    maxActivePerProject?: number;
+  }): Promise<ClaimedJob[]>;
   /** Extends the lease. Returns false when the lease was lost (job re-claimed by someone else). */
   heartbeat(jobId: string, leaseToken: string, now: string, leaseMs: number): Promise<boolean>;
   /** Validated, lease-checked update. Mirrors execution status onto the attempt. Throws LeaseLostError. */

@@ -315,6 +315,8 @@ export async function submitCandidateSet(args: {
    * selection moves mid-way, the set is refused (or, once started, nothing more is submitted).
    */
   currentProductionFrameId?: () => Promise<string | null>;
+  /** the Film waiting list: the candidates' jobs wait on the server for a free slot (see `CreateAttemptInput`) */
+  waitForSlot?: boolean;
   now?: Date;
 }): Promise<CandidateSubmitResult> {
   const now = args.now ?? new Date();
@@ -471,6 +473,7 @@ export async function submitCandidateSet(args: {
       const created = await args.generation.createAttemptWithJob({
         ...prepared.input,
         allowConcurrentOnShot: true,
+        ...(args.waitForSlot ? { waitForSlot: true } : {}),
         limits: {
           maxActivePerProject: cap,
           maxSubmitsPerMinutePerUser: Math.max(

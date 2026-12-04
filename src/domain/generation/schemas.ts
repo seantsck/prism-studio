@@ -543,6 +543,12 @@ export const generationJobSchema = z.object({
   actualCost: z.number().min(0).nullable(),
   currency: z.string().length(3),
   createdBy: z.string().nullable(),
+  /**
+   * The Film waiting list (docs/film-waiting-list.md): a job confirmed and paid-for-on-start that waits on the server
+   * for one of the project's slots. Not counted as active for the project's limit, never claimed (its `nextRunAt` is
+   * far away) until the worker releases it, oldest first, when a slot is free. Absent before migration 0077: false.
+   */
+  waitingForSlot: z.boolean().default(false),
   createdAt: iso,
   updatedAt: iso,
 });
