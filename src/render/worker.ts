@@ -55,6 +55,11 @@ export interface RenderWorkerDeps {
   /** test seam: called after the plan is built (to change the Edit while this render runs) */
   afterPlan?: (renderId: string) => void | Promise<void>;
   logger?: (line: string) => void;
+  /**
+   * How many pieces are made at once (default 1: one after another). A render machine with several CPUs makes several
+   * pieces in parallel; the output is the same (each piece is its own ffmpeg run, joined in order).
+   */
+  pieceConcurrency?: number;
 }
 
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
@@ -109,7 +114,7 @@ export class EpisodeRenderWorker {
   }
 
   private async runClaimed({ render, leaseToken }: ClaimedRender): Promise<RenderRunResult> {
-    const { store, storage } = this.deps;
+    const { store } = this.deps;
     const dir = await mkdtemp(path.join(this.deps.tempRoot ?? tmpdir(), "prism-render-"));
     let rendered = 0;
     let reused = 0;
@@ -128,7 +133,8 @@ export class EpisodeRenderWorker {
       // downloads no source at all.
       const local = new Map<string, LocalSource>();
       const frozen = new Map<string, string | null>();
-      const lastUse = new Map<string, number>();
+      // how many pieces still need each source: a source is removed when the last of them has finished
+      const pending = new Map<string, number>();
       const usesOf = (piece: RenderPiece) => [
         ...new Set([
           ...pictureSourcesOf(piece).map((pic) => pic.assetId),
@@ -138,58 +144,45 @@ export class EpisodeRenderWorker {
       for (const piece of plan.pieces) {
         for (const pic of pictureSourcesOf(piece)) frozen.set(pic.assetId, pic.checksum);
         for (const a of piece.audio) if (!frozen.has(a.assetId)) frozen.set(a.assetId, a.checksum);
-        for (const id of usesOf(piece)) lastUse.set(id, piece.index);
+        for (const id of usesOf(piece)) pending.set(id, (pending.get(id) ?? 0) + 1);
       }
-      const fetchSource = async (assetId: string) => {
-        if (local.has(assetId)) return;
-        const checksum = frozen.get(assetId) ?? null;
-        const ref = await store.source(render.projectId, assetId);
-        if (!ref?.objectPath)
-          throw new RenderRunError(
-            "source_missing",
-            `A source of this render no longer exists (Asset ${assetId}).`,
-          );
-        const bytes = await storage.get(ref.objectPath);
-        if (!bytes)
-          throw new RenderRunError(
-            "source_missing",
-            `A source file of this render cannot be read (Asset ${assetId}).`,
-          );
-        const actual = sha256(bytes);
-        // the manifest froze the checksum (pictures); a take's audio is checked against its own Asset row
-        const expected = checksum ?? ref.checksum;
-        if (expected && expected !== actual)
-          throw new RenderRunError(
-            "source_changed",
-            "A source file changed since this render was requested; render the current revision again.",
-          );
-        const kind = sniffRenderInput(bytes);
-        if (!kind)
-          throw new RenderRunError("source_unsupported", "A source file is not a supported media format.");
-        const file = `src-${assetId}.${kind.ext}`;
-        await writeFile(path.join(dir, file), bytes);
-        let hasAudio = false;
-        if (["wav", "ogg", "flac", "mp3"].includes(kind.ext)) hasAudio = true;
-        else if (kind.ext === "mp4" || kind.ext === "webm")
-          hasAudio = (await this.renderer.probe(dir, file)).audioCodec != null;
-        local.set(assetId, { file, demuxer: kind.demuxer, hasAudio });
+      const fetching = new Map<string, Promise<void>>();
+      const fetchSource = (assetId: string) => {
+        let f = fetching.get(assetId);
+        if (!f) {
+          f = this.fetchSource(render.projectId, assetId, frozen.get(assetId) ?? null, dir, local);
+          fetching.set(assetId, f);
+        }
+        return f;
       };
-      const dropSourcesDoneBy = async (index: number) => {
-        for (const [assetId, src] of local)
-          if ((lastUse.get(assetId) ?? -1) <= index) {
+      const pieceDone = async (piece: RenderPiece) => {
+        for (const id of usesOf(piece)) {
+          const left = (pending.get(id) ?? 1) - 1;
+          pending.set(id, left);
+          if (left > 0) continue;
+          await fetching.get(id)?.catch(() => undefined);
+          const src = local.get(id);
+          if (src) {
             await rm(path.join(dir, src.file), { force: true });
-            local.delete(assetId);
+            local.delete(id);
           }
+        }
       };
 
-      // segments
-      const outs: Array<{ video: string; audio: string | null }> = [];
-      for (const piece of plan.pieces) {
+      // segments: up to `pieceConcurrency` at once (1 = one after another). Progress is the number of pieces FINISHED,
+      // written in order so it never goes backwards; the first error stops new pieces and fails the render.
+      const outs: Array<{ video: string; audio: string | null }> = new Array(plan.pieces.length);
+      const concurrency = Math.max(1, Math.floor(this.deps.pieceConcurrency ?? 1));
+      let next = 0;
+      let finished = 0;
+      let failure: unknown = null;
+      let progress: Promise<unknown> = Promise.resolve();
+      const runPiece = async (piece: RenderPiece) => {
         const name = `p${String(piece.index).padStart(4, "0")}`;
         const cached = await this.reuse(render.projectId, piece.cacheKey, plan.hasAudio, dir, name);
         if (cached) {
           reused++;
-          outs.push(cached);
+          outs[piece.index] = cached;
         } else {
           await this.deps.beforeRenderPiece?.(piece, render.id);
           for (const id of usesOf(piece)) await fetchSource(id);
@@ -215,11 +208,27 @@ export class EpisodeRenderWorker {
             this.iso(),
           );
           rendered++;
-          outs.push({ video, audio });
+          outs[piece.index] = { video, audio };
         }
-        await dropSourcesDoneBy(piece.index);
-        await store.progress(render.id, leaseToken, { segmentsDone: piece.index + 1 }, this.iso());
-      }
+        await pieceDone(piece);
+        const done = ++finished;
+        progress = progress.then(() =>
+          store.progress(render.id, leaseToken, { segmentsDone: done }, this.iso()),
+        );
+        await progress;
+      };
+      const lane = async () => {
+        while (failure == null && next < plan.pieces.length) {
+          const piece = plan.pieces[next++]!;
+          try {
+            await runPiece(piece);
+          } catch (err) {
+            failure ??= err;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(concurrency, plan.pieces.length) }, lane));
+      if (failure != null) throw failure;
 
       // assemble + verify
       await store.progress(render.id, leaseToken, { status: "assembling" }, this.iso());
@@ -340,6 +349,47 @@ export class EpisodeRenderWorker {
       await storage.remove(objectPath);
       await storage.put(objectPath, bytes, contentType);
     }
+  }
+
+  /** One source of the render, read from private storage into the temp dir and verified (see runClaimed). */
+  private async fetchSource(
+    projectId: string,
+    assetId: string,
+    checksum: string | null,
+    dir: string,
+    local: Map<string, LocalSource>,
+  ): Promise<void> {
+    const { store, storage } = this.deps;
+    const ref = await store.source(projectId, assetId);
+    if (!ref?.objectPath)
+      throw new RenderRunError(
+        "source_missing",
+        `A source of this render no longer exists (Asset ${assetId}).`,
+      );
+    const bytes = await storage.get(ref.objectPath);
+    if (!bytes)
+      throw new RenderRunError(
+        "source_missing",
+        `A source file of this render cannot be read (Asset ${assetId}).`,
+      );
+    const actual = sha256(bytes);
+    // the manifest froze the checksum (pictures); a take's audio is checked against its own Asset row
+    const expected = checksum ?? ref.checksum;
+    if (expected && expected !== actual)
+      throw new RenderRunError(
+        "source_changed",
+        "A source file changed since this render was requested; render the current revision again.",
+      );
+    const kind = sniffRenderInput(bytes);
+    if (!kind)
+      throw new RenderRunError("source_unsupported", "A source file is not a supported media format.");
+    const file = `src-${assetId}.${kind.ext}`;
+    await writeFile(path.join(dir, file), bytes);
+    let hasAudio = false;
+    if (["wav", "ogg", "flac", "mp3"].includes(kind.ext)) hasAudio = true;
+    else if (kind.ext === "mp4" || kind.ext === "webm")
+      hasAudio = (await this.renderer.probe(dir, file)).audioCodec != null;
+    local.set(assetId, { file, demuxer: kind.demuxer, hasAudio });
   }
 
   /** Like write, for a file on disk: streamed when the storage can (the finished episode), else read whole. */

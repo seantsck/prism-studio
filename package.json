@@ -97,6 +97,7 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.117.3",
     "@vercel/functions": "^3.12.1",
+    "@vercel/sandbox": "^5.2.0",
     "audio-decode": "^3.12.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

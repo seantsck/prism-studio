@@ -198,6 +198,21 @@ export class PostgresRenderWorkerStore implements RenderWorkerStore {
     return tx(this.pool, this.preamble, fn);
   }
 
+  async claimableCount(now: string): Promise<number> {
+    return this.q(async (c) =>
+      Number(
+        (
+          await c.query(
+            `select count(*)::int as n from episode_renders
+              where status = 'queued'
+                 or (status in ('rendering_segments', 'assembling', 'verifying') and lease_expires_at <= $1)`,
+            [now],
+          )
+        ).rows[0].n,
+      ),
+    );
+  }
+
   async claimNext(workerId: string, now: string, leaseMs: number): Promise<ClaimedRender | null> {
     return this.q(async (c) => {
       const pick = await c.query(

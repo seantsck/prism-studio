@@ -122,18 +122,24 @@ export class MemoryRenderService implements EpisodeRenderRepository, RenderWorke
 
   // ───────────────────────── worker side ─────────────────────────
 
+  private claimable(t: number) {
+    return [...this.renders.values()].filter(
+      (r) =>
+        (r.status === "queued" ||
+          ((ACTIVE_RENDER_STATUSES as readonly string[]).includes(r.status) &&
+            r.lease !== null &&
+            Date.parse(r.lease.expiresAt) <= t)) &&
+        this.access.all().some((p) => p.project.id === r.projectId),
+    );
+  }
+
+  async claimableCount(now: string): Promise<number> {
+    return this.claimable(Date.parse(now)).length;
+  }
+
   async claimNext(workerId: string, now: string, leaseMs: number): Promise<ClaimedRender | null> {
     const t = Date.parse(now);
-    const candidate = [...this.renders.values()]
-      .filter(
-        (r) =>
-          (r.status === "queued" ||
-            ((ACTIVE_RENDER_STATUSES as readonly string[]).includes(r.status) &&
-              r.lease !== null &&
-              Date.parse(r.lease.expiresAt) <= t)) &&
-          this.access.all().some((p) => p.project.id === r.projectId),
-      )
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+    const candidate = this.claimable(t).sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
     if (!candidate) return null;
     const token = randomUUID();
     candidate.lease = { token, owner: workerId, expiresAt: new Date(t + leaseMs).toISOString() };
