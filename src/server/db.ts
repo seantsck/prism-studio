@@ -1,4 +1,5 @@
 import "server-only";
+import { attachDatabasePool } from "@vercel/functions";
 import pg from "pg";
 import { PRISM_STUDIO_SUPABASE_REF } from "@/lib/supabase/config";
 import { connectionTargetsRef, deploymentTarget } from "@/lib/supabase/target";
@@ -24,16 +25,22 @@ export function getPool(): pg.Pool {
   if (!connectionTargetsRef(url, deploymentTarget().ref)) {
     throw new Error("SUPABASE_DB_URL does not target the Prism Studio project; refusing to connect.");
   }
-  globalThis.__prismPool ??= withConnectRetry(
-    new pg.Pool({
+  if (!globalThis.__prismPool) {
+    const pool = new pg.Pool({
       connectionString: url,
       ssl: { rejectUnauthorized: false },
       // few connections per server instance, let go quickly: a page that loads many pictures at once spreads over
       // many instances, and the database's pooler admits a fixed number of clients across all of them
       max: POOL_MAX,
       idleTimeoutMillis: POOL_IDLE_MS,
-    }),
-  );
+    });
+    // On Vercel (Fluid compute) an instance is suspended between requests, and its idle-timeout timers do not run
+    // while it is: its idle connections stayed open and kept counting against the pooler's 200 clients (2026-12-04
+    // 07:24 UTC: a Film page of ~155 previews opened 427 connections in a minute and the site was refused for two
+    // minutes). This releases idle clients before the instance is suspended. A no-op outside Vercel.
+    attachDatabasePool(pool);
+    globalThis.__prismPool = withConnectRetry(pool);
+  }
   return globalThis.__prismPool;
 }
 
