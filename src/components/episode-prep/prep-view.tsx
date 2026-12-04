@@ -79,7 +79,8 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
   // the shots with a clip that is up to date (null: the clips could not be worked out right now)
   const clips = shots.length ? await episodeClipsStateOrNull(data, episode) : null;
   const filmed = clips
-    ? clips.scenes.flatMap((x) => x.shots).filter((x) => x.clip && !x.clip.outOfDate).length
+    ? // a shot that holds its picture instead of a clip (a cut to black) is done too
+      clips.scenes.flatMap((x) => x.shots).filter((x) => (x.clip && !x.clip.outOfDate) || x.noClip).length
     : 0;
   const filmHref = `${base}/film?ep=${episode.slug}`;
   // the shots whose sound fits their clip (null: the sounds could not be read, e.g. before migration 0074)

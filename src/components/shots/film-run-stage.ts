@@ -1,11 +1,22 @@
 import type { ClipShot } from "@/server/episode-clips";
 
 export type Stage =
-  "clip" | "making" | "finishing" | "failed" | "stopped" | "problem" | "voices" | "approve" | "ready";
+  | "clip"
+  | "still"
+  | "making"
+  | "finishing"
+  | "failed"
+  | "stopped"
+  | "problem"
+  | "voices"
+  | "approve"
+  | "ready";
 
 export function stageOf(s: ClipShot): Stage {
   if (s.clip) return "clip";
   if (s.making) return "making";
+  // its picture is held instead of a clip: done, nothing to film
+  if (s.noClip) return "still";
   if (s.finishing) return "finishing";
   if (s.problem) return "problem";
   if (s.hasLines && !s.recorded) return "voices";
