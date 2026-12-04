@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { RunProgress, useRun } from "@/components/images/run-progress";
+import { NotifyControl } from "@/components/notify/notify-control";
+import { stopWaiting } from "@/server/stop-waiting-actions";
 import { Button } from "@/components/ui";
 import { ZoomImage } from "@/components/zoom-image";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
@@ -36,8 +38,6 @@ export function SoundsPanel({
   episodeSlug,
   scenes,
   unavailable,
-  atOnce,
-  activeInProject,
 }: { slug: string; episodeId: string; episodeSlug: string } & EpisodeSoundsState) {
   const router = useRouter();
   const [sceneId, setSceneId] = useState("");
@@ -45,26 +45,22 @@ export function SoundsPanel({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
-  // what was confirmed and waits for a free slot, at the price confirmed for each (never re-priced upward)
-  const [waiting, setWaiting] = useState<{
-    items: Array<{ id: string; usd: number }>;
-    again: boolean;
-  } | null>(null);
+  const [sending, setSending] = useState(false);
 
   const all = scenes.flatMap((s) => s.shots);
   const inScope = scenes.filter((s) => !sceneId || s.id === sceneId).flatMap((s) => s.shots);
   const filmed = all.filter((s) => s.lengthMs !== null);
   const withSound = filmed.filter((s) => s.sound?.fits).length;
-  const making = all.filter((s) => s.making).length;
+  // being made, and waiting their turn on the server (docs/film-waiting-list.md): the page only shows them
+  const making = all.filter((s) => s.making && !s.waiting).length;
+  const waitingCount = all.filter((s) => s.waiting).length;
   const toMake = inScope.filter((s) => s.lengthMs !== null && !s.making && !s.sound?.fits);
-  const active = making > 0 || !!waiting?.items.length;
+  const active = making + waitingCount > 0 || sending;
   // this run's sounds, in one bar (docs/run-progress.md)
   const soundRun = useRun(`prism-sound-run:${episodeId}`);
   const soundRunCounts = soundRun.tally((id) => {
     const s = all.find((x) => x.id === id);
-    return s
-      ? { working: s.making, waiting: !!waiting?.items.some((x) => x.id === id), failed: !!s.failed }
-      : null;
+    return s ? { working: s.making && !s.waiting, waiting: s.waiting, failed: !!s.failed } : null;
   });
   const textOf = (s: SoundShot) => texts[s.id] ?? s.description;
   const edited = (ids: string[]) =>
@@ -79,43 +75,6 @@ export function SoundsPanel({
     for (const [k, v] of Object.entries(extra)) form.set(k, v);
     return form;
   };
-
-  // what waits is sent again every few seconds, one request at a time
-  const inFlight = useRef(false);
-  const lastTry = useRef(0);
-  useEffect(() => {
-    if (!waiting?.items.length || inFlight.current) return;
-    if (Date.now() - lastTry.current < 3000) return;
-    if (atOnce - activeInProject <= 0) return;
-    lastTry.current = Date.now();
-    inFlight.current = true;
-    const ids = waiting.items.map((x) => x.id);
-    const form = formOf({
-      shotIds: ids.join(","),
-      again: waiting.again ? "1" : "",
-      texts: edited(ids),
-      confirmedTotalUsd: waiting.items.reduce((t, x) => t + x.usd, 0).toFixed(4),
-    });
-    void (async () => {
-      try {
-        const r = await makeSounds(form);
-        if (!r.ok) {
-          setMessage({ ok: false, text: `Not started: ${r.error}` });
-          setWaiting(null);
-          return;
-        }
-        if (!("started" in r)) return;
-        const done = new Set([...r.started, ...r.skipped.map((x) => x.id)]);
-        setWaiting((w) => (w ? { ...w, items: w.items.filter((x) => !done.has(x.id)) } : w));
-        if (r.skipped.length) setMessage({ ok: false, text: r.message });
-        if (r.started.length) router.refresh();
-      } catch {
-        /* a network blip: what waits stays, and the next refresh tries again */
-      } finally {
-        inFlight.current = false;
-      }
-    })();
-  });
 
   const ask = async (ids: string[] | null, again: boolean) => {
     setBusy(true);
@@ -156,12 +115,53 @@ export function SoundsPanel({
     }
   };
 
-  const start = (a: Asking) => {
+  // one request at the confirmed price: the server starts what fits and keeps the rest on its waiting list
+  const start = async (a: Asking) => {
     setAsking(null);
-    lastTry.current = 0;
-    setWaiting({ items: a.items, again: a.again });
     soundRun.start(a.items.map((i) => i.id));
-    setMessage({ ok: true, text: `Making the sound of ${plural(a.items.length, "shot")}…` });
+    setMessage(null);
+    setSending(true);
+    try {
+      const ids = a.items.map((x) => x.id);
+      const r = await makeSounds(
+        formOf({
+          shotIds: ids.join(","),
+          again: a.again ? "1" : "",
+          texts: edited(ids),
+          confirmedTotalUsd: a.items.reduce((t, x) => t + x.usd, 0).toFixed(4),
+        }),
+      );
+      if (!r.ok) setMessage({ ok: false, text: `Not started: ${r.error}` });
+      else if ("started" in r) setMessage({ ok: !r.skipped.length, text: r.message });
+    } catch {
+      setMessage({
+        ok: false,
+        text: "The request did not finish. Some sounds may be on their way: the page shows what was sent.",
+      });
+    } finally {
+      setSending(false);
+      router.refresh();
+    }
+  };
+
+  // STOP: what waits its turn on the server is taken off the list (never started, never charged)
+  const stop = async () => {
+    try {
+      const r = await stopWaiting(
+        formOf({
+          kind: "sound",
+          ids: all
+            .filter((s) => s.waiting)
+            .map((s) => s.id)
+            .join(","),
+        }),
+      );
+      setMessage(r.ok ? { ok: true, text: r.message ?? "Stopped." } : { ok: false, text: r.error });
+    } catch {
+      setMessage({ ok: false, text: "The request did not go through. Try again." });
+    } finally {
+      router.refresh();
+    }
   };
 
   return (
@@ -197,19 +197,21 @@ export function SoundsPanel({
         <Button
           type="button"
           onClick={() => void ask(null, false)}
-          disabled={busy || !!unavailable || toMake.length === 0}
+          disabled={busy || sending || !!unavailable || toMake.length === 0}
           data-testid="sounds-make"
         >
           {busy
             ? "Working out the price…"
-            : toMake.length
-              ? `Make the sound of ${plural(toMake.length, "shot")}`
-              : "Nothing to make right now"}
+            : sending
+              ? "Sending…"
+              : toMake.length
+                ? `Make the sound of ${plural(toMake.length, "shot")}`
+                : "Nothing to make right now"}
         </Button>
         <span className="text-muted" data-testid="sounds-summary">
           {withSound} of {plural(filmed.length, "filmed shot")} {withSound === 1 ? "has" : "have"} a sound
           {making ? ` · ${making} being made` : ""}
-          {waiting?.items.length ? ` · ${waiting.items.length} waiting for a free slot` : ""}
+          {waitingCount ? ` · ${waitingCount} waiting for a free slot` : ""}
           {all.length > filmed.length ? ` · ${all.length - filmed.length} not filmed yet` : ""}
         </span>
       </div>
@@ -236,7 +238,7 @@ export function SoundsPanel({
             <p className="text-muted">Not made: {asking.skipped.slice(0, 3).join(" ")}</p>
           ) : null}
           <div className="flex gap-2">
-            <Button type="button" size="sm" onClick={() => start(asking)} data-testid="sounds-yes">
+            <Button type="button" size="sm" onClick={() => void start(asking)} data-testid="sounds-yes">
               Yes, make it
             </Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(null)}>
@@ -255,10 +257,12 @@ export function SoundsPanel({
           doing="Making"
           noun="sound"
           onClear={soundRun.clear}
-          onStop={() => setWaiting(null)}
+          onStop={() => void stop()}
+          serverHeld
           testId="soundRun-progress"
         />
       ) : null}
+      {making + waitingCount > 0 ? <NotifyControl /> : null}
       {message ? (
         <p
           className={message.ok ? "text-pass" : "text-fail"}
@@ -280,11 +284,11 @@ export function SoundsPanel({
               </h4>
               <div className="divide-y divide-line border border-line">
                 {scene.shots.map((s) => {
-                  const waitingHere = !!waiting?.items.some((x) => x.id === s.id);
-                  const state = s.making
-                    ? "making"
-                    : waitingHere
-                      ? "waiting"
+                  const waitingHere = s.waiting;
+                  const state = waitingHere
+                    ? "waiting"
+                    : s.making
+                      ? "making"
                       : s.lengthMs === null
                         ? "not-filmed"
                         : s.failed

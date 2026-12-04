@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { RunProgress, useRun } from "@/components/images/run-progress";
+import { NotifyControl } from "@/components/notify/notify-control";
 import { Button } from "@/components/ui";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { SOUND_DESCRIPTION_MAX } from "@/domain/sound";
@@ -47,7 +48,7 @@ export function BackgroundsPanel({
   const bgRun = useRun(`prism-background-run:${episodeId}`);
   const bgRunCounts = bgRun.tally((id) => {
     const s = scenes.find((x) => x.id === id);
-    return s ? { working: s.making, waiting: false, failed: !!s.failed } : null;
+    return s ? { working: s.making && !s.waiting, waiting: s.waiting, failed: !!s.failed } : null;
   });
   const done = scenes.filter((s) => s.current).length;
   const toMake = scenes.filter((s) => s.filmed && !s.current && !s.making);
@@ -103,9 +104,8 @@ export function BackgroundsPanel({
         formOf({ sceneIds: a.ids.join(","), texts: edited(a.ids), confirmedTotalUsd: a.cost.toFixed(4) }),
       );
       if (!r.ok) return setMessage({ ok: false, text: r.error });
-      if ("started" in r && r.started.length) bgRun.start(r.started);
-      if ("started" in r)
-        setMessage({ ok: r.skipped.length === 0 && r.waiting.length === 0, text: r.message });
+      if ("started" in r && r.started.length + r.waiting.length) bgRun.start([...r.started, ...r.waiting]);
+      if ("started" in r) setMessage({ ok: r.skipped.length === 0, text: r.message });
       router.refresh();
     } catch {
       setMessage({ ok: false, text: "The request did not go through. Try again." });
@@ -178,9 +178,11 @@ export function BackgroundsPanel({
           doing="Making"
           noun="background"
           onClear={bgRun.clear}
+          serverHeld
           testId="bgRun-progress"
         />
       ) : null}
+      {making ? <NotifyControl /> : null}
       {message ? (
         <p
           className={message.ok ? "text-pass" : "text-fail"}
@@ -218,7 +220,15 @@ export function BackgroundsPanel({
                 )}
                 data-testid="background-status"
               >
-                {s.making ? "making…" : s.failed ? s.failed : s.current ? "has a background" : "none yet"}
+                {s.waiting
+                  ? "waiting its turn"
+                  : s.making
+                    ? "making…"
+                    : s.failed
+                      ? s.failed
+                      : s.current
+                        ? "has a background"
+                        : "none yet"}
               </span>
             </div>
             <textarea

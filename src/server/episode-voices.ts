@@ -108,6 +108,8 @@ export interface EpisodeVoiceLine {
   text: string;
   take: { id: string; url: string | null; durationMs: number; generated: boolean } | null;
   making: boolean;
+  /** …on the server's waiting list: the worker starts it as a slot frees up (docs/film-waiting-list.md) */
+  waiting: boolean;
   failed: string | null;
   /** the newest failed try (so a failure seen again is not taken for a new one) */
   failedTry: string | null;
@@ -330,6 +332,7 @@ export async function episodeVoicesState(data: ProjectData, episode: Episode): P
           }
         : null,
       making: tries.some(inFlight),
+      waiting: tries.some((v) => inFlight(v) && !!v.job?.waitingForSlot),
       failed:
         newest && newest.attempt.status === "failed"
           ? newest.job?.lastErrorCode === ELEVENLABS_REFUSED

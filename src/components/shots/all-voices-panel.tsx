@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { RunProgress, useRun } from "@/components/images/run-progress";
+import { NotifyControl } from "@/components/notify/notify-control";
+import { stopWaiting } from "@/server/stop-waiting-actions";
 import { Button } from "@/components/ui";
 import { ZoomImage } from "@/components/zoom-image";
 import { readsAsMinor } from "@/domain/voices";
@@ -26,15 +28,6 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 const price = (cost: number) => usd(userPrice(cost) ?? 0);
 const key = () =>
   typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Math.random());
-/** the lines confirmed and not yet started, kept for this tab (a reload goes on with them) */
-const storeKey = (slug: string, episodeId: string) => `prism-voice-lines-waiting:${slug}:${episodeId}`;
-const KEEP_WAITING_MS = 6 * 60 * 60 * 1000;
-
-interface Waiting {
-  at: number;
-  again: boolean;
-  items: Array<{ id: string; usd: number }>;
-}
 
 /**
  * VOICES FOR EVERY LINE (docs/voices.md): a voice for each speaker (three samples from a description, one kept), then
@@ -47,114 +40,72 @@ export function AllVoicesPanel({
   needsUpdate,
   speakers,
   lines,
-  activeInProject,
-  atOnce,
 }: { slug: string; episodeId: string } & EpisodeVoicesState) {
   const router = useRouter();
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<null | { lines: EpisodeVoiceLine[]; again: boolean }>(null);
 
-  const [waiting, setWaiting] = useState<Waiting | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem(storeKey(slug, episodeId));
-      const w = raw ? (JSON.parse(raw) as Waiting) : null;
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (w && Array.isArray(w.items) && w.items.length && Date.now() - w.at < KEEP_WAITING_MS) setWaiting(w);
-    } catch {
-      /* nothing kept */
-    }
-    setLoaded(true);
-  }, [slug, episodeId]);
-  useEffect(() => {
-    if (!loaded) return;
-    try {
-      if (waiting?.items.length) sessionStorage.setItem(storeKey(slug, episodeId), JSON.stringify(waiting));
-      else sessionStorage.removeItem(storeKey(slug, episodeId));
-    } catch {
-      /* storage unavailable: what waits lives only in this page */
-    }
-  }, [loaded, waiting, slug, episodeId]);
-
-  const waitingIds = new Set(waiting?.items.map((i) => i.id) ?? []);
+  // what waits its turn is kept on the server (docs/film-waiting-list.md): the page only shows it
+  const waitingIds = new Set(lines.filter((l) => l.waiting).map((l) => l.id));
   const recorded = lines.filter((l) => l.take).length;
   // this run's lines, in one bar (docs/run-progress.md)
   const lineRun = useRun(`prism-voice-run:${episodeId}`);
   const lineRunCounts = lineRun.tally((id) => {
     const l = lines.find((x) => x.id === id);
-    return l
-      ? { working: l.making, waiting: !!waiting?.items.some((x) => x.id === id), failed: !!l.failed }
-      : null;
+    return l ? { working: l.making && !l.waiting, waiting: l.waiting, failed: !!l.failed } : null;
   });
-  const making = lines.filter((l) => l.making).length;
-  const toRecord = lines.filter((l) => !l.take && !l.making && !waitingIds.has(l.id) && l.usd != null);
+  const making = lines.filter((l) => l.making && !l.waiting).length;
+  const toRecord = lines.filter((l) => !l.take && !l.making && l.usd != null);
   const noVoice = lines.filter((l) => !l.take && l.usd == null);
   const cost = toRecord.reduce((s, l) => s + (l.usd ?? 0), 0);
   const speakerBusy = speakers.some((s) => s.working);
-  const active = making > 0 || speakerBusy || !!waiting?.items.length;
+  const [sending, setSending] = useState(false);
+  const active = making > 0 || waitingIds.size > 0 || speakerBusy || sending;
 
-  // what waits is sent every few seconds, as many as the project has free slots, one request at a time
-  const inFlight = useRef(false);
-  const lastTry = useRef(0);
-  const send = useCallback(
-    async (items: Waiting["items"], again: boolean) => {
+  // one request at the confirmed price: the server starts what fits and keeps the rest on its waiting list
+  const start = async (list: EpisodeVoiceLine[], again: boolean) => {
+    setAsking(null);
+    setMessage(null);
+    const items = list.filter((l) => l.usd != null).map((l) => ({ id: l.id, usd: l.usd! }));
+    if (!items.length) return;
+    lineRun.start(items.map((i) => i.id));
+    setSending(true);
+    try {
       const form = new FormData();
       form.set("projectSlug", slug);
       form.set("episodeId", episodeId);
       form.set("lineIds", items.map((i) => i.id).join(","));
       form.set("confirmedTotalUsd", items.reduce((s, i) => s + i.usd, 0).toFixed(4));
       if (again) form.set("again", "1");
-      return (await recordLines(form)) as RecordLinesResult | ActionResult;
-    },
-    [slug, episodeId],
-  );
-  useEffect(() => {
-    if (!waiting?.items.length || inFlight.current || busy) return;
-    if (Date.now() - lastTry.current < 3000) return;
-    const free = atOnce - activeInProject;
-    if (free <= 0) return;
-    const batch = waiting.items.slice(0, free);
-    lastTry.current = Date.now();
-    inFlight.current = true;
-    void send(batch, waiting.again)
-      .then((r) => {
-        if (!r.ok) {
-          setMessage({ ok: false, text: `Not started: ${r.error}` });
-          setWaiting(null);
-          return;
-        }
-        if (!("started" in r)) return;
-        const done = new Set([...r.started, ...r.skipped.map((x) => x.id)]);
-        setWaiting((w) => (w ? { ...w, items: w.items.filter((i) => !done.has(i.id)) } : w));
-        if (r.skipped.length) setMessage({ ok: false, text: r.message });
-        if (r.started.length) router.refresh();
-      })
-      .catch(() => {
-        /* a network blip: what waits stays, and the next refresh tries again */
-      })
-      .finally(() => {
-        inFlight.current = false;
+      const r = (await recordLines(form)) as RecordLinesResult | ActionResult;
+      if (!r.ok) setMessage({ ok: false, text: `Not started: ${r.error}` });
+      else if ("started" in r) setMessage({ ok: !r.skipped.length, text: r.message });
+    } catch {
+      setMessage({
+        ok: false,
+        text: "The request did not finish. Some lines may be on their way: the page shows what was sent.",
       });
-  });
+    } finally {
+      setSending(false);
+      router.refresh();
+    }
+  };
 
-  const start = (list: EpisodeVoiceLine[], again: boolean) => {
-    setAsking(null);
-    setMessage(null);
-    const items = list.filter((l) => l.usd != null).map((l) => ({ id: l.id, usd: l.usd! }));
-    if (!items.length) return;
-    lineRun.start(items.map((i) => i.id));
-    lastTry.current = 0;
-    setWaiting((w) => ({
-      at: Date.now(),
-      again,
-      items: [...(w?.items ?? []).filter((i) => !items.some((x) => x.id === i.id)), ...items],
-    }));
-    setMessage({
-      ok: true,
-      text: `Recording ${plural(items.length, "line")} as slots free up. Keep this page open.`,
-    });
+  // STOP: what waits its turn on the server is taken off the list (never started, never charged)
+  const stop = async () => {
+    try {
+      const form = new FormData();
+      form.set("projectSlug", slug);
+      form.set("kind", "voices");
+      form.set("ids", [...waitingIds].join(","));
+      const r = await stopWaiting(form);
+      setMessage(r.ok ? { ok: true, text: r.message ?? "Stopped." } : { ok: false, text: r.error });
+    } catch {
+      setMessage({ ok: false, text: "The request did not go through. Try again." });
+    } finally {
+      router.refresh();
+    }
   };
 
   const ask = (list: EpisodeVoiceLine[], again: boolean) => {
@@ -210,27 +161,24 @@ export function AllVoicesPanel({
           {recorded === lines.length && lines.length ? "✓ " : ""}
           {recorded} of {plural(lines.length, "line")} recorded
           {making ? ` · ${making} being recorded` : ""}
-          {waiting?.items.length ? ` · ${waiting.items.length} waiting their turn` : ""}
+          {waitingIds.size ? ` · ${waitingIds.size} waiting their turn` : ""}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             onClick={() => ask(toRecord, false)}
-            disabled={!available.ok || busy || toRecord.length === 0}
+            disabled={!available.ok || busy || sending || toRecord.length === 0}
             data-testid="all-voices-record"
           >
-            {toRecord.length
-              ? `Record ${plural(toRecord.length, "line")} · ${price(cost)}`
-              : "Nothing to record right now"}
+            {sending
+              ? "Sending…"
+              : toRecord.length
+                ? `Record ${plural(toRecord.length, "line")} · ${price(cost)}`
+                : "Nothing to record right now"}
           </Button>
-          {waiting?.items.length ? (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setWaiting(null)}
-              data-testid="all-voices-stop"
-            >
-              Stop the {waiting.items.length} still waiting
+          {waitingIds.size ? (
+            <Button type="button" variant="ghost" onClick={() => void stop()} data-testid="all-voices-stop">
+              Stop the {waitingIds.size} still waiting
             </Button>
           ) : null}
         </div>
@@ -248,12 +196,13 @@ export function AllVoicesPanel({
               : ""}
           </p>
         ) : null}
-        {waiting?.items.length ? (
-          <p className="text-[11.5px] text-warn" data-testid="all-voices-keep-open">
-            Keep this page open: the lines waiting their turn start here as slots free up. If you leave, come
-            back and press Record again; nothing already recorded is recorded twice.
+        {waitingIds.size ? (
+          <p className="text-[11.5px] text-muted" data-testid="all-voices-keep-open">
+            You can close this page: the lines waiting their turn are kept by Prism and start on their own as
+            slots free up.
           </p>
         ) : null}
+        {making + waitingIds.size > 0 ? <NotifyControl /> : null}
         {asking ? (
           <div
             className="flex flex-wrap items-center gap-2 border border-line bg-panel2 p-2"
@@ -282,6 +231,7 @@ export function AllVoicesPanel({
             doing="Recording"
             noun="line"
             onClear={lineRun.clear}
+            serverHeld
             testId="lineRun-progress"
           />
         ) : null}
@@ -322,10 +272,10 @@ export function AllVoicesPanel({
                   />
                 ) : null}
                 <span className="text-[11px] text-muted" data-testid="all-voices-line-state">
-                  {l.making
-                    ? "recording…"
-                    : waitingIds.has(l.id)
-                      ? "waiting"
+                  {waitingIds.has(l.id)
+                    ? "waiting"
+                    : l.making
+                      ? "recording…"
                       : l.failed && !l.take
                         ? "not recorded"
                         : !l.take && l.usd == null

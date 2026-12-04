@@ -13,6 +13,8 @@ import { requireUser } from "./auth";
 import { backgroundInFlight, backgroundsByScene } from "./episode-background";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { requireProjectFresh } from "./repo";
+import { recordRun } from "./run-notifications";
+import { sendSubjectBatch } from "./subject-batch";
 
 /**
  * A BACKGROUND FOR EACH SCENE (docs/sound.md): one quoted price for the scenes asked for, one confirmation, then each
@@ -21,6 +23,7 @@ import { requireProjectFresh } from "./repo";
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const NEEDS_0076 =
   "Scene backgrounds need a one-time database update (migration 0076) that has not been applied yet.";
+/** a submission that only has to wait (every slot taken, too many at once): it goes on the waiting list */
 const LATER = new Set(["project_busy", "throttled"]);
 const missing = (err: unknown) => (err as { code?: string }).code === "42703";
 
@@ -35,6 +38,8 @@ export interface MakeBackgroundsResult {
   started: string[];
   waiting: string[];
   skipped: Array<{ id: string; why: string }>;
+  /** recorded to be told about when it is done (email / push) */
+  told: boolean;
   message: string;
 }
 
@@ -105,7 +110,7 @@ async function quoteBackgrounds_impl(form: FormData): Promise<BackgroundsQuote |
   return { ok: true, scenes: todo.map((t) => ({ id: t.id, usd: t.usd, ms: t.work.durationMs })), skipped };
 }
 
-async function submit(data: ProjectData, work: BackgroundWork, key: string) {
+async function submit(data: ProjectData, work: BackgroundWork, key: string, waitForSlot = false) {
   const user = await requireUser();
   const prepared = prepareBackground({
     data,
@@ -118,8 +123,10 @@ async function submit(data: ProjectData, work: BackgroundWork, key: string) {
   if (!prepared.ok)
     return { ok: false as const, why: prepared.reasons.slice(0, 2).join(" · "), later: false };
   try {
-    await (await getGenerationRepo()).createSubjectImageAttempt(prepared.input);
-    return { ok: true as const };
+    const created = await (
+      await getGenerationRepo()
+    ).createSubjectImageAttempt({ ...prepared.input, ...(waitForSlot ? { waitForSlot } : {}) });
+    return { ok: true as const, attemptId: created.attempt.id };
   } catch (err) {
     if (err instanceof GenerationSubmitError || (err as { name?: string }).name === "GenerationSubmitError") {
       const code = (err as GenerationSubmitError).code;
@@ -142,27 +149,23 @@ async function makeBackgrounds_impl(form: FormData): Promise<MakeBackgroundsResu
     throw new UserFacingError(
       `The price is now $${(userPrice(total) ?? 0).toFixed(2)}. Reload the page to see it, then confirm again. Nothing was started.`,
     );
-  const generation = await getGenerationRepo();
-  const active = await generation.listActiveProjectJobs(data.project.id);
-  let free = Math.max(0, getGenerationConfig().limits.maxActivePerProject - active.length);
-  const started: string[] = [];
-  const waiting: string[] = [];
-  let held = false;
-  for (const t of todo) {
-    if (held || free <= 0) {
-      waiting.push(t.id);
-      continue;
-    }
-    const out = await submit(data, t.work, `scene-background-${t.id}-${randomUUID()}`);
-    if (out.ok) {
-      started.push(t.id);
-      free--;
-    } else if (out.later) {
-      held = true;
-      waiting.push(t.id);
-    } else skipped.push({ id: t.id, why: out.why });
-  }
-  if (started.length) revalidatePath(`/projects/${slug}`, "layout");
+  // the free slots start now; the rest wait on the server and start on their own (subject-batch.ts)
+  const batch = await sendSubjectBatch(data.project.id, todo, (t, waitForSlot) =>
+    submit(data, t.work, `scene-background-${t.id}-${randomUUID()}`, waitForSlot),
+  );
+  const { started, waiting } = batch;
+  skipped.push(...batch.skipped);
+  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  const told =
+    batch.tries.length > 0 &&
+    (await recordRun({
+      kind: "backgrounds",
+      projectId: data.project.id,
+      title: `${episode?.title || "Episode"}: backgrounds`,
+      path: `/projects/${slug}/sound?ep=${episode?.slug ?? ""}`,
+      attemptIds: batch.tries,
+    }));
+  if (started.length || waiting.length) revalidatePath(`/projects/${slug}`, "layout");
   const s = (k: number) => (k === 1 ? "" : "s");
   const why = skipped.length
     ? ` Not made: ${[...new Set(skipped.map((x) => x.why))].slice(0, 2).join("; ")} (${skipped.length} scene${s(skipped.length)}).`
@@ -172,12 +175,13 @@ async function makeBackgrounds_impl(form: FormData): Promise<MakeBackgroundsResu
     started,
     waiting,
     skipped,
+    told,
     message:
       started.length === 0
         ? waiting.length
-          ? "Every slot is busy right now: try again in a minute. Nothing was started for these."
+          ? `Every slot is busy: ${waiting.length} background${waiting.length === 1 ? "" : "s"} wait${waiting.length === 1 ? "s" : ""} on the server and start on their own as slots free up.`
           : why.trim() || "Nothing to make."
-        : `Making the background of ${started.length} scene${s(started.length)}.${waiting.length ? ` ${waiting.length} more did not start (every slot is busy): make them again in a minute.` : ""}${why}`,
+        : `Making the background of ${started.length} scene${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait${waiting.length === 1 ? "s" : ""} on the server for a free slot (the page can be closed).` : ""}${why}`,
   };
 }
 

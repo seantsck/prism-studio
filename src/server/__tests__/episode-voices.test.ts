@@ -210,13 +210,12 @@ describe("voices for every line", () => {
       form({ episodeId, lineIds: r.started.join(","), confirmedTotalUsd: total.toFixed(4) }),
     )) as { started: string[]; waiting: string[] };
     expect([...again.started, ...again.waiting]).toEqual([]);
-    await work();
+    // what waits is on the server, shown as such, and recorded by the worker alone (no second request)
     if (r.waiting.length) {
-      await recordLines(
-        form({ episodeId, lineIds: r.waiting.join(","), confirmedTotalUsd: total.toFixed(4) }),
-      );
-      await work(12);
+      ({ state } = await page());
+      for (const id of r.waiting) expect(state.lines.find((x) => x.id === id)).toMatchObject({ waiting: true });
     }
+    for (let i = 0; i < 6; i++) await work();
     ({ data, state } = await page());
     for (const l of state.lines.filter((x) => x.characterId === speaker.characterId)) {
       expect(l.take).toMatchObject({ generated: true });

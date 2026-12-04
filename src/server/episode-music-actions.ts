@@ -12,6 +12,8 @@ import { requireUser } from "./auth";
 import { coversOf, musicAttempts } from "./episode-music";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { getRepo, requireProjectFresh } from "./repo";
+import { recordRun } from "./run-notifications";
+import { sendSubjectBatch } from "./subject-batch";
 
 /**
  * MUSIC FOR EACH SCENE (docs/music.md): one quoted price for the scenes asked for, one confirmation, then each scene's
@@ -23,6 +25,7 @@ const NEEDS_0075 = "Music needs a one-time database update (migration 0075) that
 const NEEDS_0076 =
   "The episode's music style needs a one-time database update (migration 0076) that has not been applied yet.";
 const MUSIC_STYLE_MAX = 300;
+/** a submission that only has to wait (every slot taken, too many at once): it goes on the waiting list */
 const LATER = new Set(["project_busy", "throttled"]);
 
 export interface MusicQuote {
@@ -37,6 +40,8 @@ export interface MakeMusicResult {
   started: string[];
   waiting: string[];
   skipped: Array<{ id: string; why: string }>;
+  /** recorded to be told about when it is done (email / push) */
+  told: boolean;
   message: string;
 }
 
@@ -161,7 +166,7 @@ async function quoteMusic_impl(form: FormData): Promise<MusicQuote | ActionResul
   };
 }
 
-async function submit(data: ProjectData, work: MusicWork, key: string) {
+async function submit(data: ProjectData, work: MusicWork, key: string, waitForSlot = false) {
   const user = await requireUser();
   const prepared = prepareMusic({
     data,
@@ -174,8 +179,10 @@ async function submit(data: ProjectData, work: MusicWork, key: string) {
   if (!prepared.ok)
     return { ok: false as const, why: prepared.reasons.slice(0, 2).join(" · "), later: false };
   try {
-    await (await getGenerationRepo()).createSubjectImageAttempt(prepared.input);
-    return { ok: true as const };
+    const created = await (
+      await getGenerationRepo()
+    ).createSubjectImageAttempt({ ...prepared.input, ...(waitForSlot ? { waitForSlot } : {}) });
+    return { ok: true as const, attemptId: created.attempt.id };
   } catch (err) {
     if (err instanceof GenerationSubmitError || (err as { name?: string }).name === "GenerationSubmitError") {
       const code = (err as GenerationSubmitError).code;
@@ -198,31 +205,28 @@ async function makeMusic_impl(form: FormData): Promise<MakeMusicResult | ActionR
     throw new UserFacingError(
       `The price is now $${(userPrice(total) ?? 0).toFixed(2)}. Reload the page to see it, then confirm again. Nothing was started.`,
     );
-  const generation = await getGenerationRepo();
-  const active = await generation.listActiveProjectJobs(data.project.id);
-  let free = Math.max(0, getGenerationConfig().limits.maxActivePerProject - active.length);
-  const started: string[] = [];
-  const waiting: string[] = [];
-  let held = false;
-  for (const t of todo) {
-    if (held || free <= 0) {
-      waiting.push(t.id);
-      continue;
-    }
-    const out = await submit(data, t.work, `scene-music-${t.id}-${randomUUID()}`);
-    if (out.ok) {
-      started.push(t.id);
-      free--;
-    } else if (out.later) {
-      held = true;
-      waiting.push(t.id);
-    } else skipped.push({ id: t.id, why: out.why });
-  }
-  // every scene a new piece is made for plays it once made (not another scene's, not silence)
-  if (started.length) {
+  // the free slots start now; the rest wait on the server and start on their own (subject-batch.ts)
+  const batch = await sendSubjectBatch(data.project.id, todo, (t, waitForSlot) =>
+    submit(data, t.work, `scene-music-${t.id}-${randomUUID()}`, waitForSlot),
+  );
+  const { started, waiting } = batch;
+  skipped.push(...batch.skipped);
+  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  const told =
+    batch.tries.length > 0 &&
+    (await recordRun({
+      kind: "music",
+      projectId: data.project.id,
+      title: `${episode?.title || "Episode"}: music`,
+      path: `/projects/${slug}/sound?ep=${episode?.slug ?? ""}`,
+      attemptIds: batch.tries,
+    }));
+  // every scene a new piece is made for (now or from the waiting list) plays it once made (not another scene's, not
+  // silence)
+  if (started.length || waiting.length) {
     const repo = await getRepo();
     const runOf = new Map(todo.map((t) => [t.id, [t.id, ...(t.work.coverSceneIds ?? [])]]));
-    for (const id of started.flatMap((x) => runOf.get(x) ?? [x])) {
+    for (const id of [...started, ...waiting].flatMap((x) => runOf.get(x) ?? [x])) {
       const scene = data.scenes.find((s) => s.id === id)!;
       if (scene.musicAttemptId || scene.musicSilent)
         await repo.upsert(
@@ -242,12 +246,13 @@ async function makeMusic_impl(form: FormData): Promise<MakeMusicResult | ActionR
     started,
     waiting,
     skipped,
+    told,
     message:
       started.length === 0
         ? waiting.length
-          ? "Every slot is busy: the music starts on its own as slots free up."
+          ? `Every slot is busy: the music for ${waiting.length} scene${waiting.length === 1 ? "" : "s"} waits on the server and starts on its own as slots free up.`
           : why.trim() || "Nothing to make."
-        : `Composing music for ${started.length} scene${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait for a free slot.` : ""}${why}`,
+        : `Composing music for ${started.length} scene${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait${waiting.length === 1 ? "s" : ""} on the server for a free slot (the page can be closed).` : ""}${why}`,
   };
 }
 

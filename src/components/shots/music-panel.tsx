@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
 import { RunProgress, useRun } from "@/components/images/run-progress";
+import { NotifyControl } from "@/components/notify/notify-control";
 import { Button } from "@/components/ui";
 import { MUSIC_DESCRIPTION_MAX } from "@/domain/music";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
@@ -56,7 +57,7 @@ export function MusicPanel({
   const musicRun = useRun(`prism-music-run:${episodeId}`);
   const musicRunCounts = musicRun.tally((id) => {
     const s = scenes.find((x) => x.id === id);
-    return s ? { working: s.making, waiting: false, failed: !!s.failed } : null;
+    return s ? { working: s.making && !s.waiting, waiting: s.waiting, failed: !!s.failed } : null;
   });
   const withMusic = scenes.filter((s) => s.current).length;
 
@@ -108,7 +109,7 @@ export function MusicPanel({
     try {
       const r = await makeMusic(formOf({ ...a.extra, confirmedTotalUsd: a.cost.toFixed(4) }));
       if (!r.ok) return setMessage({ ok: false, text: r.error });
-      if ("started" in r && r.started.length) musicRun.start(r.started);
+      if ("started" in r && r.started.length + r.waiting.length) musicRun.start([...r.started, ...r.waiting]);
       if ("message" in r && r.message)
         setMessage({ ok: !("skipped" in r) || r.skipped.length === 0, text: r.message });
       router.refresh();
@@ -220,9 +221,11 @@ export function MusicPanel({
           doing="Composing"
           noun="piece"
           onClear={musicRun.clear}
+          serverHeld
           testId="musicRun-progress"
         />
       ) : null}
+      {making ? <NotifyControl /> : null}
       {message ? (
         <p
           className={message.ok ? "text-pass" : "text-fail"}
@@ -292,17 +295,19 @@ export function MusicPanel({
                   )}
                   data-testid="music-status"
                 >
-                  {s.making
-                    ? "composing…"
-                    : s.failed
-                      ? s.failed
-                      : s.current
-                        ? s.current.fromScene
-                          ? `♪ scene ${s.current.fromScene}'s music, carried on`
-                          : s.covers.length
-                            ? `♪ its own music, carrying on through scene ${s.covers[s.covers.length - 1]}`
-                            : "♪ its own music"
-                        : "silent"}
+                  {s.waiting
+                    ? "waiting its turn"
+                    : s.making
+                      ? "composing…"
+                      : s.failed
+                        ? s.failed
+                        : s.current
+                          ? s.current.fromScene
+                            ? `♪ scene ${s.current.fromScene}'s music, carried on`
+                            : s.covers.length
+                              ? `♪ its own music, carrying on through scene ${s.covers[s.covers.length - 1]}`
+                              : "♪ its own music"
+                          : "silent"}
                 </span>
               </div>
               <textarea

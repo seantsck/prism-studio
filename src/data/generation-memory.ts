@@ -252,10 +252,11 @@ export class MemoryGenerationService implements GenerationRepository, Generation
                 ? "That character no longer exists."
                 : "That location no longer exists.",
       );
+    // the waiting list: jobs waiting for a slot take none, and a waiting submission is refused by neither limit
     const active = [...this.jobs.values()].filter(
-      (j) => j.projectId === found.project.id && ACTIVE_STATUSES.includes(j.status),
+      (j) => j.projectId === found.project.id && ACTIVE_STATUSES.includes(j.status) && !j.waitingForSlot,
     );
-    if (active.length >= input.limits.maxActivePerProject) {
+    if (!input.waitForSlot && active.length >= input.limits.maxActivePerProject) {
       throw new GenerationSubmitError(
         "project_busy",
         `This project already has ${active.length} active generations (limit ${input.limits.maxActivePerProject}).`,
@@ -266,7 +267,7 @@ export class MemoryGenerationService implements GenerationRepository, Generation
       ...found.attempts,
       ...this.subjectAttempts.filter((x) => x.projectId === found.project.id),
     ].filter((x) => x.createdBy === a.createdBy && ms(x.createdAt) >= since).length;
-    if (recent >= input.limits.maxSubmitsPerMinutePerUser) {
+    if (!input.waitForSlot && recent >= input.limits.maxSubmitsPerMinutePerUser) {
       throw new GenerationSubmitError(
         "throttled",
         "You are submitting generations too quickly. Wait a moment and try again.",
@@ -522,6 +523,14 @@ export class MemoryGenerationService implements GenerationRepository, Generation
         running: mine.filter(running).length,
         turnedAwayNow: mine.some((j) => running(j) && j.lastErrorCategory === "rate_limit"),
         slow: mine.some((j) => j.lastErrorCategory === "rate_limit" && ms(j.updatedAt) > t - 15 * 60_000),
+        outOfCredit: mine.some(
+          (j) =>
+            j.status === "failed" &&
+            j.lastErrorCategory === "quota" &&
+            !!j.failedAt &&
+            ms(j.failedAt) > t - 30 * 60_000 &&
+            ms(j.failedAt) > lastOk,
+        ),
         refusedInARow: mine.filter(
           (j) =>
             j.status === "failed" &&
@@ -536,7 +545,8 @@ export class MemoryGenerationService implements GenerationRepository, Generation
       const n = busy.get(j.projectId) ?? 0;
       if (n >= maxActivePerProject) continue;
       const e = engineOf(j.projectId, j.provider);
-      if (e.turnedAwayNow || e.refusedInARow >= REFUSED_PAUSE || (e.slow && e.running > 0)) continue;
+      if (e.turnedAwayNow || e.outOfCredit || e.refusedInARow >= REFUSED_PAUSE || (e.slow && e.running > 0))
+        continue;
       j.waitingForSlot = false;
       j.nextRunAt = now;
       j.updatedAt = now;
