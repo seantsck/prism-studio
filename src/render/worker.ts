@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { derivedAssetId } from "@/media/delivery";
@@ -23,8 +24,9 @@ import {
  * correctness over speed). For a claimed render:
  *
  *   1. plan      the FROZEN manifest + profile → pieces (never the Edit tables; a later edit cannot reach this)
- *   2. sources   each source Asset of the render's own project, read from private storage into the job's temp dir and
- *                verified against the checksum the manifest froze (a changed source fails the render: nothing mixed)
+ *   2. sources   each source Asset of the render's own project, read from private storage into the job's temp dir
+ *                when the first uncached piece needs it (and removed after its last piece), verified against the
+ *                checksum the manifest froze (a changed source fails the render: nothing mixed)
  *   3. segments  per piece: a cached segment is REUSED when its record exists and both objects re-hash to the recorded
  *                checksums; otherwise rendered, stored under its deterministic key and recorded. Progress is durable
  *   4. assemble  the normalized pieces, in order, sequentially (concat)
@@ -56,6 +58,14 @@ export interface RenderWorkerDeps {
 }
 
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+const sha256File = (file: string) =>
+  new Promise<string>((resolve, reject) => {
+    const h = createHash("sha256");
+    createReadStream(file)
+      .on("data", (c) => h.update(c))
+      .on("error", reject)
+      .on("end", () => resolve(h.digest("hex")));
+  });
 
 /** Where a project's cached segments live in private storage: inside the project's own prefix (Storage RLS). */
 export const segmentObjectPath = (projectId: string, cacheKey: string, ext: "mp4" | "wav") =>
@@ -112,14 +122,27 @@ export class EpisodeRenderWorker {
       const plan = buildRenderPlan(render.manifest, profile, fonts ? titleFontIdentity(fonts) : null);
       await this.deps.afterPlan?.(render.id);
 
-      // sources: every Asset the plan reads, verified against the frozen manifest checksums
+      // sources: every Asset the plan reads, verified against the frozen manifest checksums. Fetched only when a piece
+      // that is NOT already cached needs it, and removed from the temp dir after the last piece that uses it, so the
+      // disk (and memory) a render needs no longer grows with the episode: a re-run whose pieces are all cached
+      // downloads no source at all.
       const local = new Map<string, LocalSource>();
       const frozen = new Map<string, string | null>();
+      const lastUse = new Map<string, number>();
+      const usesOf = (piece: RenderPiece) => [
+        ...new Set([
+          ...pictureSourcesOf(piece).map((pic) => pic.assetId),
+          ...piece.audio.map((a) => a.assetId),
+        ]),
+      ];
       for (const piece of plan.pieces) {
         for (const pic of pictureSourcesOf(piece)) frozen.set(pic.assetId, pic.checksum);
         for (const a of piece.audio) if (!frozen.has(a.assetId)) frozen.set(a.assetId, a.checksum);
+        for (const id of usesOf(piece)) lastUse.set(id, piece.index);
       }
-      for (const [assetId, checksum] of frozen) {
+      const fetchSource = async (assetId: string) => {
+        if (local.has(assetId)) return;
+        const checksum = frozen.get(assetId) ?? null;
         const ref = await store.source(render.projectId, assetId);
         if (!ref?.objectPath)
           throw new RenderRunError(
@@ -150,7 +173,14 @@ export class EpisodeRenderWorker {
         else if (kind.ext === "mp4" || kind.ext === "webm")
           hasAudio = (await this.renderer.probe(dir, file)).audioCodec != null;
         local.set(assetId, { file, demuxer: kind.demuxer, hasAudio });
-      }
+      };
+      const dropSourcesDoneBy = async (index: number) => {
+        for (const [assetId, src] of local)
+          if ((lastUse.get(assetId) ?? -1) <= index) {
+            await rm(path.join(dir, src.file), { force: true });
+            local.delete(assetId);
+          }
+      };
 
       // segments
       const outs: Array<{ video: string; audio: string | null }> = [];
@@ -162,6 +192,7 @@ export class EpisodeRenderWorker {
           outs.push(cached);
         } else {
           await this.deps.beforeRenderPiece?.(piece, render.id);
+          for (const id of usesOf(piece)) await fetchSource(id);
           const video = await this.renderer.renderPicture(piece, profile, dir, name, local, fonts);
           const audio = plan.hasAudio ? await this.renderer.renderSound(piece, dir, name, local) : null;
           const vBytes = await readFile(path.join(dir, video));
@@ -186,6 +217,7 @@ export class EpisodeRenderWorker {
           rendered++;
           outs.push({ video, audio });
         }
+        await dropSourcesDoneBy(piece.index);
         await store.progress(render.id, leaseToken, { segmentsDone: piece.index + 1 }, this.iso());
       }
 
@@ -193,6 +225,11 @@ export class EpisodeRenderWorker {
       await store.progress(render.id, leaseToken, { status: "assembling" }, this.iso());
       const filename = safeFileName(render.outputFilename || `episode-render-${render.number}.mp4`);
       const final = await this.renderer.assemble(dir, outs, profile, plan.hasAudio, "final.mp4");
+      // the pieces are in the final file (and in the cache): free their space before it is checked and uploaded
+      for (const o of outs) {
+        await rm(path.join(dir, o.video), { force: true });
+        if (o.audio) await rm(path.join(dir, o.audio), { force: true });
+      }
       await store.progress(render.id, leaseToken, { status: "verifying" }, this.iso());
       const probe = await this.renderer.probe(dir, final);
       const fps = `${profile.fps.num}/${profile.fps.den}`;
@@ -209,11 +246,13 @@ export class EpisodeRenderWorker {
           "verification_failed",
           `The final file did not verify: ${problems.join(", ")}.`,
         );
-      const bytes = await readFile(path.join(dir, final));
-      const checksum = sha256(bytes);
+      // the finished episode can be a gigabyte: hashed and uploaded as a stream, never held in memory whole
+      const finalPath = path.join(dir, final);
+      const byteSize = (await stat(finalPath)).size;
+      const checksum = await sha256File(finalPath);
       const assetId = renderOutputAssetId(render.id);
       const objectPath = `${render.projectId}/${assetId}/${filename}`;
-      await this.write(objectPath, bytes, "video/mp4");
+      await this.writeFile(objectPath, finalPath, "video/mp4");
       const durationMs = Math.round((plan.totalFrames * 1000 * profile.fps.den) / profile.fps.num);
       const now = this.iso();
       const asset: Asset = {
@@ -229,7 +268,7 @@ export class EpisodeRenderWorker {
         bucket: this.deps.bucket,
         objectPath,
         mime: "video/mp4",
-        byteSize: bytes.length,
+        byteSize,
         checksum,
         width: profile.canvas.width,
         height: profile.canvas.height,
@@ -255,7 +294,7 @@ export class EpisodeRenderWorker {
         assetId,
         filename,
         checksum,
-        byteSize: bytes.length,
+        byteSize,
         durationMs,
         frames: probe.frames!,
         width: probe.width!,
@@ -300,6 +339,21 @@ export class EpisodeRenderWorker {
     } catch {
       await storage.remove(objectPath);
       await storage.put(objectPath, bytes, contentType);
+    }
+  }
+
+  /** Like write, for a file on disk: streamed when the storage can (the finished episode), else read whole. */
+  private async writeFile(objectPath: string, filePath: string, contentType: string): Promise<void> {
+    const { storage } = this.deps;
+    const put = () =>
+      storage.putFile
+        ? storage.putFile(objectPath, filePath, contentType)
+        : readFile(filePath).then((b) => storage.put(objectPath, b, contentType));
+    try {
+      await put();
+    } catch {
+      await storage.remove(objectPath);
+      await put();
     }
   }
 
