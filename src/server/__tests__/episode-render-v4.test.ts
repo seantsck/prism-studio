@@ -661,4 +661,36 @@ describe.skipIf(!HAS_FFMPEG)("5B-V4 Ojou-sama final film (real ffmpeg, mock medi
     expect(asset.byteSize).toBe(bytes.length);
     expect(sha256(bytes)).toBe(asset.checksum);
   }, 240_000);
+
+  it("several pieces at once: every piece rebuilt in parallel, progress never goes backwards, the same film", async () => {
+    const before = (await renders()).at(-1)!;
+    expect(await act(requestEpisodeRender, null)).toMatchObject({ ok: true });
+    const done: number[] = [];
+    const store = Object.create(h.repo.renders) as typeof h.repo.renders;
+    store.getSegment = async () => null; // nothing cached: every piece is made again
+    store.progress = async (id, token, p, at) => {
+      if (p.segmentsDone != null) done.push(p.segmentsDone);
+      return h.repo.renders.progress(id, token, p, at);
+    };
+    let running = 0;
+    let most = 0;
+    const run = await worker({
+      store,
+      pieceConcurrency: 3,
+      beforeRenderPiece: async () => {
+        running++;
+        most = Math.max(most, running);
+        await new Promise((r) => setTimeout(r, 30));
+        running--;
+      },
+    }).runOnce();
+    expect(run).toMatchObject({ status: "completed", reused: 0 });
+    expect(run!.rendered).toBe(before.segmentsTotal);
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(3);
+    expect(done).toEqual(Array.from({ length: before.segmentsTotal }, (_, i) => i + 1));
+    const last = (await renders()).at(-1)!;
+    expect(last.output!.frames).toBe(before.output!.frames);
+    expect(last.output!.durationMs).toBe(before.output!.durationMs);
+  }, 240_000);
 });

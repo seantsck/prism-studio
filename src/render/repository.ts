@@ -167,6 +167,8 @@ export interface RenderProgress {
 /** The render worker's side: claim, advance, cache, finish. Never creates a render; never touches another table. */
 export interface RenderWorkerStore {
   claimNext(workerId: string, now: string, leaseMs: number): Promise<ClaimedRender | null>;
+  /** how many renders a worker could claim now (queued, or active with an expired lease): what the dispatcher starts machines for */
+  claimableCount(now: string): Promise<number>;
   progress(renderId: string, leaseToken: string, patch: RenderProgress, now: string): Promise<void>;
   source(projectId: string, assetId: string): Promise<RenderSourceRef | null>;
   getSegment(projectId: string, cacheKey: string): Promise<SegmentCacheEntry | null>;
