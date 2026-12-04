@@ -786,7 +786,8 @@ export function AllFramesPanel({
             as slots free up.
           </p>
         ) : null}
-        {refusing ? (
+        {/* said while pictures of a run wait their turn: they are what the engine's pause holds back */}
+        {refusing && waitingCount ? (
           <p className="max-w-[80ch] text-[11.5px] text-warn" role="status" data-testid="all-frames-slow">
             The engine is turning pictures away for a moment (too many requests in a short time). Nothing is
             charged for a picture it turns away. Prism waits and tries again by itself, one picture at a time,
