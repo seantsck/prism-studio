@@ -4274,16 +4274,17 @@ test("ZZL: every shot of an episode gets its picture: the details a picture need
   // the test engine draws a test pattern from nothing: no word about what an engine leaves out
   await expect(panel.getByTestId("all-frames-no-place")).toHaveCount(0);
 
-  // 2. one picture per shot, for one confirmation: three at a time, the rest wait their turn on this page
+  // 2. one picture per shot, for one confirmation: three at a time, the rest wait their turn on the server
   await make.click();
   await expect(ask).toContainText(`Make a picture of ${total} shots with Mock Image 1 for free?`);
   await ask.getByTestId("all-frames-yes").click();
   await expect(panel.getByTestId("all-frames-message")).toHaveText(
-    `Making 3 pictures. ${total - 3} more wait${total - 3 === 1 ? "s" : ""} for a free slot.`,
+    `Making 3 pictures. ${total - 3} more wait${total - 3 === 1 ? "s" : ""} on the server for a free slot (the page can be closed).`,
     { timeout: 30_000 },
   );
   await expect(panel.getByTestId("all-frames-keep-open")).toBeVisible();
-  await expect(panel.getByTestId("all-frames-stop")).toHaveText(`Stop the ${total - 3} still waiting`);
+  // (the worker may already have started the next ones)
+  await expect(panel.getByTestId("all-frames-stop")).toHaveText(/^Stop the \d+ still waiting$/);
   await expect(panel.getByTestId("all-frames-making").first()).toBeVisible();
   // each finished picture becomes its shot's picture, and the ones waiting start as slots free up
   await expect(inState("done")).toHaveCount(total, { timeout: 200_000 });

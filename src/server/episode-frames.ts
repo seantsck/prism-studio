@@ -66,6 +66,8 @@ export interface FrameMaking {
   createdAt: string;
   engine: string;
   retrying: string | null;
+  /** on the server's waiting list: the worker starts it when a slot frees up (docs/film-waiting-list.md) */
+  waiting: boolean;
 }
 
 export interface EpisodeFrameShot {
@@ -191,7 +193,7 @@ export interface EpisodeFramesState {
   castChecks: CastCheck[];
   atOnce: number;
   activeInProject: number;
-  /** pictures of the project the engine is turning away right now, each waiting to try again (see picture-run.ts) */
+  /** pictures of the project the engine is turning away right now, each waiting to try again (the worker starts nothing more of it meanwhile: generation-postgres releaseWaiting) */
   refusing: number;
 }
 
@@ -445,6 +447,7 @@ function pictureOf(
         startedAt: job?.startedAt ?? job?.submittedAt ?? null,
         createdAt: active.createdAt,
         engine: `${active.provider}/${active.model}`,
+        waiting: !!job?.waitingForSlot,
         retrying:
           job?.status === "queued" && job.lastErrorMessage
             ? isRefusal(job)
@@ -590,8 +593,10 @@ export async function episodeFramesStateOrNull(
 
 export async function episodeFramesState(data: ProjectData, episode: Episode): Promise<EpisodeFramesState> {
   const generation = await getGenerationRepo({ startInlineWorker: false });
-  const active = await generation.listActiveProjectJobs(data.project.id);
-  const jobs = new Map(active.map((j) => [j.attemptId, j]));
+  // the waiting list too: a picture waiting for a slot on the server is shown as such
+  const all = await generation.listActiveProjectJobs(data.project.id, { withWaiting: true });
+  const active = all.filter((j) => !j.waitingForSlot);
+  const jobs = new Map(all.map((j) => [j.attemptId, j]));
   const assets = new Map(data.assets.map((a) => [a.id, a]));
   const framed = framedShotIds(data);
   const plan = planEpisodeReady(data, episode.id);

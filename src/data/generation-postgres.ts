@@ -1,4 +1,4 @@
-import { WAITING_RUN_AT } from "./generation-waiting";
+import { REFUSED_PAUSE, WAITING_RUN_AT } from "./generation-waiting";
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { ZodType } from "zod";
@@ -955,15 +955,21 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
   }
 
   /**
-   * The Film waiting list: each project's waiting jobs, oldest first, are made due as far as the project has free
-   * slots (its active jobs that are not waiting). Same transaction as the claim, so a released job is claimed at once.
+   * The waiting list (docs/film-waiting-list.md): each project's waiting jobs, oldest first, are made due as far as
+   * the project has free slots (its active jobs that are not waiting). Same transaction as the claim, so a released
+   * job is claimed at once. An engine that is turning the project's requests away (a rate limit) is left alone, as
+   * the Film and picture pages used to do: nothing more of it starts while one of its jobs waits to try again; after
+   * a refusal (the last 15 minutes) it gets one job at a time; after REFUSED_PAUSE refusals in a row (none made since,
+   * the last 2 hours) nothing more of it starts until that passes (a longer limit, such as a daily allowance).
    */
   private async releaseWaiting(c: PoolClient, now: string, maxActivePerProject: number) {
     await c.query("select pg_advisory_xact_lock($1)", [WAITING_LOCK]);
     const released = (
       await c.query(
         `with waiting as (
-           select id, project_id, row_number() over (partition by project_id order by created_at, id) as n
+           select id, project_id, provider,
+                  row_number() over (partition by project_id order by created_at, id) as n,
+                  row_number() over (partition by project_id, provider order by created_at, id) as np
              from generation_jobs where waiting_for_slot and status = 'queued'
          ),
          busy as (
@@ -971,13 +977,38 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
             where status in (${active}) and not waiting_for_slot
               and project_id in (select project_id from waiting)
             group by project_id
+         ),
+         engine as (
+           select g.project_id, g.provider,
+                  count(*) filter (where g.status in (${active}) and not g.waiting_for_slot)::int as running,
+                  bool_or(g.status in (${active}) and not g.waiting_for_slot
+                          and g.last_error_category = 'rate_limit') as turned_away_now,
+                  bool_or(g.last_error_category = 'rate_limit'
+                          and g.updated_at > $1::timestamptz - interval '15 minutes') as slow,
+                  count(*) filter (
+                    where g.status = 'failed' and g.last_error_category = 'rate_limit'
+                      and g.failed_at > $1::timestamptz - interval '2 hours'
+                      and g.failed_at > coalesce((
+                        select max(s.completed_at) from generation_jobs s
+                         where s.project_id = g.project_id and s.provider = g.provider and s.status = 'succeeded'
+                      ), '-infinity'::timestamptz)
+                  )::int as refused_in_a_row
+             from generation_jobs g
+            where (g.project_id, g.provider) in (select project_id, provider from waiting)
+            group by g.project_id, g.provider
          )
          update generation_jobs j
             set waiting_for_slot = false, next_run_at = $1::timestamptz
-           from waiting w left join busy b on b.project_id = w.project_id
-          where j.id = w.id and w.n <= $2::int - coalesce(b.n, 0)
+           from waiting w
+           left join busy b on b.project_id = w.project_id
+           left join engine e on e.project_id = w.project_id and e.provider = w.provider
+          where j.id = w.id
+            and w.n <= $2::int - coalesce(b.n, 0)
+            and not coalesce(e.turned_away_now, false)
+            and coalesce(e.refused_in_a_row, 0) < $3::int
+            and (not coalesce(e.slow, false) or (coalesce(e.running, 0) = 0 and w.np = 1))
           returning j.*`,
-        [now, maxActivePerProject],
+        [now, maxActivePerProject, REFUSED_PAUSE],
       )
     ).rows.map(parseJob);
     for (const job of released) await this.event(c, job, "queued", "queued", "A slot came free", now);

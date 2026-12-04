@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
+import { NotifyControl } from "@/components/notify/notify-control";
 import { RunProgress, useRun } from "@/components/images/run-progress";
 import { Button } from "@/components/ui";
 import { ZoomImage } from "@/components/zoom-image";
@@ -11,6 +12,7 @@ import { MAX_REDO_NOTE, shotsByCode } from "@/domain/picture-redo";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
 import { cn } from "@/lib/utils";
+import { stopEpisodePictures } from "@/server/episode-frame-actions";
 import { quoteRedo, redoPictures } from "@/server/episode-redo-actions";
 import type { EpisodeRedoState, RedoShot } from "@/server/episode-redo";
 
@@ -21,9 +23,7 @@ interface Choice {
   characterIds: string[];
   note: string;
 }
-interface Waiting {
-  model: string;
-  fresh: boolean;
+interface Asked {
   items: Array<{ shotId: string; usd: number } & Choice>;
 }
 
@@ -38,8 +38,6 @@ export function RedoShotsPanel({
   scenes,
   engines,
   suggested,
-  atOnce,
-  activeInProject,
 }: { slug: string; episodeId: string } & EpisodeRedoState) {
   const router = useRouter();
   const shots = scenes.flatMap((s) => s.shots);
@@ -50,19 +48,21 @@ export function RedoShotsPanel({
   const [model, setModel] = useState(suggested);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [asking, setAsking] = useState<{ total: number; items: Waiting["items"]; skipped: string[] } | null>(
+  const [asking, setAsking] = useState<{ total: number; items: Asked["items"]; skipped: string[] } | null>(
     null,
   );
-  const [waiting, setWaiting] = useState<Waiting | null>(null);
-  const redoing = shots.filter((s) => s.redoing || s.finishing).length;
-  const active = redoing > 0 || !!waiting?.items.length;
+  // being redone, and waiting their turn on the server (docs/film-waiting-list.md): the page can be closed
+  const redoing = shots.filter((s) => (s.redoing && !s.waiting) || s.finishing).length;
+  const waitingCount = shots.filter((s) => s.waiting).length;
+  const [sending, setSending] = useState(false);
+  const active = redoing + waitingCount > 0 || sending;
   const redoRun = useRun(`prism-redo-run:${episodeId}`);
   const redoRunCounts = redoRun.tally((id) => {
     const s = byId.get(id);
     return s
       ? {
-          working: s.redoing || s.finishing,
-          waiting: !!waiting?.items.some((x) => x.shotId === id),
+          working: (s.redoing && !s.waiting) || s.finishing,
+          waiting: s.waiting,
           failed: !!s.failed,
         }
       : null;
@@ -112,57 +112,48 @@ export function RedoShotsPanel({
     return form;
   };
 
-  // what was confirmed and waits for a free slot is sent every few seconds, one request at a time
-  const inFlight = useRef(false);
-  const lastTry = useRef(0);
-  useEffect(() => {
-    if (!waiting?.items.length || inFlight.current) return;
-    if (Date.now() - lastTry.current < 3000) return;
-    const free = atOnce - activeInProject;
-    if (free <= 0) return;
-    const batch = waiting.items.slice(0, free);
-    lastTry.current = Date.now();
-    inFlight.current = true;
-    const form = new FormData();
-    form.set("projectSlug", slug);
-    form.set("episodeId", episodeId);
-    form.set("model", waiting.model);
-    form.set("fresh", waiting.fresh ? "1" : "");
-    form.set(
-      "items",
-      JSON.stringify(batch.map((i) => ({ shotId: i.shotId, characterIds: i.characterIds, note: i.note }))),
-    );
-    form.set("confirmedTotalUsd", batch.reduce((s, i) => s + i.usd, 0).toFixed(4));
-    void redoPictures(form)
-      .then((r) => {
-        if (!r.ok) {
-          setMessage({ ok: false, text: `Not started: ${r.error}` });
-          setWaiting(null);
-          return;
-        }
-        const done = new Set([...r.started, ...r.skipped.map((x) => x.id)]);
-        setWaiting((w) => (w ? { ...w, items: w.items.filter((i) => !done.has(i.shotId)) } : w));
-        if (r.skipped.length) setMessage({ ok: false, text: r.message });
-        if (r.started.length) router.refresh();
-      })
-      .catch(() => {
-        /* a network blip: what waits stays, and the next refresh tries again */
-      })
-      .finally(() => {
-        inFlight.current = false;
-      });
-  });
-
-  const start = (items: Waiting["items"]) => {
+  // one request at the confirmed price: the server starts what fits and keeps the rest on its waiting list
+  const start = async (items: Asked["items"]) => {
     setAsking(null);
-    lastTry.current = 0;
-    setWaiting({ model, fresh, items });
+    setSending(true);
     redoRun.start(items.map((i) => i.shotId));
     setChosen(new Map());
-    setMessage({
-      ok: true,
-      text: `Redoing ${plural(items.length, "picture")} as slots free up. Keep this page open.`,
-    });
+    setMessage(null);
+    try {
+      const r = await redoPictures(
+        formOf(
+          items.map((i) => ({ shotId: i.shotId, characterIds: i.characterIds, note: i.note })),
+          { confirmedTotalUsd: items.reduce((s, i) => s + i.usd, 0).toFixed(4) },
+        ),
+      );
+      setMessage(
+        r.ok ? { ok: !r.skipped.length, text: r.message } : { ok: false, text: `Not started: ${r.error}` },
+      );
+    } catch {
+      setMessage({
+        ok: false,
+        text: "The request did not finish. Some pictures may be on their way: the page shows what was sent.",
+      });
+    } finally {
+      setSending(false);
+      router.refresh();
+    }
+  };
+
+  // STOP: on the server, what waits its turn is taken off the list (never charged); what is being made is cancelled
+  const stop = async (shotIds: string[]) => {
+    try {
+      const form = new FormData();
+      form.set("projectSlug", slug);
+      form.set("episodeId", episodeId);
+      form.set("shotIds", shotIds.join(","));
+      const r = await stopEpisodePictures(form);
+      setMessage(r.ok ? { ok: true, text: r.message ?? "Stopped." } : { ok: false, text: r.error });
+    } catch {
+      setMessage({ ok: false, text: "The request did not go through. Try again." });
+    } finally {
+      router.refresh();
+    }
   };
 
   const ask = async () => {
@@ -237,10 +228,10 @@ export function RedoShotsPanel({
         <Button type="button" size="sm" variant="ghost" onClick={addCodes} disabled={!codes.trim()}>
           Add
         </Button>
-        {redoing ? (
+        {redoing + waitingCount > 0 ? (
           <span className="text-muted" data-testid="redo-progress">
             {plural(redoing, "picture")} being redone
-            {waiting?.items.length ? ` · ${waiting.items.length} waiting their turn` : ""}
+            {waitingCount ? ` · ${waitingCount} waiting their turn` : ""}
           </span>
         ) : null}
       </div>
@@ -354,8 +345,17 @@ export function RedoShotsPanel({
                 ))}
               </select>
             ) : null}
-            <Button type="button" onClick={() => void ask()} disabled={busy || !model} data-testid="redo-go">
-              {busy ? "Working out the price…" : `Redo ${plural(picked.length, "picture")}`}
+            <Button
+              type="button"
+              onClick={() => void ask()}
+              disabled={busy || sending || !model}
+              data-testid="redo-go"
+            >
+              {busy
+                ? "Working out the price…"
+                : sending
+                  ? "Sending…"
+                  : `Redo ${plural(picked.length, "picture")}`}
             </Button>
             <Button type="button" variant="ghost" onClick={() => setChosen(new Map())}>
               Clear
@@ -392,10 +392,12 @@ export function RedoShotsPanel({
           doing="Redoing"
           noun="picture"
           onClear={redoRun.clear}
-          onStop={() => setWaiting(null)}
+          onStop={() => void stop(redoRun.run?.ids ?? [])}
+          serverHeld
           testId="redoRun-progress"
         />
       ) : null}
+      {redoing + waitingCount > 0 ? <NotifyControl /> : null}
       {message ? (
         <p
           className={message.ok ? "text-pass" : "text-fail"}

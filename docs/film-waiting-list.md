@@ -1,4 +1,4 @@
-# The Film waiting list
+# The waiting list (Film, shot pictures, redone pictures)
 
 A project films at most `PRISM_STUDIO_GENERATION_MAX_ACTIVE_PER_PROJECT` clips at once (3). Until this change the
 rest of a Film run waited in the open Film page, which sent each shot again as a slot came free; closing or reloading
@@ -21,6 +21,20 @@ the page stopped filming (2026-12-04: 5 of ~140 shots filmed, then nothing).
 If something a clip is made from changes while the run is being sent (a clip finishing adds an asset), the rest are
 planned again from the project as it is now, never at a higher price than confirmed. A waiting clip keeps the picture
 it was asked with; if the shot's picture is changed before it starts, Stop it and film it again.
+
+## Every batch of Shot work
+
+Pictures for every shot and Redo pictures send the same way (`src/server/shot-batch.ts`, shared with Film): one
+request, the free slots first, the rest on the server's list. Their pages show "waiting its turn" from the server,
+Stop cancels on the server (`stopEpisodePictures`), and each run is told about when done (docs/run-notifications.md).
+
+## An engine turning requests away
+
+A picture engine can turn requests away for a while (a rate limit; OpenAI counts the refused requests against the
+same limit, so pushing on keeps it full). The page used to pace itself for that; the worker's release does it now,
+per project and engine: nothing more of the engine starts while one of its jobs waits to try again; for 15 minutes
+after a refusal it gets one job at a time; after 3 refusals in a row with none made since (the last 2 hours) nothing
+more of it starts until that passes. A picture that gave up is shown as not made and can be made again.
 
 ## Database (0077)
 

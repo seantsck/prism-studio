@@ -1,14 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { CandidateError } from "@/data/candidates-repository";
 import { isOffered } from "@/domain/generation/models/offered";
 import { MAX_REDO_NOTE, redoDirectionText } from "@/domain/picture-redo";
 import { userPrice } from "@/domain/pricing/user-price";
 import type { Episode, ProjectData, Shot } from "@/domain/schemas";
 import { episodeShots, framedShotIds } from "@/domain/shot-ready";
 import {
-  CandidateSetBlockedError,
   planCandidateSet,
   submitCandidateSet,
   type CandidateSelection,
@@ -20,6 +18,8 @@ import { getCandidateRepo } from "./candidates";
 import { EPISODE_REDO_PURPOSE, pictureTries } from "./episode-frames";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { requireProjectFresh } from "./repo";
+import { recordRun } from "./run-notifications";
+import { sendShotBatch } from "./shot-batch";
 
 /**
  * REDO PICTURES (docs/redo-pictures.md), the write side. The creator names Shots whose picture is wrong, who in each
@@ -27,16 +27,14 @@ import { requireProjectFresh } from "./repo";
  * one-model Production Frame candidate set: same gate, same price, same worker) with that as its creator direction.
  *
  *   quoteRedo     the price of redoing the Shots asked for (nothing is started)
- *   redoPictures  starts them, at the total the creator confirmed; only as many as the project has free slots, the
- *                 rest reported as waiting (not started, not charged) and sent again by the page
+ *   redoPictures  starts them, at the total the creator confirmed; as many as the project has free slots start now,
+ *                 the rest wait on the server's list and start on their own (docs/film-waiting-list.md)
  *
  * A finished redo becomes the Shot's picture (autoUseShotPictures) unless a picture was chosen after it was asked for;
  * the picture it replaces stays one of the Shot's pictures.
  */
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const MAX_SHOTS = 60;
-/** the repository's reasons that mean "not now": the same Shot is simply asked for again a little later */
-const LATER = new Set(["project_busy", "throttled", "stale_package", "stale_shot"]);
 
 interface RedoItem {
   shotId: string;
@@ -161,23 +159,21 @@ export type RedoResult =
       started: string[];
       waiting: string[];
       skipped: Array<{ id: string; why: string }>;
+      /** recorded to be told about when it is done (email / push) */
+      told: boolean;
     }
   | Exclude<ActionResult, { ok: true }>;
 
 async function redoPictures_impl(form: FormData): Promise<RedoResult> {
   const slug = str(form, "projectSlug");
   const user = await requireUser();
-  const generation = await getGenerationRepo();
   const candidates = await getCandidateRepo();
-  // read before the project itself: a submission is refused if what a picture is made from changed in between
-  const revision = await generation.projectRevision(slug);
-  if (!revision) throw new UserFacingError("That project no longer exists.");
-  const data = await requireProjectFresh(slug);
-  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  const first = await requireProjectFresh(slug);
+  const episode = first.episodes.find((e) => e.id === str(form, "episodeId"));
   if (!episode) throw new UserFacingError("Choose one of this project's Episodes.");
   const config = getGenerationConfig();
   const registry = getRegistry();
-  const { todo, skipped } = await planRedo(data, episode, form);
+  const { todo, skipped } = await planRedo(first, episode, form);
 
   if (todo.some((t) => t.plan.spend.paidCount > 0)) {
     const total = todo.reduce((s, t) => s + costOf(t.plan), 0);
@@ -193,23 +189,24 @@ async function redoPictures_impl(form: FormData): Promise<RedoResult> {
     }
   }
 
-  const active = await generation.listActiveProjectJobs(data.project.id);
-  let free = Math.max(0, config.limits.maxActivePerProject - active.length);
-  const started: string[] = [];
-  const waiting: string[] = [];
-  let held = false;
-  for (const t of todo) {
-    if (held || free <= 0) {
-      waiting.push(t.shot.id);
-      continue;
-    }
-    try {
-      const out = await submitCandidateSet({
+  // the free slots start now; the rest wait on the server and start on their own (see shot-batch.ts)
+  const batch = await sendShotBatch({
+    slug,
+    order: todo.map((t) => ({ id: t.shot.id, code: t.shot.shotCode, usd: costOf(t.plan) })),
+    plan: async (data) => {
+      const p = await planRedo(data, episode, form);
+      return {
+        todo: new Map(p.todo.map((t) => [t.shot.id, t])),
+        why: new Map(p.skipped.map((x) => [x.id, x.why])),
+      };
+    },
+    submit: async (t, data, projectRevision, waitForSlot) =>
+      submitCandidateSet({
         data,
         shotId: t.shot.id,
         registry,
         config,
-        generation,
+        generation: await getGenerationRepo(),
         candidates,
         selections: [t.selection],
         acknowledgeAll: true,
@@ -218,29 +215,23 @@ async function redoPictures_impl(form: FormData): Promise<RedoResult> {
         // the mark by which a finished redo replaces the Shot's picture (see autoUseShotPictures)
         purpose: EPISODE_REDO_PURPOSE,
         userId: user.kind === "supabase" ? user.id : null,
-        projectRevision: revision.revision,
+        projectRevision,
         generationPurpose: "production_frame",
-      });
-      if (out.submitted > 0) {
-        started.push(t.shot.id);
-        free--;
-        continue;
-      }
-      const failure = out.failed[0];
-      if (failure?.code && LATER.has(failure.code)) {
-        held = true;
-        waiting.push(t.shot.id);
-      } else
-        skipped.push({
-          id: t.shot.id,
-          why: `${t.shot.shotCode}: ${failure?.error ?? "it could not be started"}`,
-        });
-    } catch (err) {
-      if (!(err instanceof CandidateSetBlockedError) && !(err instanceof CandidateError)) throw err;
-      skipped.push({ id: t.shot.id, why: `${t.shot.shotCode}: ${err.message}` });
-    }
-  }
-  if (started.length) revalidatePath(`/projects/${slug}`, "layout");
+        waitForSlot,
+      }),
+  });
+  const { started, waiting } = batch;
+  skipped.push(...batch.skipped);
+  const told =
+    batch.tries.length > 0 &&
+    (await recordRun({
+      kind: "redo",
+      projectId: first.project.id,
+      title: `${episode.title || "Episode"}: redone pictures`,
+      path: `/projects/${slug}/shots?ep=${episode.slug}`,
+      attemptIds: batch.tries,
+    }));
+  if (started.length || waiting.length) revalidatePath(`/projects/${slug}`, "layout");
   const s = (n: number) => (n === 1 ? "" : "s");
   const not = skipped.length
     ? ` Not redone: ${skipped
@@ -253,12 +244,13 @@ async function redoPictures_impl(form: FormData): Promise<RedoResult> {
     started,
     waiting,
     skipped,
+    told,
     message:
       started.length === 0
         ? waiting.length
-          ? "Every slot is busy: the pictures start on their own as slots free up. Nothing is charged until each starts."
+          ? `Every slot is busy: ${waiting.length} picture${s(waiting.length)} wait${waiting.length === 1 ? "s" : ""} on the server and start on their own as slots free up. Nothing is charged until each starts.`
           : not.trim() || "Nothing to redo."
-        : `Redoing ${started.length} picture${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait${waiting.length === 1 ? "s" : ""} for a free slot.` : ""}${not}`,
+        : `Redoing ${started.length} picture${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait${waiting.length === 1 ? "s" : ""} on the server for a free slot (the page can be closed).` : ""}${not}`,
   };
 }
 

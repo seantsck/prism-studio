@@ -105,6 +105,7 @@ export function RunProgress({
   noun,
   onClear,
   onStop,
+  serverHeld = false,
   testId,
 }: {
   counts: RunCounts;
@@ -115,6 +116,8 @@ export function RunProgress({
   onClear: () => void;
   /** drops what waits its turn (null: nothing to stop) */
   onStop?: (() => void) | null;
+  /** what waits its turn is kept on the server (docs/film-waiting-list.md), not in this page: the page can be closed */
+  serverHeld?: boolean;
   testId: string;
 }) {
   const { total, done, working, waiting, failed } = counts;
@@ -173,9 +176,11 @@ export function RunProgress({
       <p className="text-[11.5px] text-muted" data-testid={`${testId}-parts`}>
         {parts.join(" · ")}
         {!finished
-          ? waiting
-            ? ". Keep this page open: what waits its turn is sent from here as slots free up."
-            : ". You can leave this page: what was started keeps going."
+          ? serverHeld
+            ? ". You can close this page: what waits its turn is kept by Prism and starts on its own."
+            : waiting
+              ? ". Keep this page open: what waits its turn is sent from here as slots free up."
+              : ". You can leave this page: what was started keeps going."
           : failed
             ? ". Make the failed ones again when you are ready."
             : ""}

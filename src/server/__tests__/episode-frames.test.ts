@@ -348,42 +348,41 @@ describe("making the pictures", () => {
     });
   });
 
-  it("starts as many as there are free slots; the rest wait and start as slots free up, each drawn once and put to use", async () => {
+  it("one press: the free slots start, the rest wait on the server; the worker draws each once and it is put to use", async () => {
     await getReady();
     const all = (await load()).shots.map((s) => s.id);
-    let r = await make(FREE, all);
+    const r = await make(FREE, all);
     expect(r.started).toHaveLength(3);
     expect(r.waiting).toHaveLength(11);
     expect(r.skipped).toEqual([]);
-    expect(r.message).toBe("Making 3 pictures. 11 more wait for a free slot.");
-    let { state } = await page();
+    expect(r.message).toBe(
+      "Making 3 pictures. 11 more wait on the server for a free slot (the page can be closed).",
+    );
+    expect(r.told).toBe(true);
+    const { state } = await page();
+    // what waits takes no slot, and is shown as waiting its turn
     expect(state.activeInProject).toBe(3);
+    const making = shotsOf(state).filter((s) => s.making && !s.making.waiting);
+    expect(making.map((s) => s.id).sort()).toEqual([...r.started].sort());
+    expect(making[0]!.making).toMatchObject({ status: "queued", engine: FREE, waiting: false });
     expect(
       shotsOf(state)
-        .filter((s) => s.making)
+        .filter((s) => s.making?.waiting)
         .map((s) => s.id)
         .sort(),
-    ).toEqual([...r.started].sort());
-    expect(shotsOf(state).find((s) => s.making)!.making).toMatchObject({ status: "queued", engine: FREE });
+    ).toEqual([...r.waiting].sort());
 
-    // asked again while every slot is busy: nothing starts, nothing is drawn twice
-    const busy = await make(FREE, r.waiting);
-    expect([busy.started, busy.waiting.length]).toEqual([[], 11]);
-    expect(busy.message).toMatch(/^Every slot is busy/);
-    // ...and a Shot whose picture is being made is not started again even when asked for by itself
-    const twice = await make(FREE, r.started);
-    expect([twice.started, twice.waiting, twice.skipped]).toEqual([[], [], []]);
-    expect(twice.message).toBe("Nothing left to make.");
+    // asked again: every Shot is on its way already, so nothing is sent twice
+    const again = await make(FREE, all);
+    expect([again.started, again.waiting, again.skipped]).toEqual([[], [], []]);
+    expect(again.message).toBe("Nothing left to make.");
 
-    // the page's waiting list, sent again whenever slots are free
-    let waiting = r.waiting;
-    for (let round = 0; round < 8 && waiting.length; round++) {
-      await work();
-      ({ state } = await page());
-      expect(state.activeInProject).toBe(0);
-      r = await make(FREE, waiting);
-      expect(r.started.length).toBe(Math.min(3, waiting.length));
-      waiting = r.waiting;
+    // the worker alone (no page, no further request) draws the rest, never more than the slots at once
+    const pid = (await load()).project.id;
+    for (let round = 0; round < 20; round++) {
+      await work(1);
+      expect((await repo.generation.listActiveProjectJobs(pid)).length).toBeLessThanOrEqual(3);
+      if (!(await repo.generation.listActiveProjectJobs(pid, { withWaiting: true })).length) break;
     }
     await work();
     const done = await page();
@@ -416,18 +415,20 @@ describe("making the pictures", () => {
     expect((await load()).shots).toEqual(data.shots);
   });
 
-  it("a slot taken at the last second makes the Shot wait instead of failing it", async () => {
+  it("a slot taken at the last second puts the Shot on the waiting list instead of failing it", async () => {
     await getReady();
     const data = await load();
     const [a, b, c, d] = data.shots.map((s) => s.id);
     expect((await make(FREE, [a!, b!, c!])).started).toHaveLength(3);
-    // the page believed a slot was free
+    // the server believed a slot was free
     vi.spyOn(repo.generation, "listActiveProjectJobs").mockResolvedValueOnce([]);
     const r = await make(FREE, [d!, data.shots[4]!.id]);
     expect([r.started, r.waiting, r.skipped]).toEqual([[], [d, data.shots[4]!.id], []]);
-    expect(pictures(await load()).filter((x) => x.shotId === d)).toEqual([]);
-    await work();
-    expect((await make(FREE, r.waiting)).started).toEqual(r.waiting);
+    // each waits on the server: one try, not yet started
+    expect(pictures(await load()).filter((x) => x.shotId === d).map((x) => x.status)).toEqual(["queued"]);
+    for (let i = 0; i < 6; i++) await work();
+    const made = pictures(await load()).filter((x) => r.waiting.includes(x.shotId!));
+    expect(made.map((x) => x.status)).toEqual(["succeeded", "succeeded"]);
   });
 
   it("too many starts in a minute also wait their turn", async () => {
@@ -472,13 +473,16 @@ describe("making the pictures", () => {
 
     const r = await make(PAID, ids, total);
     expect([r.started.length, r.waiting.length, r.skipped]).toEqual([3, 11, []]);
+    // every one is created now, at its confirmed price; 11 of them wait on the server (not charged before they start)
     const queued = pictures(await load());
     expect(queued.map((a) => [a.provider, a.model, a.status])).toEqual(
-      Array.from({ length: 3 }, () => ["openai-image", "gpt-image-2.5-flare", "queued"]),
+      Array.from({ length: 14 }, () => ["openai-image", "gpt-image-2.5-flare", "queued"]),
     );
-    // what waits is sent again with the price of what is left: confirmed once, never re-asked
-    const rest = r.waiting.reduce((s, id) => s + state.prices[PAID]![id]!, 0);
-    expect(await make(PAID, r.waiting, rest)).toMatchObject({ ok: true, started: [] });
+    const pid = (await load()).project.id;
+    expect(await repo.generation.listActiveProjectJobs(pid)).toHaveLength(3);
+    expect(
+      (await repo.generation.listActiveProjectJobs(pid, { withWaiting: true })).filter((j) => j.waitingForSlot),
+    ).toHaveLength(11);
   });
 });
 

@@ -88,7 +88,7 @@ export class RunNotifier {
         await this.store.finishRun(run.id, { done: 0, failed: 0, stopped: tally.stopped, quiet: true }, at);
         continue;
       }
-      const m = runMessage(run.title, tally, news);
+      const m = runMessage(run.title, tally, news, run.kind);
       const sent: Record<string, unknown> = {
         done: tally.done,
         failed: tally.failed,
