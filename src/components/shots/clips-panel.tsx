@@ -155,6 +155,49 @@ export function ClipsPanel({
     items: Array<{ id: string; usd: number }>;
     preSpend: boolean;
   } | null>(null);
+  // what waits is kept for this tab too, so a reload (or leaving and coming back) never drops it: it is sent again from
+  // where it was, at the price confirmed for it
+  const waitKey = `prism-film-waiting:${episodeId}`;
+  const restored = useRef(false);
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(waitKey) ?? "null") as {
+        model?: unknown;
+        sceneId?: unknown;
+        items?: unknown;
+        preSpend?: unknown;
+      } | null;
+      if (saved && typeof saved.model === "string" && Array.isArray(saved.items) && saved.items.length) {
+        const items = saved.items.filter(
+          (x): x is { id: string; usd: number } =>
+            !!x &&
+            typeof (x as { id?: unknown }).id === "string" &&
+            typeof (x as { usd?: unknown }).usd === "number",
+        );
+        // read after the first paint (the server has no storage), as the other boxes do
+        if (items.length)
+          // eslint-disable-next-line react-hooks/set-state-in-effect
+          setWaiting({
+            model: saved.model,
+            sceneId: typeof saved.sceneId === "string" ? saved.sceneId : "",
+            items,
+            preSpend: saved.preSpend === true,
+          });
+      }
+    } catch {
+      /* no storage here: what waits is kept while the page is open */
+    }
+    restored.current = true;
+  }, [waitKey]);
+  useEffect(() => {
+    if (!restored.current) return;
+    try {
+      if (waiting?.items.length) sessionStorage.setItem(waitKey, JSON.stringify(waiting));
+      else sessionStorage.removeItem(waitKey);
+    } catch {
+      /* kept while the page is open */
+    }
+  }, [waiting, waitKey]);
 
   // the shots asked for in this run (kept for this tab, so a reload still shows the run's progress)
   const [run, setRun] = useState<string[]>([]);

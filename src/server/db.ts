@@ -37,10 +37,12 @@ export function getPool(): pg.Pool {
   return globalThis.__prismPool;
 }
 
-export const POOL_MAX = 4;
-export const POOL_IDLE_MS = 10_000;
-/** waits before each new try when the pooler is full (about 3.5 s in all) */
-export const CONNECT_RETRY_MS = [250, 750, 2500] as const;
+export const POOL_MAX = 3;
+// an idle connection kept by one of many server instances still counts against the pooler's client limit, so it is
+// let go almost at once (a burst of picture previews spreads over dozens of instances)
+export const POOL_IDLE_MS = 1_000;
+/** waits before each new try when the pooler is full (about 9 s in all: a burst passes within a few seconds) */
+export const CONNECT_RETRY_MS = [250, 750, 2000, 6000] as const;
 
 /** The pooler refused a new client because it is full: nothing was run, so trying again is safe. */
 export const poolerFull = (err: unknown) =>
