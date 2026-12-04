@@ -39,12 +39,19 @@ export async function sendShotBatch<T extends BatchPlan>(args: {
   /** the Shots confirmed, in order, each with the price confirmed for it */
   order: Array<{ id: string; code: string; usd: number }>;
   /** plans every Shot of the batch from the project as it is now; `why` says why one can no longer be sent */
-  plan: (data: ProjectData) => { todo: Map<string, T>; why: Map<string, string> } | Promise<{
-    todo: Map<string, T>;
-    why: Map<string, string>;
-  }>;
+  plan: (data: ProjectData) =>
+    | { todo: Map<string, T>; why: Map<string, string> }
+    | Promise<{
+        todo: Map<string, T>;
+        why: Map<string, string>;
+      }>;
   /** sends one Shot (`projectRevision` read before `data`) */
-  submit: (t: T, data: ProjectData, projectRevision: string, waitForSlot: boolean) => Promise<CandidateSubmitResult>;
+  submit: (
+    t: T,
+    data: ProjectData,
+    projectRevision: string,
+    waitForSlot: boolean,
+  ) => Promise<CandidateSubmitResult>;
 }): Promise<BatchResult> {
   const generation = await getGenerationRepo();
   const config = getGenerationConfig();

@@ -425,7 +425,11 @@ describe("making the pictures", () => {
     const r = await make(FREE, [d!, data.shots[4]!.id]);
     expect([r.started, r.waiting, r.skipped]).toEqual([[], [d, data.shots[4]!.id], []]);
     // each waits on the server: one try, not yet started
-    expect(pictures(await load()).filter((x) => x.shotId === d).map((x) => x.status)).toEqual(["queued"]);
+    expect(
+      pictures(await load())
+        .filter((x) => x.shotId === d)
+        .map((x) => x.status),
+    ).toEqual(["queued"]);
     for (let i = 0; i < 6; i++) await work();
     const made = pictures(await load()).filter((x) => r.waiting.includes(x.shotId!));
     expect(made.map((x) => x.status)).toEqual(["succeeded", "succeeded"]);
@@ -481,7 +485,9 @@ describe("making the pictures", () => {
     const pid = (await load()).project.id;
     expect(await repo.generation.listActiveProjectJobs(pid)).toHaveLength(3);
     expect(
-      (await repo.generation.listActiveProjectJobs(pid, { withWaiting: true })).filter((j) => j.waitingForSlot),
+      (await repo.generation.listActiveProjectJobs(pid, { withWaiting: true })).filter(
+        (j) => j.waitingForSlot,
+      ),
     ).toHaveLength(11);
   });
 });

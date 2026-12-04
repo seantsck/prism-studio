@@ -12,11 +12,7 @@ import {
   readyPlanIsEmpty,
   readyPlanOfScene,
 } from "@/domain/shot-ready";
-import {
-  planCandidateSet,
-  submitCandidateSet,
-  type CandidateSetPlan,
-} from "@/generation/candidate-set";
+import { planCandidateSet, submitCandidateSet, type CandidateSetPlan } from "@/generation/candidate-set";
 import type { ProjectData, Shot } from "@/domain/schemas";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
@@ -285,8 +281,8 @@ async function stopEpisodePictures_impl(form: FormData): Promise<ActionResult> {
       .flatMap((s) => pictureTries(data, s.id).map((a) => a.id)),
   );
   const generation = await getGenerationRepo();
-  const active = (await generation.listActiveProjectJobs(data.project.id, { withWaiting: true })).filter((j) =>
-    tries.has(j.attemptId),
+  const active = (await generation.listActiveProjectJobs(data.project.id, { withWaiting: true })).filter(
+    (j) => tries.has(j.attemptId),
   );
   const now = new Date().toISOString();
   let unsent = 0;
