@@ -97,6 +97,7 @@ export function emptyShot(
       resolution: "1920x1080",
       fps: 24,
       protectedComposition: [],
+      noClip: false,
     },
     approval: { storyboardApproved: false, performanceApproved: false, continuityApproved: false },
     createdAt: now,

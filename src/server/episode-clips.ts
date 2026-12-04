@@ -110,6 +110,8 @@ export interface ClipShot {
   recorded: boolean;
   /** the creator approved it for filming (continuity; and the performance, when it has lines) */
   approved: boolean;
+  /** no clip: its picture is held for its length in the edit (a cut to black, a title card); never filmed */
+  noClip: boolean;
   lengths: Record<string, ClipLength | null>;
 }
 
@@ -245,6 +247,7 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
       hasLines: shot.audio.dialogueLineIds.length > 0,
       recorded: linesRecorded(data, shot),
       approved: approvedForFilming(shot),
+      noClip: shot.generation.noClip,
       lengths: clipLengths(data, shot, engines),
     };
   };

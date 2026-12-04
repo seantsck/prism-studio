@@ -14,7 +14,13 @@ import { ZoomImage } from "@/components/zoom-image";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
 import { cn } from "@/lib/utils";
-import { approveForFilming, filmShots, quoteClips, stopFilming } from "@/server/episode-clip-actions";
+import {
+  approveForFilming,
+  filmShots,
+  quoteClips,
+  setNoClip,
+  stopFilming,
+} from "@/server/episode-clip-actions";
 import type { ClipShot, EpisodeClipsState } from "@/server/episode-clips";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -52,6 +58,7 @@ const STAGE_TEXT: Record<Stage, string> = {
   voices: "needs voices",
   approve: "not approved",
   ready: "ready",
+  still: "its picture",
 };
 
 /** A clip: its first frame small; a click plays it large (Escape, the ✕ or a click outside closes it). */
@@ -337,6 +344,21 @@ export function ClipsPanel({
   const voicesCount = count("voices");
   const problemCount = count("problem");
   const clipCount = count("clip", all);
+  const stillCount = count("still", all);
+  // no clip for a shot (a cut to black, a title card): its picture is held in the edit instead, free
+  const [switching, setSwitching] = useState<string | null>(null);
+  const noClip = async (s: ClipShot, on: boolean) => {
+    setSwitching(s.id);
+    try {
+      const r = await setNoClip(formOf({ shotId: s.id, on: on ? "1" : "" }));
+      setMessage(r.ok ? { ok: true, text: r.message ?? "" } : { ok: false, text: r.error });
+      router.refresh();
+    } catch {
+      setMessage({ ok: false, text: "The request did not go through. Try again." });
+    } finally {
+      setSwitching(null);
+    }
+  };
 
   // this run's progress: the shots asked for (or, after the run is forgotten, those the server says are being made)
   const byId = new Map(all.map((x) => [x.id, x]));
@@ -408,6 +430,7 @@ export function ClipsPanel({
         </select>
         <span className="text-muted" data-testid="clips-summary">
           {plural(clipCount, "shot")} of {all.length} {clipCount === 1 ? "has" : "have"} a clip
+          {stillCount ? ` · ${stillCount} use${stillCount === 1 ? "s" : ""} its picture` : ""}
           {busyCount ? ` · ${busyCount} being filmed` : ""}
           {waitingCount ? ` · ${waitingCount} waiting their turn` : ""}
         </span>
@@ -684,6 +707,22 @@ export function ClipsPanel({
                             data-testid="clips-stop-shot"
                           >
                             Stop
+                          </button>
+                        ) : !s.clip ? (
+                          <button
+                            type="button"
+                            className="text-accent hover:underline disabled:opacity-40"
+                            disabled={switching === s.id}
+                            onClick={() => void noClip(s, !s.noClip)}
+                            title={
+                              s.noClip
+                                ? "Film this shot like the others"
+                                : "No clip: hold its picture for its length (a cut to black, a title card). Free: nothing is filmed."
+                            }
+                            aria-label={s.noClip ? `Film ${s.code}` : `Use the picture of ${s.code}, no clip`}
+                            data-testid="clips-no-clip"
+                          >
+                            {s.noClip ? "film it" : "no clip"}
                           </button>
                         ) : null}
                       </div>

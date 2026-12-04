@@ -98,6 +98,7 @@ function planClips(data: ProjectData, episode: Episode, form: FormData): Planned
   for (const shot of shots) {
     const tries = clipTries(data, shot.id);
     if (tries.some((a) => a.approved)) continue; // it has its clip
+    if (shot.generation.noClip) continue; // its picture is held instead: never sent to an engine
     const why = (text: string) => skipped.push({ id: shot.id, why: `${shot.shotCode}: ${text}` });
     if (tries.some((a) => a.status === "queued" || a.status === "running")) {
       why("a clip of it is being made already.");
@@ -401,6 +402,41 @@ async function stopFilming_impl(form: FormData): Promise<ActionResult> {
             .filter(Boolean)
             .join(" "),
   };
+}
+
+/**
+ * NO CLIP (free): the Shot's picture is held for its length in the edit and the render instead of a clip (a cut to
+ * black, a title card, a still insert), so Film never sends it to an engine. `on=0` films it again like any other.
+ */
+async function setNoClip_impl(form: FormData): Promise<ActionResult> {
+  const slug = str(form, "projectSlug");
+  const data = await requireProjectFresh(slug);
+  const shot = data.shots.find((s) => s.id === str(form, "shotId"));
+  if (!shot) throw new UserFacingError("That shot no longer exists.");
+  const on = str(form, "on") === "1";
+  if (shot.generation.noClip !== on)
+    await (
+      await getRepo()
+    ).upsert(
+      data.project.id,
+      "shots",
+      shotSchema.parse({
+        ...shot,
+        generation: { ...shot.generation, noClip: on },
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+  revalidatePath(`/projects/${slug}`, "layout");
+  return {
+    ok: true,
+    message: on
+      ? `${shot.shotCode} uses its picture, held for its length: nothing is filmed for it.`
+      : `${shot.shotCode} will be filmed like the other shots.`,
+  };
+}
+
+export async function setNoClip(form: FormData): Promise<ActionResult> {
+  return runAction(() => setNoClip_impl(form), { name: "setNoClip" });
 }
 
 export async function stopFilming(form: FormData): Promise<ActionResult> {

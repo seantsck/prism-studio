@@ -596,6 +596,11 @@ const generationPrefsSchema = z.object({
    * "keep the doorway fully visible"). Not part of any freshness part: it informs the adaptation plan only.
    */
   protectedComposition: z.array(text).default([]),
+  /**
+   * No clip for this Shot: its picture is held for its length in the edit and the render (a cut to black, a title
+   * card, a still insert), so it is never sent to a video engine. Not part of any freshness part.
+   */
+  noClip: z.boolean().default(false),
 });
 
 const scriptSourcesSchema = z.object({

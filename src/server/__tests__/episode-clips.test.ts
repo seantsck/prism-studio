@@ -80,6 +80,7 @@ import { autoUseShotPictures, episodeFramesState } from "../episode-frames";
 import {
   approveForFilming,
   filmShots,
+  setNoClip,
   stopFilming,
   quoteClips,
   type ClipsQuote,
@@ -1292,6 +1293,29 @@ describe("the Film waiting list (docs/film-waiting-list.md)", () => {
     for (const id of [...r.started, ...r.waiting.filter((x) => x !== off)]) expect(filmed.has(id)).toBe(true);
     expect(filmed.has(off)).toBe(false);
     expect(clipsOf(done).find((a) => a.shotId === off)?.status).toBe("cancelled");
+  });
+});
+
+describe("no clip: a shot's picture held instead (a cut to black)", () => {
+  it("is never filmed, counts as done on the Film page, and can be filmed again", async () => {
+    await pictureEveryShot();
+    await approve();
+    const black = (await load()).shots[0]!;
+    expect(await setNoClip(form({ shotId: black.id, on: "1" }))).toMatchObject({ ok: true });
+    expect((await load()).shots.find((s) => s.id === black.id)!.generation.noClip).toBe(true);
+    // not priced, not filmed
+    const q = await quote(VIDEO);
+    expect(q.shots.map((x) => x.id)).not.toContain(black.id);
+    const r = await film(VIDEO);
+    expect([...r.started, ...r.waiting]).not.toContain(black.id);
+    expect(clipsOf(await load()).filter((a) => a.shotId === black.id)).toEqual([]);
+    const row = (await episodeClipsState(await load(), episodeOf(await load()))).scenes
+      .flatMap((x) => x.shots)
+      .find((x) => x.id === black.id)!;
+    expect(row).toMatchObject({ noClip: true, making: false, clip: null });
+    // switched back: filmed like the others
+    expect(await setNoClip(form({ shotId: black.id, on: "" }))).toMatchObject({ ok: true });
+    expect((await quote(VIDEO)).shots.map((x) => x.id)).toContain(black.id);
   });
 });
 
