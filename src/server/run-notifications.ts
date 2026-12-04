@@ -12,13 +12,16 @@ import { requireUser } from "./auth";
 import { getPool } from "./db";
 import { getRepo } from "./repo";
 
-/** memory mode: one store per in-process repository (tests make a new one each time) */
-const memoryStores = new WeakMap<MemoryRepository, MemoryRunNotifications>();
+declare global {
+  var __prismRunNotificationStores: WeakMap<MemoryRepository, MemoryRunNotifications> | undefined;
+}
 
 /** Run notifications for the current user (docs/run-notifications.md): RLS as them, or the in-process store. */
 export async function getRunNotifications(): Promise<RunNotificationOwner> {
   if (persistenceMode() === "memory") {
     const repo = (await getRepo()) as MemoryRepository;
+    // one store per in-process repository (tests make a new one each time), shared by every bundle of the server
+    const memoryStores = (globalThis.__prismRunNotificationStores ??= new WeakMap());
     let store = memoryStores.get(repo);
     if (!store) {
       store = new MemoryRunNotifications(async (ids) =>
