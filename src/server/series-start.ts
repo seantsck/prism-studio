@@ -3,6 +3,7 @@ import { BIBLE_AI_FIELDS, bibleDraftInstruction, bibleRefineInstruction } from "
 import { characterAiFields, characterFillInstruction, partSizeOf } from "@/domain/character-ai";
 import { LOCATION_AI_FIELDS, locationFillInstruction, type LocationAiKey } from "@/domain/location-ai";
 import { lookEvidence, looksInstruction } from "@/domain/look-plan";
+import { musicPlanInstruction } from "@/domain/music-plan";
 import { castInstruction, openCastGroups } from "@/domain/supporting-cast";
 import type { Episode, PartSize, ProjectData } from "@/domain/schemas";
 import {
@@ -626,4 +627,47 @@ export function quoteLooksPlan(data: ProjectData, writer?: string | null): Quote
   if (refused || p.tooLong)
     return { ok: false, reason: refused ?? "The episode script is too long to send." };
   return { ok: true, model: r.writer.value, label: r.writer.label, paid: r.model.paid, usd: p.usd };
+}
+
+/** Prism's music suggestion for an episode (src/domain/music-plan.ts): the episode script plus its scenes, one request. */
+export function quoteMusicPlan(
+  episode: Episode,
+  scenes: Parameters<typeof musicPlanInstruction>[1],
+  data: ProjectData,
+  writer?: string | null,
+): QuoteResult & { instruction?: string } {
+  const r = resolveWriter(writer);
+  if (!r) return { ok: false, reason: WRITING_AI_OFF };
+  if (scenes.length === 0) return { ok: false, reason: "This episode has no scenes with shots yet." };
+  const { text: instruction, count } = musicPlanInstruction(episode.id, scenes);
+  if (!instruction)
+    return { ok: false, reason: "This episode has too many scenes to plan its music in one go." };
+  const text = canonical(episode.scriptText);
+  const p = priceWriting({
+    data,
+    episode,
+    text,
+    scope: scopeOf(text, "episode", { start: 0, end: text.length }, null),
+    mode: "brainstorm",
+    instruction,
+    count,
+    targetText: text,
+    draftText: null,
+    conversation: [],
+    model: r.model,
+    withPlan: false,
+    withBible: false,
+    bibleText: null,
+  });
+  const refused = over(r.model, p.usd, "Suggesting the music");
+  if (refused || p.tooLong)
+    return { ok: false, reason: refused ?? "The episode script is too long to send." };
+  return {
+    ok: true,
+    model: r.writer.value,
+    label: r.writer.label,
+    paid: r.model.paid,
+    usd: p.usd,
+    instruction,
+  };
 }

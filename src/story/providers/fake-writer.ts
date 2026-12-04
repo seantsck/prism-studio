@@ -2,6 +2,7 @@ import { BIBLE_AI_FIELDS, isBibleRequest } from "@/domain/bible-ai";
 import { CHARACTER_AI_FIELDS, isCharacterRequest } from "@/domain/character-ai";
 import { LOCATION_AI_FIELDS, isLocationRequest } from "@/domain/location-ai";
 import { isLooksRequest } from "@/domain/look-plan";
+import { isMusicPlanRequest } from "@/domain/music-plan";
 import { isCastRequest } from "@/domain/supporting-cast";
 import type { WritingResult } from "@/domain/story/writing";
 import type { WritingRequest } from "../provider";
@@ -173,6 +174,29 @@ export function fakeWriting(req: WritingRequest): WritingResult {
       };
     });
     return { message: "Here is a test cast (a placeholder from the test writer).", alternatives: [], ideas };
+  }
+
+  // the music of an episode: a test style, then a new piece every third scene that the next two carry on, and the last
+  // scene with none (a test pattern, never a real score)
+  if (req.mode === "brainstorm" && isMusicPlanRequest(req.instruction)) {
+    const numbers = [...req.instruction.matchAll(/^- Scene (\S+?)(?::| \()/gm)].map((m) => m[1]!);
+    const ideas = [
+      { title: "Style", detail: "Test score: piano and light drums" },
+      ...numbers.map((n, i) => ({
+        title: `Scene ${n}`,
+        detail:
+          i === numbers.length - 1 && i > 0
+            ? "Music: none"
+            : i % 3 === 0
+              ? `Music: new | Mood: Test mood ${n}, piano, steady tempo`
+              : "Music: continues",
+      })),
+    ];
+    return {
+      message: "Here is a test music plan (a placeholder from the test writer).",
+      alternatives: [],
+      ideas,
+    };
   }
 
   // the looks: one idea per character listed, each with two test looks (a test pattern, never real outfits)
