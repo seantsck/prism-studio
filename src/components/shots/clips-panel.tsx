@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
+import { filmRunStage, stageOf, type Stage } from "./film-run-stage";
 import { Button } from "@/components/ui";
 import { ZoomImage } from "@/components/zoom-image";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
@@ -37,21 +38,6 @@ const SOURCE_TEXT = {
   estimated: "estimated from its lines",
   silent: "no lines: 4 seconds",
 } as const;
-
-type Stage =
-  "clip" | "making" | "finishing" | "failed" | "stopped" | "problem" | "voices" | "approve" | "ready";
-
-function stageOf(s: ClipShot): Stage {
-  if (s.clip) return "clip";
-  if (s.making) return "making";
-  if (s.finishing) return "finishing";
-  if (s.problem) return "problem";
-  if (s.hasLines && !s.recorded) return "voices";
-  if (!s.approved) return "approve";
-  if (s.failed) return "failed";
-  if (s.stopped) return "stopped";
-  return "ready";
-}
 
 const STAGE_TEXT: Record<Stage, string> = {
   clip: "clip",
@@ -172,20 +158,33 @@ export function ClipsPanel({
 
   // the shots asked for in this run (kept for this tab, so a reload still shows the run's progress)
   const [run, setRun] = useState<string[]>([]);
+  // when this run was started: a failed or stopped try from BEFORE it is an old result, not this run's
+  const [runAt, setRunAt] = useState(0);
+  // shots this run could not start, with why (said on their tile, never shown as an old failure)
+  const [notStarted, setNotStarted] = useState<Record<string, string>>({});
   useEffect(() => {
     try {
-      const saved = JSON.parse(sessionStorage.getItem(runKey(episodeId)) ?? "[]");
+      const saved = JSON.parse(sessionStorage.getItem(runKey(episodeId)) ?? "[]") as unknown;
       // read after the first paint (the server has no storage), as the other boxes do
+      // older pages kept a bare list of ids; now { ids, at }
+      const ids = Array.isArray(saved) ? saved : ((saved as { ids?: unknown })?.ids ?? []);
+      const at = Array.isArray(saved) ? 0 : Number((saved as { at?: unknown })?.at) || 0;
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (Array.isArray(saved)) setRun(saved.filter((x): x is string => typeof x === "string"));
+      if (Array.isArray(ids)) setRun(ids.filter((x): x is string => typeof x === "string"));
+      setRunAt(at);
     } catch {
       /* no storage here: the run is shown from what the server says is being filmed */
     }
   }, [episodeId]);
   const remember = (ids: string[]) => {
+    // called from a press (an event), never while rendering
+    // eslint-disable-next-line react-hooks/purity
+    const at = ids.length ? Date.now() : 0;
     setRun(ids);
+    setRunAt(at);
+    setNotStarted({});
     try {
-      sessionStorage.setItem(runKey(episodeId), JSON.stringify(ids));
+      sessionStorage.setItem(runKey(episodeId), JSON.stringify({ ids, at }));
     } catch {
       /* the run is still shown until the page is left */
     }
@@ -264,6 +263,8 @@ export function ClipsPanel({
           return;
         }
         const done = new Set([...r.started, ...r.skipped.map((x) => x.id)]);
+        if (r.skipped.length)
+          setNotStarted((n) => ({ ...n, ...Object.fromEntries(r.skipped.map((x) => [x.id, x.why])) }));
         setWaiting((w) => (w ? { ...w, items: w.items.filter((x) => !done.has(x.id)) } : w));
         if (r.skipped.length) setMessage({ ok: false, text: r.message });
         if (r.started.length) router.refresh();
@@ -346,14 +347,22 @@ export function ClipsPanel({
     .map((id) => byId.get(id))
     .filter((x): x is ClipShot => !!x);
   const waitingIds = new Set(waiting?.items.map((x) => x.id) ?? []);
+  const runIds = new Set(run);
+  // what each shot of the run is now, for this run: an old failure or stop (from before the run) is not this run's,
+  // a shot the server just took counts as about to start until the page catches up, and a shot this run could not
+  // start says why
+  const runStageOf = (x: ClipShot) => filmRunStage(x, { waitingIds, notStarted, runAt });
+  const runStages = runShots.map(runStageOf);
+  const n = (k: ReturnType<typeof runStageOf>) => runStages.filter((s) => s === k).length;
   const progress = {
     total: runShots.length,
     done: runShots.filter((x) => x.clip && !x.clip.outOfDate).length,
     filming: runShots.filter((x) => (x.making && !x.queued) || x.finishing).length,
-    queued: runShots.filter((x) => x.making && x.queued).length,
-    waiting: runShots.filter((x) => !x.making && !x.finishing && !x.clip && waitingIds.has(x.id)).length,
-    failed: runShots.filter((x) => stageOf(x) === "failed" && !waitingIds.has(x.id)).length,
-    stopped: runShots.filter((x) => stageOf(x) === "stopped" && !waitingIds.has(x.id)).length,
+    queued: runShots.filter((x) => x.making && x.queued).length + n("sending"),
+    waiting: n("waiting"),
+    failed: n("failed"),
+    stopped: n("stopped"),
+    notStarted: n("notStarted"),
   };
   const typical = typicalSeconds[model] ?? null;
 
@@ -537,7 +546,8 @@ export function ClipsPanel({
           {...progress}
           typical={typical}
           onClear={
-            progress.done + progress.failed + progress.stopped >= progress.total && run.length
+            progress.done + progress.failed + progress.stopped + progress.notStarted >= progress.total &&
+            run.length
               ? () => remember([])
               : null
           }
@@ -614,20 +624,28 @@ export function ClipsPanel({
                             stage === "clip" ? "text-pass" : stage === "failed" ? "text-fail" : "text-muted",
                           )}
                           title={
-                            stage === "problem"
-                              ? (s.problem ?? "")
-                              : stage === "clip" && s.clip?.outOfDate
-                                ? "The shot changed after this clip was made"
-                                : length
-                                  ? `${secs(length.ms)}: ${SOURCE_TEXT[length.source]}`
-                                  : ""
+                            runIds.has(s.id) && notStarted[s.id]
+                              ? `Not started: ${notStarted[s.id]}`
+                              : stage === "problem"
+                                ? (s.problem ?? "")
+                                : stage === "clip" && s.clip?.outOfDate
+                                  ? "The shot changed after this clip was made"
+                                  : length
+                                    ? `${secs(length.ms)}: ${SOURCE_TEXT[length.source]}`
+                                    : ""
                           }
                         >
                           {stage === "clip" && s.clip?.outOfDate
                             ? "out of date"
                             : stage === "making" && s.queued
                               ? "about to start"
-                              : STAGE_TEXT[stage]}
+                              : runIds.has(s.id) && waitingIds.has(s.id)
+                                ? "waiting its turn"
+                                : runIds.has(s.id) && notStarted[s.id]
+                                  ? "not started"
+                                  : runIds.has(s.id) && runStageOf(s) === "sending"
+                                    ? "about to start"
+                                    : STAGE_TEXT[stage]}
                           {stage === "ready" || stage === "failed" || stage === "stopped"
                             ? length
                               ? ` · ${secs(length.ms)}`
@@ -670,6 +688,7 @@ function FilmProgress({
   waiting,
   failed,
   stopped,
+  notStarted,
   typical,
   onClear,
   onStop,
@@ -681,12 +700,14 @@ function FilmProgress({
   waiting: number;
   failed: number;
   stopped: number;
+  /** asked for in this run, but the server would not start them (the tile says why) */
+  notStarted: number;
   typical: number | null;
   onClear: (() => void) | null;
   /** stops every clip of the run still being filmed or waiting (null: nothing to stop) */
   onStop: (() => void) | null;
 }) {
-  const finished = done + failed + stopped >= total;
+  const finished = done + failed + stopped + notStarted >= total;
   const pct = (n: number) => `${(n / total) * 100}%`;
   const parts = [
     done ? `${done} done` : "",
@@ -695,6 +716,7 @@ function FilmProgress({
     waiting ? `${waiting} waiting for a free slot` : "",
     failed ? `${failed} failed` : "",
     stopped ? `${stopped} stopped` : "",
+    notStarted ? `${notStarted} not started (see the shot)` : "",
   ].filter(Boolean);
   return (
     <div

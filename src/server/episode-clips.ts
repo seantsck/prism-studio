@@ -90,6 +90,8 @@ export interface ClipShot {
   making: boolean;
   /** when the clip being made started (its job's start, else when it was asked for); null when none is being made */
   startedAt: string | null;
+  /** when its newest try was asked for (null: never filmed) */
+  lastTryAt: string | null;
   /** asked for, but no worker has started it yet */
   queued: boolean;
   /** a clip finished a moment ago and is being put in place (the page keeps refreshing) */
@@ -202,6 +204,7 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
         : null,
       making: tries.some((a) => jobs.has(a.id) || inFlight(a)),
       startedAt: live ? (live.startedAt ?? live.createdAt) : null,
+      lastTryAt: newest?.createdAt ?? null,
       queued: !!live && !live.startedAt,
       finishing: !approved && !!newest && newest.status === "succeeded" && newest.createdAt >= recent,
       failed: newest && !approved && newest.status === "failed" ? "The last try did not finish." : null,
