@@ -1244,6 +1244,9 @@ describe("the Film waiting list (docs/film-waiting-list.md)", () => {
     expect(r.waiting.length).toBeGreaterThan(0);
     expect(r.skipped).toEqual([]);
     expect(r.message).toContain("on the server for a free slot");
+    // and recorded to be told about when it's done (docs/run-notifications.md)
+    expect(r.told).toBe(true);
+    expect((await episodeClipsState(await load(), episodeOf(await load()))).watched).toBe(true);
 
     // each waiting shot is on the server: a clip try with a job that waits, taking no slot
     expect(await repo.generation.listActiveProjectJobs(pid)).toHaveLength(atOnce);

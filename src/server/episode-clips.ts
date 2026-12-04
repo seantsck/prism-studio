@@ -1,4 +1,5 @@
 import { filmPace } from "@/domain/film-pace";
+import { getRunNotifications } from "./run-notifications";
 import "server-only";
 import { buildShotContext } from "@/domain/context";
 import { clipLengthFor, spokenLength, type ClipLength } from "@/domain/clip-length";
@@ -128,6 +129,8 @@ export interface EpisodeClipsState {
    * clip finishing and the next (see film-pace.ts). null when there are too few finished clips to go by.
    */
   paceSeconds: Record<string, number | null>;
+  /** shots being filmed or waiting here are in a run the creator will be told about when it's done */
+  watched: boolean;
 }
 
 /** The median of a list of numbers (null for none). */
@@ -261,7 +264,23 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
     activeInProject: active.filter((j) => !j.waitingForSlot).length,
     typicalSeconds,
     paceSeconds,
+    watched: await watchedHere(
+      data.project.id,
+      active.map((j) => j.attemptId),
+    ),
   };
+}
+
+/** whether an in-flight clip of the project is in a run waiting to be told about (false when nothing is in flight) */
+async function watchedHere(projectId: string, inFlight: string[]): Promise<boolean> {
+  if (!inFlight.length) return false;
+  try {
+    const runs = await (await getRunNotifications()).openRuns(projectId);
+    const covered = new Set(runs.flatMap((r) => r.attemptIds));
+    return inFlight.some((id) => covered.has(id));
+  } catch {
+    return false;
+  }
 }
 
 export async function episodeClipsStateOrNull(data: ProjectData, episode: Episode) {

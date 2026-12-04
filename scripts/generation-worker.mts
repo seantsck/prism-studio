@@ -18,7 +18,9 @@ import { readGenerationConfig } from "../src/generation/config";
 import { consoleLogger } from "../src/generation/log";
 import { createRegistry, providerDisclosure } from "../src/generation/registry";
 import { createOutputSink, SinkConfigError } from "../src/generation/sink";
+import { RunNotifier, sendersFromEnv } from "../src/generation/run-notifier";
 import { GenerationWorker } from "../src/generation/worker";
+import { PostgresRunNotifications } from "../src/data/run-notifications";
 import { healthPortFrom, startLivenessServer, WorkerLiveness } from "../src/lib/worker-health";
 import { WORKER_ROLE } from "./lib/worker-role-spec.mjs";
 import { resolveTarget, assertProjectRef, installRedactingHandlers, printBanner } from "./lib/safety.mjs";
@@ -184,8 +186,18 @@ if (once) {
   });
   const health = healthPort === null ? null : await startLivenessServer(liveness, healthPort);
   if (health) console.log(`liveness:          GET /healthz on port ${healthPort}`);
+  // run notifications (docs/run-notifications.md): email and/or push when a long run is done, if their keys are set
+  const senders = await sendersFromEnv(process.env);
+  console.log(
+    `Run notifications: email ${senders.email ? "configured" : "not configured"}, push ${senders.push ? "configured" : "not configured"}`,
+  );
+  const notifier = new RunNotifier(new PostgresRunNotifications(pool, preamble), senders, consoleLogger);
   console.log(`worker ${worker.workerId} running; Ctrl+C to stop`);
-  await worker.run(controller.signal, (e) => liveness.beat(e));
+  await worker.run(controller.signal, (e) => {
+    liveness.beat(e);
+    // never awaited by the loop: a slow email never holds up generation work
+    void notifier.maybeCheck();
+  });
   await new Promise<void>((resolve) => (health ? health.close(() => resolve()) : resolve()));
 }
 
