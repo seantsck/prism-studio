@@ -1132,6 +1132,10 @@ test("O: the reference set: what is in each view, Make it for an empty one, and 
 
   // drag a take onto a view
   const thumb = page.getByTestId("studio-take-thumb").first();
+  // a synthetic drag cannot scroll the page mid-drag (a person's browser does): the take and the view must both be
+  // on screen, which the roomier Prism layout no longer guarantees at 720 px
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await thumb.scrollIntoViewIfNeeded();
   await thumb.dragTo(view("full_body"));
   await expect(view("full_body")).toHaveAttribute("data-filled", "true", { timeout: 30_000 });
   await expect(view("full_body")).toContainText("take #");
