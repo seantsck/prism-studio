@@ -416,6 +416,10 @@ describe("clips for every shot", () => {
     expect(after.typicalSeconds[VIDEO]).toBeGreaterThanOrEqual(1);
     expect(Number.isInteger(after.typicalSeconds[VIDEO])).toBe(true);
     expect(after.typicalSeconds[PAID_VIDEO]).toBeNull();
+    // and a pace for a run (time between one clip finishing and the next): only from its own finished clips
+    expect(after.paceSeconds[VIDEO]).toBeGreaterThanOrEqual(1);
+    expect(after.paceSeconds[PAID_VIDEO]).toBeNull();
+    expect(before.paceSeconds[VIDEO]).toBeNull();
     expect(after.scenes.flatMap((s) => s.shots).every((x) => !x.making && x.startedAt === null)).toBe(true);
   });
 

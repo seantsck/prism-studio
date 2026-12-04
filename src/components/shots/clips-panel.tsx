@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { RefreshWhileActive } from "@/components/images/refresh-while-active";
+import { filmTimeLeft, roughDuration } from "@/domain/film-pace";
 import { filmRunStage, stageOf, type Stage } from "./film-run-stage";
 import { Button } from "@/components/ui";
 import { ZoomImage } from "@/components/zoom-image";
@@ -138,6 +139,7 @@ export function ClipsPanel({
   engines,
   suggested,
   typicalSeconds,
+  paceSeconds,
 }: { slug: string; episodeId: string; episodeSlug: string } & EpisodeClipsState) {
   const router = useRouter();
   const [model, setModel] = useState(suggested);
@@ -342,6 +344,7 @@ export function ClipsPanel({
     notStarted: n("notStarted"),
   };
   const typical = typicalSeconds[model] ?? null;
+  const pace = paceSeconds[model] ?? null;
 
   return (
     <div className="space-y-3 text-[12.5px]" data-testid="clips">
@@ -524,6 +527,8 @@ export function ClipsPanel({
         <FilmProgress
           {...progress}
           typical={typical}
+          pace={pace}
+          now={now}
           onClear={
             progress.done + progress.failed + progress.stopped + progress.notStarted >= progress.total &&
             run.length
@@ -669,6 +674,8 @@ function FilmProgress({
   stopped,
   notStarted,
   typical,
+  pace,
+  now,
   onClear,
   onStop,
 }: {
@@ -682,11 +689,20 @@ function FilmProgress({
   /** asked for in this run, but the server would not start them (the tile says why) */
   notStarted: number;
   typical: number | null;
+  /** seconds per shot for a run with this engine here (see film-pace.ts) */
+  pace: number | null;
+  /** the page's clock, for when the run should be done */
+  now: number;
   onClear: (() => void) | null;
   /** stops every clip of the run still being filmed or waiting (null: nothing to stop) */
   onStop: (() => void) | null;
 }) {
   const finished = done + failed + stopped + notStarted >= total;
+  const left = filmTimeLeft(filming + queued + waiting, pace, typical);
+  const doneBy =
+    left && left > 0
+      ? new Date(now + left * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      : null;
   const pct = (n: number) => `${(n / total) * 100}%`;
   const parts = [
     done ? `${done} done` : "",
@@ -739,6 +755,17 @@ function FilmProgress({
         <div className="bg-fail/70" style={{ width: pct(failed) }} />
         <div className="bg-line2" style={{ width: pct(stopped) }} />
       </div>
+      {!finished && left && doneBy ? (
+        // the clock time is the viewer's own (the server renders in its time zone)
+        <p className="text-[12.5px]" data-testid="clips-time-left" suppressHydrationWarning>
+          {roughDuration(left)} left · done around {doneBy}
+          <span className="text-muted">
+            {pace
+              ? ` (one shot every ${roughly(pace).replace("about ", "~")} here)`
+              : " (a first guess: each clip's usual time, one after another)"}
+          </span>
+        </p>
+      ) : null}
       <p className="text-[11.5px] text-muted" data-testid="clips-progress-parts">
         {parts.join(" · ")}
         {!finished
