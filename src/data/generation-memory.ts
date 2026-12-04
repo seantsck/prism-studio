@@ -252,10 +252,11 @@ export class MemoryGenerationService implements GenerationRepository, Generation
                 ? "That character no longer exists."
                 : "That location no longer exists.",
       );
+    // the waiting list: jobs waiting for a slot take none, and a waiting submission is refused by neither limit
     const active = [...this.jobs.values()].filter(
-      (j) => j.projectId === found.project.id && ACTIVE_STATUSES.includes(j.status),
+      (j) => j.projectId === found.project.id && ACTIVE_STATUSES.includes(j.status) && !j.waitingForSlot,
     );
-    if (active.length >= input.limits.maxActivePerProject) {
+    if (!input.waitForSlot && active.length >= input.limits.maxActivePerProject) {
       throw new GenerationSubmitError(
         "project_busy",
         `This project already has ${active.length} active generations (limit ${input.limits.maxActivePerProject}).`,
@@ -266,7 +267,7 @@ export class MemoryGenerationService implements GenerationRepository, Generation
       ...found.attempts,
       ...this.subjectAttempts.filter((x) => x.projectId === found.project.id),
     ].filter((x) => x.createdBy === a.createdBy && ms(x.createdAt) >= since).length;
-    if (recent >= input.limits.maxSubmitsPerMinutePerUser) {
+    if (!input.waitForSlot && recent >= input.limits.maxSubmitsPerMinutePerUser) {
       throw new GenerationSubmitError(
         "throttled",
         "You are submitting generations too quickly. Wait a moment and try again.",

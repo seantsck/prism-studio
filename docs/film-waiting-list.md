@@ -1,4 +1,4 @@
-# The waiting list (Film, shot pictures, redone pictures)
+# The waiting list (Film, pictures, lines, sound, music, backgrounds)
 
 A project films at most `PRISM_STUDIO_GENERATION_MAX_ACTIVE_PER_PROJECT` clips at once (3). Until this change the
 rest of a Film run waited in the open Film page, which sent each shot again as a slot came free; closing or reloading
@@ -27,6 +27,13 @@ it was asked with; if the shot's picture is changed before it starts, Stop it an
 Pictures for every shot and Redo pictures send the same way (`src/server/shot-batch.ts`, shared with Film): one
 request, the free slots first, the rest on the server's list. Their pages show "waiting its turn" from the server,
 Stop cancels on the server (`stopEpisodePictures`), and each run is told about when done (docs/run-notifications.md).
+
+## Lines, sounds, music, backgrounds
+
+Record lines, sound for every shot, music and scene backgrounds send the same way through `src/server/subject-batch.ts`
+(their tries are not a Shot's, so they go through `createSubjectImageAttempt`, which takes `waitForSlot` too). Their
+pages show what waits from the server; "Stop the N still waiting" takes them off the list (`stopWaiting`: only what has
+not started); each run is told about when done.
 
 ## An engine turning requests away
 

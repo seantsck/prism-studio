@@ -105,6 +105,8 @@ export interface CreateSubjectImageAttemptInput {
   job: CreateAttemptInput["job"];
   estimate: CostEstimate;
   limits: CreateAttemptInput["limits"];
+  /** the waiting list (see `CreateAttemptInput.waitForSlot`) */
+  waitForSlot?: boolean;
   now: string;
 }
 

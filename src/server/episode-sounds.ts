@@ -37,6 +37,8 @@ export interface SoundShot {
     fits: boolean;
   } | null;
   making: boolean;
+  /** …on the server's waiting list: the worker starts it as a slot frees up (docs/film-waiting-list.md) */
+  waiting: boolean;
   failed: string | null;
 }
 
@@ -135,6 +137,7 @@ export async function episodeSoundsState(data: ProjectData, episode: Episode): P
           }
         : null,
       making: views.some(inFlight),
+      waiting: views.some((v) => inFlight(v) && !!v.job?.waitingForSlot),
       failed:
         newest && (newest.attempt.status === "failed" || newest.attempt.status === "cancelled")
           ? soundFailureText(newest)

@@ -494,7 +494,7 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
             and not waiting_for_slot`,
         [a.projectId],
       );
-      if (open.rows[0].n >= input.limits.maxActivePerProject) {
+      if (!input.waitForSlot && open.rows[0].n >= input.limits.maxActivePerProject) {
         throw new GenerationSubmitError(
           "project_busy",
           `This project already has ${open.rows[0].n} active generations (limit ${input.limits.maxActivePerProject}).`,
@@ -506,7 +506,7 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
            and created_at > $3::timestamptz - interval '60 seconds'`,
         [a.projectId, a.createdBy, input.now],
       );
-      if (recent.rows[0].n >= input.limits.maxSubmitsPerMinutePerUser) {
+      if (!input.waitForSlot && recent.rows[0].n >= input.limits.maxSubmitsPerMinutePerUser) {
         throw new GenerationSubmitError(
           "throttled",
           "You are submitting generations too quickly. Wait a moment and try again.",
@@ -559,10 +559,12 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
         idempotency_key: input.job.idempotencyKey,
         queue_priority: input.job.queuePriority,
         max_attempts: input.job.maxAttempts,
-        next_run_at: input.now,
+        // a job on the waiting list is never due until the worker releases it
+        next_run_at: input.waitForSlot ? WAITING_RUN_AT : input.now,
         estimated_cost: input.estimate.amount,
         currency: input.job.currency,
         created_by: attempt.createdBy,
+        ...(input.waitForSlot ? { waiting_for_slot: true } : {}),
       };
       const cols = Object.keys(jobRow);
       const inserted = await c.query(
@@ -588,8 +590,14 @@ export class PostgresGenerationData implements GenerationRepository, GenerationS
       );
       await c.query(
         `insert into generation_job_events (project_id, job_id, attempt_id, at, from_status, to_status, note)
-         values ($1, $2, $3, $4, null, 'queued', 'Submitted by user')`,
-        [a.projectId, job.id, attempt.id, input.now],
+         values ($1, $2, $3, $4, null, 'queued', $5)`,
+        [
+          a.projectId,
+          job.id,
+          attempt.id,
+          input.now,
+          input.waitForSlot ? "Submitted by user: waiting for a free slot" : "Submitted by user",
+        ],
       );
       return { attempt, job, duplicate: false };
     });

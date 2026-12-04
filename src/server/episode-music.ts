@@ -34,6 +34,8 @@ export interface MusicScene {
   /** how far a piece made from this scene can reach: each later scene of the episode, with the run's length */
   reach: Array<{ id: string; number: string; ms: number }>;
   making: boolean;
+  /** …on the server's waiting list: the worker starts it as a slot frees up (docs/film-waiting-list.md) */
+  waiting: boolean;
   failed: string | null;
 }
 
@@ -154,6 +156,7 @@ export async function episodeMusicState(data: ProjectData, episode: Episode): Pr
       covers: own ? coversOf(own).map((id) => sceneNumber.get(id) ?? "?") : [],
       reach,
       making: views.some((v) => inFlight(v) && madeFor(v, scene.id)),
+      waiting: views.some((v) => inFlight(v) && madeFor(v, scene.id) && !!v.job?.waitingForSlot),
       failed:
         newest && (newest.attempt.status === "failed" || newest.attempt.status === "cancelled")
           ? musicFailureText(newest)

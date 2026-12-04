@@ -26,6 +26,8 @@ export interface BackgroundScene {
   defaultDescription: string;
   current: { attemptId: string; url: string } | null;
   making: boolean;
+  /** …on the server's waiting list: the worker starts it as a slot frees up (docs/film-waiting-list.md) */
+  waiting: boolean;
   failed: string | null;
 }
 
@@ -104,6 +106,7 @@ export async function episodeBackgroundState(
       defaultDescription: fallback,
       current: now ? { attemptId: now.attemptId, url: `/api/assets/${now.assetId}` } : null,
       making: mine.some(backgroundInFlight),
+      waiting: mine.some((v) => backgroundInFlight(v) && !!v.job?.waitingForSlot),
       failed:
         newest && (newest.attempt.status === "failed" || newest.attempt.status === "cancelled")
           ? soundFailureText(newest)

@@ -12,6 +12,8 @@ import { isExtra, keptVoiceOf, slotOfAttempt, voiceOfLine } from "./episode-voic
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { discardUpload, hasFile, ingestUpload } from "./ingest-upload";
 import { getRepo, requireProjectFresh } from "./repo";
+import { recordRun } from "./run-notifications";
+import { sendSubjectBatch } from "./subject-batch";
 import { voiceProfileSchema, type ProjectData } from "@/domain/schemas";
 import { slotKey } from "@/domain/voices";
 
@@ -25,7 +27,7 @@ const NEEDS_0072 = "Voices need a one-time database update (migration 0072) that
 /** a submission that only has to wait (every slot taken, too many at once) */
 const LATER = new Set(["project_busy", "throttled"]);
 
-async function submit(data: ProjectData, work: VoiceWork, key: string) {
+async function submit(data: ProjectData, work: VoiceWork, key: string, waitForSlot = false) {
   const user = await requireUser();
   const prepared = prepareVoice({
     data,
@@ -38,8 +40,10 @@ async function submit(data: ProjectData, work: VoiceWork, key: string) {
   if (!prepared.ok)
     return { ok: false as const, why: prepared.reasons.slice(0, 2).join(" · "), later: false };
   try {
-    await (await getGenerationRepo()).createSubjectImageAttempt(prepared.input);
-    return { ok: true as const, estimate: prepared.estimate.amount ?? 0 };
+    const created = await (
+      await getGenerationRepo()
+    ).createSubjectImageAttempt({ ...prepared.input, ...(waitForSlot ? { waitForSlot } : {}) });
+    return { ok: true as const, estimate: prepared.estimate.amount ?? 0, attemptId: created.attempt.id };
   } catch (err) {
     if (err instanceof GenerationSubmitError || (err as { name?: string }).name === "GenerationSubmitError") {
       const code = (err as GenerationSubmitError).code;
@@ -240,12 +244,14 @@ export interface RecordLinesResult {
   started: string[];
   waiting: string[];
   skipped: Array<{ id: string; why: string }>;
+  /** recorded to be told about when it is done (email / push) */
+  told: boolean;
   message: string;
 }
 
 /**
- * The lines asked for are recorded, as many as the project has free slots; the rest wait in the page and are sent again
- * as slots free up. A line already being recorded, or whose speaker has no voice, is not recorded. `again`: record
+ * The lines asked for are recorded, as many as the project has free slots now; the rest wait on the server and start on
+ * their own as slots free up (docs/film-waiting-list.md). A line already being recorded, or whose speaker has no voice, is not recorded. `again`: record
  * lines that already have a chosen take (Record again).
  */
 async function recordLines_impl(form: FormData): Promise<RecordLinesResult | ActionResult> {
@@ -296,26 +302,22 @@ async function recordLines_impl(form: FormData): Promise<RecordLinesResult | Act
     todo.reduce((s, t) => s + t.usd, 0),
   );
 
-  const active = await generation.listActiveProjectJobs(data.project.id);
-  let free = Math.max(0, config.limits.maxActivePerProject - active.length);
-  const started: string[] = [];
-  const waiting: string[] = [];
-  let held = false;
-  for (const t of todo) {
-    if (held || free <= 0) {
-      waiting.push(t.id);
-      continue;
-    }
-    const out = await submit(data, t.work, `line-voice-${t.id}-${randomUUID()}`);
-    if (out.ok) {
-      started.push(t.id);
-      free--;
-    } else if (out.later) {
-      held = true;
-      waiting.push(t.id);
-    } else skipped.push({ id: t.id, why: out.why });
-  }
-  if (started.length) refresh(slug);
+  // the free slots start now; the rest wait on the server and start on their own (subject-batch.ts)
+  const batch = await sendSubjectBatch(data.project.id, todo, (t, waitForSlot) =>
+    submit(data, t.work, `line-voice-${t.id}-${randomUUID()}`, waitForSlot),
+  );
+  const { started, waiting } = batch;
+  skipped.push(...batch.skipped);
+  const told =
+    batch.tries.length > 0 &&
+    (await recordRun({
+      kind: "voices",
+      projectId: data.project.id,
+      title: `${data.episodes.find((e) => e.id === episodeId)?.title || "Episode"}: lines`,
+      path: `/projects/${slug}/voices?ep=${data.episodes.find((e) => e.id === episodeId)?.slug ?? ""}`,
+      attemptIds: batch.tries,
+    }));
+  if (started.length || waiting.length) refresh(slug);
   const s = (n: number) => (n === 1 ? "" : "s");
   const why = skipped.length
     ? ` Not recorded: ${[...new Set(skipped.map((x) => x.why))].slice(0, 2).join("; ")} (${skipped.length} line${s(skipped.length)}).`
@@ -325,12 +327,13 @@ async function recordLines_impl(form: FormData): Promise<RecordLinesResult | Act
     started,
     waiting,
     skipped,
+    told,
     message:
       started.length === 0
         ? waiting.length
-          ? "Every slot is busy: the lines start on their own as slots free up."
+          ? `Every slot is busy: ${waiting.length} line${s(waiting.length)} wait${waiting.length === 1 ? "s" : ""} on the server and start on their own as slots free up.`
           : why.trim() || "Nothing left to record."
-        : `Recording ${started.length} line${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait for a free slot.` : ""}${why}`,
+        : `Recording ${started.length} line${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait${waiting.length === 1 ? "s" : ""} on the server for a free slot (the page can be closed).` : ""}${why}`,
   };
 }
 

@@ -12,15 +12,18 @@ import { requireUser } from "./auth";
 import { currentSound, episodeSoundShots, soundsByShot } from "./episode-sounds";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 import { requireProjectFresh } from "./repo";
+import { recordRun } from "./run-notifications";
+import { sendSubjectBatch } from "./subject-batch";
 
 /**
  * SOUND FOR EVERY SHOT (docs/sound.md): one quoted price for the filmed shots asked for, one confirmation, then each
- * Shot's sound on the existing queue at the price confirmed, as many as the project has free slots (the rest wait in
- * the page and are sent again).
+ * Shot's sound on the existing queue at the price confirmed, as many as the project has free slots now (the rest wait
+ * on the server and start on their own; docs/film-waiting-list.md).
  */
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const refresh = (slug: string) => revalidatePath(`/projects/${slug}`, "layout");
 const NEEDS_0074 = "Sound needs a one-time database update (migration 0074) that has not been applied yet.";
+/** a submission that only has to wait (every slot taken, too many at once): it goes on the waiting list */
 const LATER = new Set(["project_busy", "throttled"]);
 
 export interface SoundsQuote {
@@ -36,6 +39,8 @@ export interface MakeSoundsResult {
   started: string[];
   waiting: string[];
   skipped: Array<{ id: string; why: string }>;
+  /** recorded to be told about when it is done (email / push) */
+  told: boolean;
   message: string;
 }
 
@@ -111,7 +116,7 @@ async function quoteSounds_impl(form: FormData): Promise<SoundsQuote | ActionRes
   };
 }
 
-async function submit(data: ProjectData, work: SoundWork, key: string) {
+async function submit(data: ProjectData, work: SoundWork, key: string, waitForSlot = false) {
   const user = await requireUser();
   const prepared = prepareSound({
     data,
@@ -124,8 +129,10 @@ async function submit(data: ProjectData, work: SoundWork, key: string) {
   if (!prepared.ok)
     return { ok: false as const, why: prepared.reasons.slice(0, 2).join(" · "), later: false };
   try {
-    await (await getGenerationRepo()).createSubjectImageAttempt(prepared.input);
-    return { ok: true as const };
+    const created = await (
+      await getGenerationRepo()
+    ).createSubjectImageAttempt({ ...prepared.input, ...(waitForSlot ? { waitForSlot } : {}) });
+    return { ok: true as const, attemptId: created.attempt.id };
   } catch (err) {
     if (err instanceof GenerationSubmitError || (err as { name?: string }).name === "GenerationSubmitError") {
       const code = (err as GenerationSubmitError).code;
@@ -151,27 +158,23 @@ async function makeSounds_impl(form: FormData): Promise<MakeSoundsResult | Actio
       `The price is now $${(userPrice(total) ?? 0).toFixed(2)}. Reload the page to see it, then confirm again. Nothing was started.`,
     );
 
-  const generation = await getGenerationRepo();
-  const active = await generation.listActiveProjectJobs(data.project.id);
-  let free = Math.max(0, getGenerationConfig().limits.maxActivePerProject - active.length);
-  const started: string[] = [];
-  const waiting: string[] = [];
-  let held = false;
-  for (const t of todo) {
-    if (held || free <= 0) {
-      waiting.push(t.id);
-      continue;
-    }
-    const out = await submit(data, t.work, `shot-sound-${t.id}-${randomUUID()}`);
-    if (out.ok) {
-      started.push(t.id);
-      free--;
-    } else if (out.later) {
-      held = true;
-      waiting.push(t.id);
-    } else skipped.push({ id: t.id, why: out.why });
-  }
-  if (started.length) refresh(slug);
+  // the free slots start now; the rest wait on the server and start on their own (subject-batch.ts)
+  const batch = await sendSubjectBatch(data.project.id, todo, (t, waitForSlot) =>
+    submit(data, t.work, `shot-sound-${t.id}-${randomUUID()}`, waitForSlot),
+  );
+  const { started, waiting } = batch;
+  skipped.push(...batch.skipped);
+  const episode = data.episodes.find((e) => e.id === str(form, "episodeId"));
+  const told =
+    batch.tries.length > 0 &&
+    (await recordRun({
+      kind: "sound",
+      projectId: data.project.id,
+      title: `${episode?.title || "Episode"}: sounds`,
+      path: `/projects/${slug}/sound?ep=${episode?.slug ?? ""}`,
+      attemptIds: batch.tries,
+    }));
+  if (started.length || waiting.length) refresh(slug);
   const s = (k: number) => (k === 1 ? "" : "s");
   const why = skipped.length
     ? ` Not made: ${[...new Set(skipped.map((x) => x.why))].slice(0, 2).join("; ")} (${skipped.length} shot${s(skipped.length)}).`
@@ -181,12 +184,13 @@ async function makeSounds_impl(form: FormData): Promise<MakeSoundsResult | Actio
     started,
     waiting,
     skipped,
+    told,
     message:
       started.length === 0
         ? waiting.length
-          ? "Every slot is busy: the sounds start on their own as slots free up."
+          ? `Every slot is busy: ${waiting.length} sound${waiting.length === 1 ? "" : "s"} wait${waiting.length === 1 ? "s" : ""} on the server and start on their own as slots free up.`
           : why.trim() || "Nothing to make."
-        : `Making ${started.length} sound${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait for a free slot.` : ""}${why}`,
+        : `Making ${started.length} sound${s(started.length)}.${waiting.length ? ` ${waiting.length} more wait${waiting.length === 1 ? "s" : ""} on the server for a free slot (the page can be closed).` : ""}${why}`,
   };
 }
 
