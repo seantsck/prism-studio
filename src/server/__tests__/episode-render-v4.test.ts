@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { newUploadAsset } from "@/domain/__tests__/production-frame-fixtures";
@@ -626,5 +627,38 @@ describe.skipIf(!HAS_FFMPEG)("5B-V4 Ojou-sama final film (real ffmpeg, mock medi
     expect(done.output!.frames).toBe(second.output!.frames);
     const asset = (await raw()).assets.find((a) => a.id === renderOutputAssetId(fourth.id))!;
     expect(sha256((await h.sink.get(asset.objectPath!))!)).toBe(asset.checksum);
+  }, 240_000);
+
+  it("bounded memory: a re-run whose pieces are all cached reads no source, and the finished file is streamed up", async () => {
+    const reads: string[] = [];
+    const streamed: string[] = [];
+    const counting = {
+      name: h.sink.name,
+      bucket: h.sink.bucket,
+      get: (p: string) => {
+        reads.push(p);
+        return h.sink.get(p);
+      },
+      remove: (p: string) => h.sink.remove(p),
+      put: (p: string, bytes: Uint8Array) => h.sink.put(p, bytes),
+      putFile: async (p: string, file: string) => {
+        streamed.push(p);
+        await h.sink.put(p, new Uint8Array(await readFile(file)));
+      },
+    };
+    expect(await act(requestEpisodeRender, null)).toMatchObject({ ok: true });
+    const run = await worker({ storage: counting }).runOnce();
+    expect(run).toMatchObject({ status: "completed", rendered: 0 });
+    // every read was a cached piece; no clip, still or take was downloaded
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((p) => /\/segment-[0-9a-f]+\.(mp4|wav)$/.test(p))).toBe(true);
+    const last = (await renders()).at(-1)!;
+    expect(streamed).toEqual([
+      `${last.projectId}/${renderOutputAssetId(last.id)}/ojousama-episode-1-the-arrangement.mp4`,
+    ]);
+    const asset = (await raw()).assets.find((a) => a.id === renderOutputAssetId(last.id))!;
+    const bytes = (await h.sink.get(asset.objectPath!))!;
+    expect(asset.byteSize).toBe(bytes.length);
+    expect(sha256(bytes)).toBe(asset.checksum);
   }, 240_000);
 });

@@ -1,3 +1,4 @@
+import { createReadStream } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { deploymentTarget, publicUrlTargetsRef, resolveTarget } from "@/lib/supabase/target";
 import path from "node:path";
@@ -73,6 +74,15 @@ class SupabaseSink implements OutputSink {
   }
   async put(objectPath: string, bytes: Uint8Array, contentType: string): Promise<void> {
     const { error } = await this.files.upload(objectPath, bytes, { contentType, upsert: false });
+    if (error) throw new Error(`Storage upload failed: ${error.message}`);
+  }
+  /** Streams a file from disk (never held in memory whole: a finished episode can be a gigabyte). */
+  async putFile(objectPath: string, filePath: string, contentType: string): Promise<void> {
+    const { error } = await this.files.upload(objectPath, createReadStream(filePath), {
+      contentType,
+      upsert: false,
+      duplex: "half",
+    });
     if (error) throw new Error(`Storage upload failed: ${error.message}`);
   }
   async get(objectPath: string): Promise<Uint8Array | null> {

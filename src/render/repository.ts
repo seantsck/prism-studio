@@ -192,6 +192,8 @@ export interface RenderWorkerStore {
 export interface RenderStorage {
   get(objectPath: string): Promise<Uint8Array | null>;
   put(objectPath: string, bytes: Uint8Array, contentType: string): Promise<void>;
+  /** uploads a file from disk as a stream (a finished episode can be a gigabyte); optional: else read and put */
+  putFile?(objectPath: string, filePath: string, contentType: string): Promise<void>;
   remove(objectPath: string): Promise<void>;
 }
 
