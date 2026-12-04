@@ -135,7 +135,7 @@ function LocationBrief({
   ].filter(([, v]) => v.trim());
   return (
     <div
-      className="mx-6 mt-4 rounded-[3px] border border-line bg-panel px-4 py-3 text-[12.5px]"
+      className="mx-6 mt-4 rounded-lg border border-line bg-panel px-4 py-3 text-[12.5px]"
       data-testid="studio-location-brief"
       data-described={parts.length > 0}
     >
@@ -194,7 +194,7 @@ async function LocationSet({
   const quote = await quoteLocationSet(data, l);
   return (
     <div
-      className="mx-6 mt-3 rounded-[3px] border border-line bg-panel px-4 py-3"
+      className="mx-6 mt-3 rounded-lg border border-line bg-panel px-4 py-3"
       data-testid="studio-location-set"
     >
       <p className="mb-2 text-[13px] font-medium">The pictures {l.name}&apos;s scenes need, together</p>

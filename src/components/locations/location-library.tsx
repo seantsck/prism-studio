@@ -80,15 +80,15 @@ export function LocationLibraryPanel({
               {others.map((l) => (
                 <li
                   key={l.locationId}
-                  className="flex gap-3 rounded-[3px] border border-line p-2"
+                  className="flex gap-3 rounded-lg border border-line p-2"
                   data-testid="library-location"
                   data-name={l.name}
                 >
                   {l.thumbUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={l.thumbUrl} alt="" className="h-14 w-20 shrink-0 rounded-[2px] object-cover" />
+                    <img src={l.thumbUrl} alt="" className="h-14 w-20 shrink-0 rounded-md object-cover" />
                   ) : (
-                    <div className="h-14 w-20 shrink-0 rounded-[2px] bg-panel2" aria-hidden />
+                    <div className="h-14 w-20 shrink-0 rounded-md bg-panel2" aria-hidden />
                   )}
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="text-[13px] font-medium">{l.name}</div>

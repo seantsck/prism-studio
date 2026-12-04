@@ -71,11 +71,11 @@ export function ArchivedPanel({
         {archived.map((a) => (
           <li
             key={a.assetId}
-            className="flex gap-2 rounded-[3px] border border-line bg-bg p-2"
+            className="flex gap-2 rounded-lg border border-line bg-bg p-2"
             data-testid="studio-archived-item"
             data-asset={a.assetId}
           >
-            <div className="h-[72px] w-[58px] shrink-0 overflow-hidden rounded-[3px] border border-line2 bg-[#232326]">
+            <div className="h-[72px] w-[58px] shrink-0 overflow-hidden rounded-lg border border-line2 bg-panel2">
               {a.url ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={a.url} alt="" className="h-full w-full object-cover" />

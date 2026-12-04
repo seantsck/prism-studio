@@ -263,7 +263,7 @@ export function LocationSetPanel({
       {misplaced.map((m) => (
         <div
           key={m.toId}
-          className="flex flex-wrap items-center gap-2 rounded-[3px] border border-warn/40 bg-warn/5 px-3 py-2"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/40 bg-warn/5 px-3 py-2"
           data-testid="location-set-misplaced"
         >
           <span>
@@ -324,11 +324,11 @@ export function LocationSetPanel({
                   src={v.picture.url}
                   alt={`${name}: ${v.label}`}
                   wrapperClassName="block w-full"
-                  className="aspect-video w-full rounded-[3px] border border-line object-cover hover:border-accent/60"
+                  className="aspect-video w-full rounded-lg border border-line object-cover hover:border-accent/60"
                   caption={`${name} · ${v.label}`}
                 />
               ) : (
-                <div className="flex aspect-video items-center justify-center rounded-[3px] border border-dashed border-line2 px-2 text-center text-[11.5px] text-muted">
+                <div className="flex aspect-video items-center justify-center rounded-lg border border-dashed border-line2 px-2 text-center text-[11.5px] text-muted">
                   {isWaiting
                     ? waiting?.afterMain && v.id !== "main"
                       ? "Waiting for the main view"
@@ -363,7 +363,7 @@ export function LocationSetPanel({
       </div>
 
       {made.length && !locked && views.some((v) => !v.picture && !v.making) ? (
-        <div className="space-y-2 rounded-[3px] border border-line p-2.5" data-testid="location-set-made">
+        <div className="space-y-2 rounded-lg border border-line p-2.5" data-testid="location-set-made">
           <p className="font-medium">
             Pictures of {name} you already made
             <span className="block text-[11.5px] font-normal text-muted">
@@ -382,7 +382,7 @@ export function LocationSetPanel({
                     src={m.url}
                     alt={`${name}: ${m.what}`}
                     wrapperClassName="block w-full"
-                    className="aspect-video w-full rounded-[3px] border border-line object-cover hover:border-accent/60"
+                    className="aspect-video w-full rounded-lg border border-line object-cover hover:border-accent/60"
                     caption={`${name} · ${m.what}`}
                   />
                 ) : null}

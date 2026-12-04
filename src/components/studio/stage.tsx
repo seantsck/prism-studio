@@ -173,7 +173,7 @@ export function Stage({
   return (
     <section className="min-w-0 space-y-3" aria-label="Stage" data-testid="studio-stage">
       <div
-        className="flex min-h-[420px] items-center justify-center rounded-[3px] border border-line bg-[#232326] p-4"
+        className="flex min-h-[420px] items-center justify-center rounded-lg border border-line bg-panel2 p-4"
         data-testid="studio-surface"
         data-view={comparing ? "compare" : focused ? "take" : starting.length > 0 ? "start" : "empty"}
       >
@@ -191,14 +191,14 @@ export function Stage({
                 <img
                   src={commonStart.url!}
                   alt=""
-                  className="max-h-[520px] w-full rounded-[2px] object-contain"
+                  className="max-h-[520px] w-full rounded-md object-contain"
                 />
                 <p className="mt-1 text-[11.5px] text-muted">What they started from</p>
               </li>
             ) : null}
             {compared.map((t) => (
               <li key={t.attemptId} className="min-w-0">
-                <div className={cn("overflow-hidden rounded-[2px]", t.asset!.hasAlpha ? CHECKER : "")}>
+                <div className={cn("overflow-hidden rounded-md", t.asset!.hasAlpha ? CHECKER : "")}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={t.asset!.url!}
@@ -239,7 +239,7 @@ export function Stage({
                     <li key={i.assetId} className="text-[10.5px] text-muted">
                       {i.url ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={i.url} alt="" className="w-full rounded-[2px]" />
+                        <img src={i.url} alt="" className="w-full rounded-md" />
                       ) : null}
                       <span className="mt-0.5 block">
                         {focused.operation === "edit"
@@ -262,7 +262,7 @@ export function Stage({
             ) : null}
             <div className="flex min-w-0 flex-1 items-center justify-center">
               {focused.asset?.url ? (
-                <div className={cn("overflow-hidden rounded-[2px]", focused.asset.hasAlpha ? CHECKER : "")}>
+                <div className={cn("overflow-hidden rounded-md", focused.asset.hasAlpha ? CHECKER : "")}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={focused.asset.url}
@@ -303,7 +303,7 @@ export function Stage({
                       src={i.url}
                       alt={i.label}
                       className={cn(
-                        "max-w-full rounded-[2px] object-contain",
+                        "max-w-full rounded-md object-contain",
                         starting.length > 4
                           ? "max-h-[200px]"
                           : starting.length > 2
@@ -313,7 +313,7 @@ export function Stage({
                       data-testid="studio-starting"
                     />
                   ) : null}
-                  <span className="absolute left-1 top-1 rounded-[2px] bg-accent px-1.5 text-[11px] font-semibold text-accentfg">
+                  <span className="absolute left-1 top-1 rounded-md bg-accent px-1.5 text-[11px] font-semibold text-accentfg">
                     {at + 1}
                   </span>
                 </li>
@@ -332,7 +332,7 @@ export function Stage({
             <img
               src={starting[0].url}
               alt={starting[0].label}
-              className="mx-auto max-h-[520px] max-w-full rounded-[2px] object-contain"
+              className="mx-auto max-h-[520px] max-w-full rounded-md object-contain"
               data-testid="studio-starting"
             />
             <p className="mt-2 text-[12px] text-muted" data-testid="studio-starting-note">
@@ -370,7 +370,7 @@ export function Stage({
 
       {focused && !comparing ? (
         <div
-          className="rounded-[3px] border border-line bg-panel p-3"
+          className="rounded-lg border border-line bg-panel p-3"
           data-testid="studio-take"
           data-attempt={focused.attemptId}
           data-status={focused.status}
@@ -732,7 +732,7 @@ export function Stage({
           {focused.status === "failed" ? (
             <div className="mt-2 space-y-2">
               {focused.cutoutRefused ? (
-                <div className="rounded-[3px] border border-line p-2" data-testid="studio-high-quality-offer">
+                <div className="rounded-lg border border-line p-2" data-testid="studio-high-quality-offer">
                   <p className="text-[12px]">
                     The free cutout tool only handles plain backgrounds, and this one is busy.
                   </p>
@@ -831,7 +831,7 @@ export function Stage({
               )}
               <details className="min-w-0 flex-1" data-testid="studio-provenance">
                 <summary className="text-[12px] text-muted hover:text-fg">What was sent</summary>
-                <div className="mt-1.5 space-y-1.5 rounded-[3px] border border-line bg-bg p-2">
+                <div className="mt-1.5 space-y-1.5 rounded-lg border border-line bg-bg p-2">
                   <p className="text-[11.5px] text-muted">
                     {focused.inputs.length === 0
                       ? "No image was sent: the written description only."
@@ -926,7 +926,7 @@ export function Stage({
                   data-asset={t.asset?.id ?? ""}
                   data-status={t.status}
                   className={cn(
-                    "relative block h-[96px] w-full overflow-hidden rounded-[3px] border bg-[#232326]",
+                    "relative block h-[96px] w-full overflow-hidden rounded-lg border bg-panel2",
                     t.attemptId === focused?.attemptId && !comparing
                       ? "border-accent ring-1 ring-accent"
                       : "border-line2 hover:border-muted",
@@ -949,7 +949,7 @@ export function Stage({
                     </span>
                   )}
                   {t.roles.length > 0 ? (
-                    <span className="absolute right-0.5 top-0.5 rounded-[2px] bg-pass px-1 text-[9px] font-semibold text-black">
+                    <span className="absolute right-0.5 top-0.5 rounded-md bg-pass px-1 text-[9px] font-semibold text-black">
                       in use
                     </span>
                   ) : null}

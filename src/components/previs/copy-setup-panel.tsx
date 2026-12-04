@@ -134,7 +134,7 @@ export function CopySetupPanel(props: {
 
   return (
     <section
-      className="mx-6 mb-3 rounded-[3px] border border-line bg-panel p-3 text-sm"
+      className="mx-6 mb-3 rounded-lg border border-line bg-panel p-3 text-sm"
       data-testid="copy-setup"
     >
       <div className="flex flex-wrap items-center gap-2">

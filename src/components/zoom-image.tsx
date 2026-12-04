@@ -83,7 +83,7 @@ export function ZoomImage({
                 <img
                   src={fullUrl(src)}
                   alt={alt}
-                  className="max-h-[82vh] max-w-[90vw] rounded-[3px] object-contain"
+                  className="max-h-[82vh] max-w-[90vw] rounded-lg object-contain"
                   data-testid="zoom-image"
                 />
                 {caption ? <div className="text-[12.5px] text-fg">{caption}</div> : null}
@@ -91,7 +91,7 @@ export function ZoomImage({
                   {children}
                   <button
                     type="button"
-                    className="rounded-[3px] border border-line2 px-2 py-1 text-[12px] text-fg hover:bg-panel2"
+                    className="rounded-lg border border-line2 px-2 py-1 text-[12px] text-fg hover:bg-panel2"
                     onClick={() => setOpen(false)}
                     data-testid="zoom-close"
                   >

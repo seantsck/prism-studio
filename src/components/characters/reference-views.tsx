@@ -135,7 +135,7 @@ export function ReferenceViewsPanel({
                       {photoPreviews.map((p) => (
                         <li
                           key={p.assetId}
-                          className="h-20 overflow-hidden rounded-[3px] border border-line2 bg-[#1b1b1e]"
+                          className="h-20 overflow-hidden rounded-lg border border-line2 bg-panel"
                           title={p.label}
                           data-testid="reference-photo"
                           data-asset={p.assetId}
@@ -203,7 +203,7 @@ export function ReferenceViewsPanel({
                       <li
                         key={e.value}
                         className={cn(
-                          "rounded-[3px] border",
+                          "rounded-lg border",
                           chosen ? "border-accent/60 bg-accent/5" : "border-line",
                           !e.available && "opacity-60",
                         )}

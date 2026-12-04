@@ -32,13 +32,13 @@ export function CastBar({
                   data-testid="studio-subject"
                   data-subject={`${s.kind}:${s.id}`}
                   className={cn(
-                    "flex items-center gap-2 rounded-[3px] border py-1 pl-1 pr-2.5 transition-colors",
+                    "flex items-center gap-2 rounded-lg border py-1 pl-1 pr-2.5 transition-colors",
                     on
                       ? "border-accent bg-accent/10 text-fg"
                       : "border-line2 text-muted hover:border-muted hover:text-fg",
                   )}
                 >
-                  <span className="block h-8 w-8 shrink-0 overflow-hidden rounded-[2px] bg-[#232326]">
+                  <span className="block h-8 w-8 shrink-0 overflow-hidden rounded-md bg-panel2">
                     {s.thumbUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={s.thumbUrl} alt="" className="h-full w-full object-cover" />

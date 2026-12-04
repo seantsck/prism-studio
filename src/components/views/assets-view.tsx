@@ -290,7 +290,7 @@ export async function AssetLibraryView({
                 key={f.key}
                 href={href({ filter: f.key === "all" ? undefined : f.key, asset: undefined })}
                 className={cn(
-                  "rounded-[3px] border px-2 py-0.5 text-[11.5px]",
+                  "rounded-lg border px-2 py-0.5 text-[11.5px]",
                   f.key === filter ? "border-accent/60 text-accent" : "border-line2 text-muted hover:text-fg",
                 )}
               >
@@ -356,10 +356,10 @@ export async function AssetLibraryView({
                               <img
                                 src={src}
                                 alt=""
-                                className="h-7 w-10 shrink-0 rounded-[2px] bg-bg object-cover"
+                                className="h-7 w-10 shrink-0 rounded-md bg-bg object-cover"
                               />
                             ) : (
-                              <span className="flex h-7 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[2px] bg-bg text-[8px] uppercase text-faint">
+                              <span className="flex h-7 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-bg text-[8px] uppercase text-faint">
                                 {a.type}
                               </span>
                             )}

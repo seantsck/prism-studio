@@ -382,7 +382,7 @@ export function ProductionFrameSection({
           <a
             data-testid="pf-generate-link"
             href={openHref}
-            className="rounded-[3px] border border-line2 px-2 py-1 text-[12px] hover:border-accent"
+            className="rounded-lg border border-line2 px-2 py-1 text-[12px] hover:border-accent"
           >
             {selected ? "Generate alternatives" : "Generate candidates"}
           </a>

@@ -84,7 +84,7 @@ export async function EpisodeWaitingDraft({
     return null;
   return (
     <div
-      className="mx-6 mt-4 rounded-[3px] border border-accent/50 bg-accent/5 px-3 py-2 text-[13px]"
+      className="mx-6 mt-4 rounded-lg border border-accent/50 bg-accent/5 px-3 py-2 text-[13px]"
       data-testid="script-waiting-draft"
     >
       <WaitingDraft draft={draft} writeHref={writeHref} />

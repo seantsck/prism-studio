@@ -280,7 +280,7 @@ export function CandidateBoard({
           onClick={() => setLayout(l)}
           aria-pressed={layout === l}
           data-testid={`layout-${l}`}
-          className={`rounded-[3px] border px-1.5 py-0.5 ${layout === l ? "border-accent text-fg" : "border-line2"}`}
+          className={`rounded-lg border px-1.5 py-0.5 ${layout === l ? "border-accent text-fg" : "border-line2"}`}
         >
           {l === "grid" ? "grid" : `${l}-up`}
         </button>
@@ -391,7 +391,7 @@ export function CandidateBoard({
               onClick={() => setLayout(l)}
               aria-pressed={layout === l}
               data-testid={`layout-${l}`}
-              className={`rounded-[3px] border px-1.5 py-0.5 ${layout === l ? "border-accent text-fg" : "border-line2"}`}
+              className={`rounded-lg border px-1.5 py-0.5 ${layout === l ? "border-accent text-fg" : "border-line2"}`}
             >
               {l === "grid" ? "grid" : `${l}-up`}
             </button>
@@ -413,7 +413,7 @@ export function CandidateBoard({
               seekAll(p);
               setFramePct(p);
             }}
-            className={`rounded-[3px] border px-1.5 py-0.5 ${framePct === p ? "border-accent text-fg" : "border-line2"}`}
+            className={`rounded-lg border px-1.5 py-0.5 ${framePct === p ? "border-accent text-fg" : "border-line2"}`}
             data-testid={`frame-at-${Math.round(p * 100)}`}
           >
             {Math.round(p * 100)}%
@@ -586,7 +586,7 @@ function CandidateCard({
       data-stale={pf?.stale || c.animation?.freshness === "stale" ? "1" : "0"}
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="rounded-[3px] bg-panel2 px-1.5 text-[12px] font-semibold">{c.label}</span>
+        <span className="rounded-lg bg-panel2 px-1.5 text-[12px] font-semibold">{c.label}</span>
         <span className="font-medium">{c.modelLabel}</span>
         <span className="text-[11px] text-muted">{c.providerName}</span>
         <Badge

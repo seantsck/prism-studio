@@ -190,7 +190,7 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
       <div className="space-y-4 p-6">
         <div
           className={cn(
-            "flex flex-wrap items-center justify-between gap-3 rounded-[3px] border px-3 py-2.5 text-[13px]",
+            "flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-[13px]",
             next ? "border-accent/60 bg-accent/5" : "border-pass/50 bg-pass/5",
           )}
           data-testid="prep-next"
@@ -206,7 +206,7 @@ export async function PrepView({ data: loaded, episode }: { data: ProjectData; e
               </span>
               <Link
                 href={next.next.href}
-                className="inline-flex h-7 shrink-0 items-center rounded-[3px] border border-accent bg-accent px-3 text-[12px] font-medium text-accentfg hover:brightness-110"
+                className="inline-flex h-7 shrink-0 items-center rounded-lg border border-transparent prism-gradient shadow-glow px-3 text-[12px] font-medium text-white hover:brightness-110"
                 data-testid="prep-next-go"
               >
                 {next.next.go}

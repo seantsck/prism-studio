@@ -141,7 +141,7 @@ export default async function WritePage({
             <div className="flex flex-wrap gap-1.5 text-[12px]">
               <Link
                 href={`${base}${session ? `?session=${session.id}` : ""}`}
-                className={`rounded-[3px] border px-2 py-0.5 ${scene ? "border-line2 text-muted" : "border-accent text-accent"}`}
+                className={`rounded-lg border px-2 py-0.5 ${scene ? "border-line2 text-muted" : "border-accent text-accent"}`}
               >
                 Whole Episode
               </Link>
@@ -149,7 +149,7 @@ export default async function WritePage({
                 <Link
                   key={s.id}
                   href={`${base}?scene=${s.id}${session ? `&session=${session.id}` : ""}`}
-                  className={`rounded-[3px] border px-2 py-0.5 ${scene?.id === s.id ? "border-accent text-accent" : "border-line2 text-muted"}`}
+                  className={`rounded-lg border px-2 py-0.5 ${scene?.id === s.id ? "border-accent text-accent" : "border-line2 text-muted"}`}
                 >
                   {s.sceneNumber}. {s.slugline}
                   {changed.has(s.id) ? <span className="ml-1 text-warn">●</span> : null}
@@ -160,7 +160,7 @@ export default async function WritePage({
 
           <Panel title={scene ? `Scene ${scene.sceneNumber} — ${scene.slugline}` : "Whole Episode"}>
             {scene && changed.has(scene.id) ? (
-              <div className="mb-3 flex items-center justify-between gap-3 rounded-[3px] border border-warn/40 bg-warn/5 px-3 py-2 text-[12px]">
+              <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-warn/40 bg-warn/5 px-3 py-2 text-[12px]">
                 <span className="text-warn">Story changed after production breakdown.</span>
                 <ActionForm action={markSceneBreakdownReviewed} quiet>
                   <input type="hidden" name="projectSlug" value={slug} />
@@ -206,7 +206,7 @@ export default async function WritePage({
             ) : (
               <ul className="space-y-1.5" data-testid="revision-history">
                 {revisions.map((r, i) => (
-                  <li key={r.id} className="rounded-[3px] border border-line px-2 py-1.5 text-[12px]">
+                  <li key={r.id} className="rounded-lg border border-line px-2 py-1.5 text-[12px]">
                     <div className="flex items-center justify-between gap-2">
                       <span>
                         <span className="font-mono">#{r.number}</span> {ORIGIN_LABEL[r.origin]}
@@ -427,7 +427,7 @@ function Turn({
   const decidable = p.status === "ready" && current;
   return (
     <li className="space-y-2" data-testid={`turn-${p.turn}`}>
-      <div className="ml-8 rounded-[3px] border border-line2 bg-panel2 px-3 py-2 text-[12.5px]">
+      <div className="ml-8 rounded-lg border border-line2 bg-panel2 px-3 py-2 text-[12.5px]">
         {/* a redraft's request carries the whole writing brief: what the creator asked is shown instead */}
         <div>{p.context.previousDraft != null ? redraftAsked(p) : p.instruction}</div>
         <div className="mt-1 flex flex-wrap gap-1.5">
@@ -437,7 +437,7 @@ function Turn({
           {p.parentId ? <Badge tone="info">follow-up</Badge> : null}
         </div>
       </div>
-      <div className="mr-8 rounded-[3px] border border-line px-3 py-2 text-[12.5px]">
+      <div className="mr-8 rounded-lg border border-line px-3 py-2 text-[12.5px]">
         {working ? <p className="text-muted">Prism is writing…</p> : null}
         {p.status === "failed" ? (
           <p className="text-fail">{p.error?.message ?? "Prism could not answer."}</p>
@@ -461,7 +461,7 @@ function Turn({
         {p.mode === "brainstorm" && p.result ? (
           <ol className="space-y-2" data-testid="brainstorm-ideas">
             {p.result.ideas.map((idea, i) => (
-              <li key={i} className="rounded-[3px] border border-line px-2 py-1.5">
+              <li key={i} className="rounded-lg border border-line px-2 py-1.5">
                 <div className="font-medium">
                   {i + 1}. {idea.title}
                 </div>
@@ -486,7 +486,7 @@ function Turn({
           ? p.result.alternatives.map((a, i) => (
               <div
                 key={i}
-                className="mb-3 space-y-1.5 rounded-[3px] border border-line p-2"
+                className="mb-3 space-y-1.5 rounded-lg border border-line p-2"
                 data-testid={`version-${a.label}`}
               >
                 <div className="flex items-center justify-between">
@@ -510,10 +510,10 @@ function Turn({
                     Original / Proposed side by side
                   </summary>
                   <div className="mt-1 grid gap-2 md:grid-cols-2">
-                    <pre className="whitespace-pre-wrap rounded-[3px] border border-line p-2 font-mono text-[11.5px]">
+                    <pre className="whitespace-pre-wrap rounded-lg border border-line p-2 font-mono text-[11.5px]">
                       {p.targetText}
                     </pre>
-                    <pre className="whitespace-pre-wrap rounded-[3px] border border-line p-2 font-mono text-[11.5px]">
+                    <pre className="whitespace-pre-wrap rounded-lg border border-line p-2 font-mono text-[11.5px]">
                       {a.text}
                     </pre>
                   </div>

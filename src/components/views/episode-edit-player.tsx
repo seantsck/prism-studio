@@ -156,7 +156,7 @@ export function EditPlayer({ playback }: { playback: PlaybackVM }) {
               />
             ) : (
               <div
-                className="flex h-full w-full flex-col items-center justify-center bg-[repeating-linear-gradient(135deg,#121215,#121215_14px,#0e0e11_14px,#0e0e11_28px)]"
+                className="flex h-full w-full flex-col items-center justify-center bg-[repeating-linear-gradient(135deg,#1a1c28,#1a1c28_14px,#161823_14px,#161823_28px)]"
                 data-testid="player-slate"
               >
                 <div className="font-mono text-2xl text-faint">

@@ -65,7 +65,7 @@ export default async function TrashPage({ params }: { params: Promise<{ project:
                 return (
                   <li
                     key={x.id}
-                    className="flex items-center justify-between gap-2 rounded-[3px] border border-line bg-panel p-2 text-[12px]"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-line bg-panel p-2 text-[12px]"
                     data-testid="trash-subject"
                     data-kind={x.kind}
                     data-name={x.name}
@@ -140,11 +140,11 @@ export default async function TrashPage({ params }: { params: Promise<{ project:
                 return (
                   <li
                     key={asset.id}
-                    className="flex gap-3 rounded-[3px] border border-line bg-panel p-2"
+                    className="flex gap-3 rounded-lg border border-line bg-panel p-2"
                     data-testid="trash-item"
                     data-asset={asset.id}
                   >
-                    <div className="h-20 w-16 shrink-0 overflow-hidden rounded-[3px] border border-line2 bg-[#232326]">
+                    <div className="h-20 w-16 shrink-0 overflow-hidden rounded-lg border border-line2 bg-panel2">
                       {asset.type === "image" && previewUrl(asset) ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={previewUrl(asset)!} alt="" className="h-full w-full object-cover" />

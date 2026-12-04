@@ -100,7 +100,7 @@ export function SheetAi({
       <div className="scroll-mt-4 space-y-3" data-testid={testId} id={anchorId}>
         <RefreshWhileActive active={pending} intervalMs={3000} />
         {prompt?.trim() ? (
-          <div className="rounded-[3px] border border-line bg-bg/40 p-2.5" data-testid={`${testId}-prompt`}>
+          <div className="rounded-lg border border-line bg-bg/40 p-2.5" data-testid={`${testId}-prompt`}>
             <div className="text-[11px] text-faint">What you wrote</div>
             <p className="mt-0.5 whitespace-pre-wrap text-[13px] leading-relaxed">{prompt}</p>
           </div>
@@ -149,7 +149,7 @@ export function SheetAi({
                 return (
                   <li
                     key={f.key}
-                    className="rounded-[3px] border border-line p-2"
+                    className="rounded-lg border border-line p-2"
                     data-testid={`${testId}-field`}
                     data-field={f.key}
                   >

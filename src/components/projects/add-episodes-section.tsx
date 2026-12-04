@@ -103,7 +103,7 @@ function PlannedEpisodes({ slug, plan, have }: { slug: string; plan: WritingProp
           {plan.result.ideas.map((idea, i) => {
             const added = have.has(idea.detail.slice(0, 2000).trim());
             return (
-              <li key={i} className="rounded-[3px] border border-line px-2 py-1.5 text-[12.5px]">
+              <li key={i} className="rounded-lg border border-line px-2 py-1.5 text-[12.5px]">
                 <label className="flex items-start gap-2">
                   <input
                     type="checkbox"

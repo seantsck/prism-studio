@@ -228,7 +228,7 @@ export function AllShotsPanel({
         <div
           role="alertdialog"
           aria-label="Confirm"
-          className="flex flex-wrap items-center gap-2 rounded-[3px] border border-accent/60 bg-accent/5 p-2"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-accent/60 bg-accent/5 p-2"
           data-testid="all-shots-confirm"
         >
           <span className="max-w-[70ch]">{asking.question}</span>

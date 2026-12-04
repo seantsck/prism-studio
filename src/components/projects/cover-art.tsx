@@ -145,7 +145,7 @@ export function CoverWithTitle({
     <>
       <div
         ref={box}
-        className={cn("relative overflow-hidden rounded-[3px] border border-line2 bg-[#1b1b1e]", className)}
+        className={cn("relative overflow-hidden rounded-lg border border-line2 bg-panel", className)}
         style={{ aspectRatio: ratioOf(ratio ?? null, width ?? null, height ?? null) }}
         data-testid={testId}
         data-title={text.title}
@@ -244,7 +244,7 @@ export function CoverWithTitle({
             />
             <button
               type="button"
-              className="rounded-[3px] border border-line2 px-2 py-1 text-[12px] text-fg hover:bg-panel2"
+              className="rounded-lg border border-line2 px-2 py-1 text-[12px] text-fg hover:bg-panel2"
               onClick={() => setOpen(false)}
               data-testid="cover-zoom-close"
             >
@@ -274,7 +274,7 @@ export function CoverFinal({
     return (
       <div
         className={cn(
-          "flex aspect-[2/3] max-w-[220px] items-center justify-center rounded-[3px] border border-dashed border-line2 px-3 text-center text-[12px] text-muted",
+          "flex aspect-[2/3] max-w-[220px] items-center justify-center rounded-lg border border-dashed border-line2 px-3 text-center text-[12px] text-muted",
           className,
         )}
         data-testid="cover-none"
@@ -427,7 +427,7 @@ function TitleDesign({
 }) {
   const set = (patch: Partial<CoverDesign>) => onChange({ ...design, ...patch });
   return (
-    <div className="space-y-2 rounded-[3px] border border-line p-2.5" data-testid="cover-design">
+    <div className="space-y-2 rounded-lg border border-line p-2.5" data-testid="cover-design">
       <div className="font-medium">Title design</div>
       <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Title style">
         {COVER_STYLES.map((s) => (
@@ -602,7 +602,7 @@ function EditPicture({
   const exact = useExactPrice(quoteCoverEdit);
   const refused = cover.editEngines.find((e) => e.usd == null)?.reason;
   return (
-    <div className="space-y-2 rounded-[3px] border border-line p-2.5" data-testid="cover-edit">
+    <div className="space-y-2 rounded-lg border border-line p-2.5" data-testid="cover-edit">
       <div className="font-medium">Change the picture</div>
       {engines.length === 0 ? (
         <p className="text-warn" data-testid="cover-edit-unavailable">
@@ -865,7 +865,7 @@ export function CoverArtPanel({
             </>
           ) : (
             <div
-              className="flex aspect-[2/3] items-center justify-center rounded-[3px] border border-dashed border-line2 px-3 text-center text-muted"
+              className="flex aspect-[2/3] items-center justify-center rounded-lg border border-dashed border-line2 px-3 text-center text-muted"
               data-testid="cover-none"
             >
               No cover yet
@@ -1072,7 +1072,7 @@ export function CoverArtPanel({
                   />
                 ) : (
                   <div
-                    className="flex items-center justify-center rounded-[3px] border border-line2 bg-[#1b1b1e] px-2 text-center text-[11.5px] text-muted"
+                    className="flex items-center justify-center rounded-lg border border-line2 bg-panel px-2 text-center text-[11.5px] text-muted"
                     style={{ aspectRatio: ratioOf(t.ratio, null, null) }}
                   >
                     {t.status === "failed"

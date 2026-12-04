@@ -13,7 +13,7 @@ export function DiffView({ original, proposed }: { original: string; proposed: s
         {stats.changedLines} line{stats.changedLines === 1 ? "" : "s"} changed · +{stats.added} / −
         {stats.removed} characters
       </div>
-      <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-[3px] border border-line bg-bg p-2 font-mono text-[12px] leading-relaxed">
+      <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-bg p-2 font-mono text-[12px] leading-relaxed">
         {lines.map((l, i) => (
           <div
             key={i}

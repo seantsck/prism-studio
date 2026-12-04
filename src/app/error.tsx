@@ -30,13 +30,13 @@ export default function AppError({
       <div className="mt-4 flex gap-3">
         <button
           onClick={reset}
-          className="rounded-[3px] border border-accent bg-accent px-3 py-1 text-[12px] font-medium text-accentfg"
+          className="rounded-lg border border-accent bg-accent px-3 py-1 text-[12px] font-medium text-accentfg"
         >
           Try again
         </button>
         <Link
           href="/"
-          className="rounded-[3px] border border-line2 px-3 py-1 text-[12px] text-muted hover:text-fg"
+          className="rounded-lg border border-line2 px-3 py-1 text-[12px] text-muted hover:text-fg"
         >
           Back to projects
         </Link>

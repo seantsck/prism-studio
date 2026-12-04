@@ -66,7 +66,7 @@ export function MakingProgress({
   if (tiny)
     return (
       <div
-        className="relative flex flex-col items-center justify-center gap-1 overflow-hidden rounded-[3px] border border-accent/40 bg-[#141417]"
+        className="relative flex flex-col items-center justify-center gap-1 overflow-hidden rounded-lg border border-accent/40 bg-panel"
         style={{ aspectRatio: `${w || 2} / ${h || 3}` }}
         data-testid={testId}
         data-percent={percent}
@@ -81,13 +81,16 @@ export function MakingProgress({
           {retrying ? "…" : `${percent}%`}
         </div>
         <div className="relative h-1 w-16 overflow-hidden rounded-full bg-line">
-          <div className="h-full bg-accent transition-all duration-500" style={{ width: `${percent}%` }} />
+          <div
+            className="h-full prism-gradient transition-all duration-500"
+            style={{ width: `${percent}%` }}
+          />
         </div>
       </div>
     );
   return (
     <div
-      className="relative flex flex-col items-center justify-center overflow-hidden rounded-[3px] border border-accent/40 bg-[#141417] px-3 text-center"
+      className="relative flex flex-col items-center justify-center overflow-hidden rounded-lg border border-accent/40 bg-panel px-3 text-center"
       style={{ aspectRatio: `${w || 2} / ${h || 3}` }}
       data-testid={testId}
       data-percent={percent}
@@ -114,7 +117,10 @@ export function MakingProgress({
           {stage}
         </div>
         <div className={`mx-auto h-1.5 ${compact ? "w-24" : "w-40"} overflow-hidden rounded-full bg-line`}>
-          <div className="h-full bg-accent transition-all duration-500" style={{ width: `${percent}%` }} />
+          <div
+            className="h-full prism-gradient transition-all duration-500"
+            style={{ width: `${percent}%` }}
+          />
         </div>
         <div className="text-[11px] text-muted" suppressHydrationWarning>
           {since}s{drawing ? ` · usually about ${typical}s` : ""}

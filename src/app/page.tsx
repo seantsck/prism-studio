@@ -1,3 +1,4 @@
+import { PrismLogo } from "@/components/prism-logo";
 import Link from "next/link";
 import { ProjectActions } from "@/components/projects/project-actions";
 import {
@@ -93,11 +94,11 @@ export default async function HomePage({
       {/* a projector's warm light falling on the box: the page's one flourish */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-[560px] bg-[radial-gradient(ellipse_60%_55%_at_50%_0%,rgba(214,162,74,0.16),transparent_70%)]"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[560px] bg-[radial-gradient(ellipse_60%_55%_at_50%_0%,oklch(0.72_0.18_295/0.16),transparent_70%)]"
       />
 
       <header className="relative mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
-        <span className="text-[13px] font-semibold tracking-tight">Prism Studio</span>
+        <PrismLogo />
         <div className="w-56">
           <UserMenu user={user} />
         </div>
@@ -265,7 +266,7 @@ export default async function HomePage({
                   href={`/projects/${l.projectSlug}/locations?open=${l.locationId}`}
                   className="group block overflow-hidden rounded-xl border border-line bg-panel transition-colors hover:border-line2"
                 >
-                  <div className="aspect-video bg-[#232326]">
+                  <div className="aspect-video bg-panel2">
                     {l.thumbUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={l.thumbUrl} alt="" className="h-full w-full object-cover" />
@@ -361,7 +362,7 @@ function PeopleGrid({
             href={`/projects/${c.projectSlug}/characters/${c.characterId}`}
             className="group block overflow-hidden rounded-xl border border-line bg-panel transition-colors hover:border-line2"
           >
-            <div className="aspect-[3/4] bg-[#232326]">
+            <div className="aspect-[3/4] bg-panel2">
               {c.thumbUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={c.thumbUrl} alt="" className="h-full w-full object-cover" />

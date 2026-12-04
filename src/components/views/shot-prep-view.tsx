@@ -404,7 +404,7 @@ export function ShotPrepView({
           <div className="flex gap-1">
             {prev ? (
               <Link
-                className="rounded-[3px] border border-line2 px-2 py-0.5 hover:bg-panel2"
+                className="rounded-lg border border-line2 px-2 py-0.5 hover:bg-panel2"
                 href={shotPath(slug, episode.slug, prev.id)}
               >
                 ← {prev.shotCode}
@@ -412,7 +412,7 @@ export function ShotPrepView({
             ) : null}
             {next ? (
               <Link
-                className="rounded-[3px] border border-line2 px-2 py-0.5 hover:bg-panel2"
+                className="rounded-lg border border-line2 px-2 py-0.5 hover:bg-panel2"
                 href={shotPath(slug, episode.slug, next.id)}
               >
                 {next.shotCode} →
@@ -1110,7 +1110,7 @@ export function ShotPrepView({
                 <a
                   data-testid="animate-open-link"
                   href={shotPath(slug, episode.slug, shotId, "animate")}
-                  className="rounded-[3px] border border-line2 px-2 py-1 text-[12px] hover:border-accent"
+                  className="rounded-lg border border-line2 px-2 py-1 text-[12px] hover:border-accent"
                 >
                   Animate Production Frame
                 </a>
@@ -1208,13 +1208,13 @@ export function ShotPrepView({
           <SectionChrome {...sectionProps("brief")}>
             <div className="flex flex-wrap items-center gap-3 text-[12px]">
               <a
-                className="rounded-[3px] border border-line2 px-2 py-1 text-accent hover:bg-panel2"
+                className="rounded-lg border border-line2 px-2 py-1 text-accent hover:bg-panel2"
                 href={`/api/projects/${slug}/shots/${shot.id}/package?format=brief`}
               >
                 Download brief (.txt)
               </a>
               <a
-                className="rounded-[3px] border border-line2 px-2 py-1 text-accent hover:bg-panel2"
+                className="rounded-lg border border-line2 px-2 py-1 text-accent hover:bg-panel2"
                 href={`/api/projects/${slug}/shots/${shot.id}/package?format=json`}
               >
                 Download package (.json)

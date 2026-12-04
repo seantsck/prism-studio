@@ -81,15 +81,15 @@ export function LibraryPanel({
               {others.map((c) => (
                 <li
                   key={c.characterId}
-                  className="flex gap-3 rounded-[3px] border border-line p-2"
+                  className="flex gap-3 rounded-lg border border-line p-2"
                   data-testid="library-character"
                   data-name={c.name}
                 >
                   {c.thumbUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={c.thumbUrl} alt="" className="h-14 w-14 shrink-0 rounded-[2px] object-cover" />
+                    <img src={c.thumbUrl} alt="" className="h-14 w-14 shrink-0 rounded-md object-cover" />
                   ) : (
-                    <div className="h-14 w-14 shrink-0 rounded-[2px] bg-panel2" aria-hidden />
+                    <div className="h-14 w-14 shrink-0 rounded-md bg-panel2" aria-hidden />
                   )}
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="text-[13px] font-medium">{c.name}</div>

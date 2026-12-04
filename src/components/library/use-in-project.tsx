@@ -81,7 +81,7 @@ export function UseInProject({
             className={
               projects.length
                 ? "text-[12.5px] text-accent hover:underline"
-                : "inline-flex h-8 items-center rounded-full bg-accent px-4 text-[12.5px] font-semibold text-accentfg hover:brightness-110"
+                : "inline-flex h-8 items-center rounded-full prism-gradient shadow-glow px-4 text-[12.5px] font-semibold text-white hover:brightness-110"
             }
             data-testid="use-in-new-project"
           >

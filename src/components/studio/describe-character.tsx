@@ -90,7 +90,7 @@ export function DescribeCharacter({
     );
   return (
     <div
-      className="rounded-[3px] border border-accent/40 bg-accent/5 p-2.5 text-[12px]"
+      className="rounded-lg border border-accent/40 bg-accent/5 p-2.5 text-[12px]"
       data-testid="studio-describe"
     >
       <h2 className="text-[12.5px] font-medium">Describe {him}</h2>

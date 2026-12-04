@@ -79,7 +79,7 @@ export function SourcePicker({
               onClick={onClear}
               data-testid="studio-source-none"
               className={cn(
-                "flex h-[72px] w-[58px] items-center justify-center rounded-[3px] border px-1 text-center text-[10px] leading-tight",
+                "flex h-[72px] w-[58px] items-center justify-center rounded-lg border px-1 text-center text-[10px] leading-tight",
                 selected.length === 0
                   ? "border-accent bg-accent/10 text-fg"
                   : "border-line2 text-muted hover:border-muted hover:text-fg",
@@ -105,7 +105,7 @@ export function SourcePicker({
                 data-asset={i.assetId}
                 data-origin={i.origin ?? ""}
                 className={cn(
-                  "relative block h-[72px] w-[58px] overflow-hidden rounded-[3px] border bg-[#232326]",
+                  "relative block h-[72px] w-[58px] overflow-hidden rounded-lg border bg-panel2",
                   at >= 0 ? "border-accent ring-1 ring-accent" : "border-line2 hover:border-muted",
                 )}
               >
@@ -114,7 +114,7 @@ export function SourcePicker({
                   <img src={i.url} alt="" className="h-full w-full object-cover" />
                 ) : null}
                 {at >= 0 && !single && selected.length > 1 ? (
-                  <span className="absolute left-0.5 top-0.5 rounded-[2px] bg-accent px-1 text-[10px] font-semibold text-accentfg">
+                  <span className="absolute left-0.5 top-0.5 rounded-md bg-accent px-1 text-[10px] font-semibold text-accentfg">
                     {at + 1}
                   </span>
                 ) : null}
@@ -279,7 +279,7 @@ function PictureFacts({
   return (
     <div
       className={cn(
-        "rounded-[3px] border border-line bg-bg text-[11.5px]",
+        "rounded-lg border border-line bg-bg text-[11.5px]",
         order == null ? "mt-2 p-2" : "mt-1 px-2 py-1",
       )}
       data-testid="studio-inspection"
@@ -310,7 +310,7 @@ function PictureFacts({
               className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
               title="Details and where it is used"
             >
-              <span className="rounded-[2px] bg-accent px-1 text-[10px] font-semibold text-accentfg">
+              <span className="rounded-md bg-accent px-1 text-[10px] font-semibold text-accentfg">
                 {order}
               </span>
               <span className="font-medium">{i.label}</span>

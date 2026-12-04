@@ -20,7 +20,7 @@ export function StoryChangedNotice({
 }) {
   return (
     <div
-      className="mx-6 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-warn/40 bg-warn/5 px-3 py-2 text-[12px]"
+      className="mx-6 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn/40 bg-warn/5 px-3 py-2 text-[12px]"
       data-testid="story-changed"
     >
       <span className="text-warn">

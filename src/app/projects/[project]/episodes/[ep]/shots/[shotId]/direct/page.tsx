@@ -152,7 +152,7 @@ export default async function DirectShotPage({
         <div className="min-w-0 space-y-4">
           {needsReview ? (
             <div
-              className="rounded-[3px] border border-warn/40 bg-warn/5 px-3 py-2 text-[12px] text-warn"
+              className="rounded-lg border border-warn/40 bg-warn/5 px-3 py-2 text-[12px] text-warn"
               data-testid="dir-needs-review"
             >
               Direction needs review: the Shot or its screenplay changed after direction v{applied!.version}{" "}
@@ -315,7 +315,7 @@ export default async function DirectShotPage({
               </div>
               {compare?.direction && d ? (
                 <div
-                  className="mb-3 overflow-auto rounded-[3px] border border-line p-2 text-[11.5px]"
+                  className="mb-3 overflow-auto rounded-lg border border-line p-2 text-[11.5px]"
                   data-testid="dir-compare"
                 >
                   <div className="mb-1 font-medium">
@@ -367,7 +367,7 @@ export default async function DirectShotPage({
                   {(Object.keys(SECTION_FIELDS) as DirectionSection[]).map((s) => (
                     <section
                       key={s}
-                      className="rounded-[3px] border border-line p-2"
+                      className="rounded-lg border border-line p-2"
                       data-testid={`dir-section-${s}`}
                     >
                       <div className="mb-1.5 flex items-center justify-between">
