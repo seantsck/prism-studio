@@ -434,7 +434,7 @@ function PlanEditor({
     <ActionForm
       action={editSeasonPlan}
       successMessage=""
-      className={cn("space-y-3", draft && "rounded-[3px] border border-accent/40 p-3")}
+      className={cn("space-y-3", draft && "rounded-lg border border-accent/40 p-3")}
       data-testid="start-plan-editor"
       data-source={draft ? "prism" : "episodes"}
     >

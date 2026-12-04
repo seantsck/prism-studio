@@ -62,7 +62,7 @@ export function ProjectActions({
         <ActionForm
           action={deleteProject}
           successMessage=""
-          className="w-72 space-y-1.5 rounded-[3px] border border-fail/50 bg-bg p-2 text-[12px]"
+          className="w-72 space-y-1.5 rounded-lg border border-fail/50 bg-bg p-2 text-[12px]"
           data-testid="project-delete-confirm"
         >
           <input type="hidden" name="projectSlug" value={slug} />
@@ -125,7 +125,7 @@ export function TrashedProjectActions({ id, title }: { id: string; title: string
         <ActionForm
           action={deleteProjectNow}
           successMessage=""
-          className="w-72 space-y-1.5 rounded-[3px] border border-fail/50 bg-bg p-2 text-[12px]"
+          className="w-72 space-y-1.5 rounded-lg border border-fail/50 bg-bg p-2 text-[12px]"
           data-testid="project-trash-delete-confirm"
         >
           <input type="hidden" name="projectId" value={id} />

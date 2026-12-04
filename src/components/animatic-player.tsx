@@ -286,7 +286,7 @@ export function AnimaticPlayer({
               // eslint-disable-next-line @next/next/no-img-element
               <img src={current.frameUrl} alt={current.title} className="h-full w-full object-contain" />
             ) : (
-              <div className="flex h-full w-full flex-col items-center justify-center bg-[repeating-linear-gradient(135deg,#121215,#121215_14px,#0e0e11_14px,#0e0e11_28px)]">
+              <div className="flex h-full w-full flex-col items-center justify-center bg-[repeating-linear-gradient(135deg,#1a1c28,#1a1c28_14px,#161823_14px,#161823_28px)]">
                 <div className="font-mono text-3xl text-faint">{current?.shotCode ?? "—"}</div>
                 <div className="mt-1 text-muted">{current?.frameLabel ?? ""}</div>
                 {current && !current.hasFrame ? (
@@ -510,7 +510,7 @@ export function AnimaticPlayer({
                 <div
                   key={cue.lineId}
                   className={cn(
-                    "absolute inset-y-0.5 overflow-hidden rounded-[2px] border",
+                    "absolute inset-y-0.5 overflow-hidden rounded-md border",
                     failedCues.has(cue.lineId) ? "border-warn/60 bg-warn/10" : "border-info/40 bg-info/10",
                   )}
                   style={{ left: widthPct(cue.startMs), width: widthPct(cue.durationMs) }}
@@ -581,7 +581,7 @@ export function AnimaticPlayer({
                     />
                     <button
                       type="submit"
-                      className="rounded-[3px] border border-line2 px-2 py-0.5 text-[11px] hover:bg-panel2"
+                      className="rounded-lg border border-line2 px-2 py-0.5 text-[11px] hover:bg-panel2"
                     >
                       Apply
                     </button>

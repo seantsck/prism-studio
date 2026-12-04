@@ -160,7 +160,7 @@ function SubjectBox({ kind, maxUploadBytes, fill }: { kind: Kind; maxUploadBytes
         <button
           type="button"
           onClick={() => router.push(leftOut.href)}
-          className="mt-3 inline-flex h-8 items-center rounded-full bg-accent px-4 text-[12.5px] font-semibold text-accentfg"
+          className="mt-3 inline-flex h-8 items-center rounded-full prism-gradient shadow-glow px-4 text-[12.5px] font-semibold text-white"
         >
           Open it and add them there
         </button>
@@ -222,7 +222,7 @@ function SubjectBox({ kind, maxUploadBytes, fill }: { kind: Kind; maxUploadBytes
           {photos.length ? (
             <ul className="mb-2 grid grid-cols-4 gap-1.5" data-testid={`new-${kind}-photo-list`}>
               {photos.map((p) => (
-                <li key={p.key} className="relative aspect-square overflow-hidden rounded-[4px] bg-[#232326]">
+                <li key={p.key} className="relative aspect-square overflow-hidden rounded-lg bg-panel2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={p.preview}
@@ -315,7 +315,7 @@ function SubjectBox({ kind, maxUploadBytes, fill }: { kind: Kind; maxUploadBytes
           <button
             type="submit"
             disabled={!!busy || reading}
-            className="inline-flex h-8 shrink-0 items-center rounded-full bg-accent px-4 text-[12.5px] font-semibold text-accentfg transition-[filter] hover:brightness-110 disabled:opacity-40"
+            className="inline-flex h-8 shrink-0 items-center rounded-full prism-gradient shadow-glow px-4 text-[12.5px] font-semibold text-white transition-[filter] hover:brightness-110 disabled:opacity-40"
             data-testid={`new-${kind}-create`}
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : t.button}

@@ -845,7 +845,7 @@ function FilmProgress({
         ) : null}
       </div>
       <div
-        className="flex h-2.5 w-full overflow-hidden rounded-[2px] bg-panel2"
+        className="flex h-2.5 w-full overflow-hidden rounded-md bg-panel2"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={total}
@@ -853,7 +853,10 @@ function FilmProgress({
         aria-label="Shots filmed"
       >
         <div className="bg-pass transition-[width] duration-500" style={{ width: pct(done) }} />
-        <div className="animate-pulse bg-accent motion-reduce:animate-none" style={{ width: pct(filming) }} />
+        <div
+          className="animate-pulse prism-gradient motion-reduce:animate-none"
+          style={{ width: pct(filming) }}
+        />
         <div className="bg-accent/35" style={{ width: pct(queued) }} />
         <div className="bg-fail/70" style={{ width: pct(failed) }} />
         <div className="bg-line2" style={{ width: pct(stopped) }} />
@@ -900,7 +903,7 @@ function ShotTimer({
       {share !== null ? (
         <div className="h-1 w-full overflow-hidden bg-panel2">
           <div
-            className="h-full bg-accent transition-[width] duration-1000"
+            className="h-full prism-gradient transition-[width] duration-1000"
             style={{ width: `${share * 100}%` }}
           />
         </div>

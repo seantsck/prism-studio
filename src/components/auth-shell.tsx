@@ -26,4 +26,4 @@ export function DemoModeNotice({ what }: { what: string }) {
 }
 
 export const primaryButton =
-  "inline-flex h-8 w-full items-center justify-center gap-2 rounded-[3px] border border-accent bg-accent text-[12px] font-medium text-accentfg hover:brightness-110 disabled:opacity-60";
+  "inline-flex h-8 w-full items-center justify-center gap-2 rounded-full border border-transparent prism-gradient shadow-glow text-[12px] font-medium text-white hover:brightness-110 disabled:opacity-60";

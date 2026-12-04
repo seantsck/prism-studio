@@ -178,8 +178,8 @@ export function VisualBiblePanel(props: {
                         wrapperClassName="block h-32 w-full"
                         className={
                           v.state === "in_set"
-                            ? "h-full w-full rounded border border-pass/50 bg-[#1b1b1e] object-contain"
-                            : "h-full w-full rounded border border-dashed border-line bg-[#1b1b1e] object-contain opacity-70"
+                            ? "h-full w-full rounded border border-pass/50 bg-panel object-contain"
+                            : "h-full w-full rounded border border-dashed border-line bg-panel object-contain opacity-70"
                         }
                         caption={`${character.name} · ${v.label}${v.state === "in_set" ? (v.locked ? " · locked in the set" : " · in the set") : " · made, not added yet"}`}
                       >

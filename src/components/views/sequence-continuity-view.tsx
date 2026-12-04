@@ -457,7 +457,7 @@ function CutIntentPanel({ row, target }: { row: CutRowVM; target: IntentTarget }
               defaultValue={intent?.raw.note ?? ""}
               rows={2}
               data-testid="cut-intent-note-input"
-              className="mt-0.5 block w-full rounded-[3px] border border-line2 bg-bg px-2 py-1"
+              className="mt-0.5 block w-full rounded-lg border border-line2 bg-bg px-2 py-1"
             />
           </label>
           <Button type="submit" size="sm" variant="primary" data-testid="cut-intent-submit">

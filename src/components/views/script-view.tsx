@@ -31,7 +31,7 @@ export function ScriptView({ data, episode }: { data: ProjectData; episode: Epis
             </Badge>
             <Link
               href={`/projects/${data.project.slug}/episodes/${episode.slug}/breakdown`}
-              className="rounded-[3px] border border-line2 px-2 py-1 text-[12px] text-accent hover:bg-panel2"
+              className="rounded-lg border border-line2 px-2 py-1 text-[12px] text-accent hover:bg-panel2"
             >
               Breakdown &amp; link shots →
             </Link>

@@ -81,7 +81,7 @@ export function BibleAi({
                 return (
                   <li
                     key={f.key}
-                    className="rounded-[3px] border border-line p-2"
+                    className="rounded-lg border border-line p-2"
                     data-testid="bible-ai-field"
                     data-field={f.key}
                   >

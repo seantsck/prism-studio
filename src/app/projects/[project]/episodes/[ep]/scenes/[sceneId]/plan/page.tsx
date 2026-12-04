@@ -79,7 +79,7 @@ export default async function ScenePlanPage({
         <div className="min-w-0 space-y-4">
           {needsReplan ? (
             <div
-              className="rounded-[3px] border border-warn/40 bg-warn/5 px-3 py-2 text-[12px] text-warn"
+              className="rounded-lg border border-warn/40 bg-warn/5 px-3 py-2 text-[12px] text-warn"
               data-testid="plan-story-changed"
             >
               Story changed after production breakdown. The existing Shots and any applied plan were kept as
@@ -234,7 +234,7 @@ export default async function ScenePlanPage({
                           key={it.id}
                           data-testid="plan-shot"
                           data-item={it.id}
-                          className={`rounded-[3px] border p-2 text-[12px] ${included ? "border-line2" : "border-line opacity-60"}`}
+                          className={`rounded-lg border p-2 text-[12px] ${included ? "border-line2" : "border-line opacity-60"}`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-medium" data-testid="plan-shot-title">

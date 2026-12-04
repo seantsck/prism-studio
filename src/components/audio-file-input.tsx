@@ -95,7 +95,7 @@ export function AudioFileInput() {
               <button
                 type="button"
                 onClick={() => recorder.current?.stop()}
-                className="inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-fail/60 px-2 text-[12px] text-fail"
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-fail/60 px-2 text-[12px] text-fail"
               >
                 <Square className="h-3 w-3" /> Stop ({elapsed.toFixed(1)}s)
               </button>
@@ -103,7 +103,7 @@ export function AudioFileInput() {
               <button
                 type="button"
                 onClick={startRecording}
-                className="inline-flex h-7 items-center gap-1.5 rounded-[3px] border border-line2 px-2 text-[12px] text-muted hover:text-fg"
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line2 px-2 text-[12px] text-muted hover:text-fg"
               >
                 <Mic className="h-3 w-3" /> Record take
               </button>

@@ -302,7 +302,7 @@ export function ReferenceStudio({
 
   const chip = (on: boolean) =>
     cn(
-      "rounded-[3px] border px-2 py-1 text-left text-[12px] transition-colors",
+      "rounded-lg border px-2 py-1 text-left text-[12px] transition-colors",
       on ? "border-accent bg-accent/10 text-fg" : "border-line2 text-muted hover:border-muted hover:text-fg",
     );
   const param = cuttingOut ? undefined : changing ? edit.param : preset.param;
@@ -332,7 +332,7 @@ export function ReferenceStudio({
 
       {/* ───────── the brief ───────── */}
       <section
-        className="self-start rounded-[3px] border border-line bg-panel"
+        className="self-start rounded-lg border border-line bg-panel"
         aria-label="Brief"
         data-testid="studio-brief"
       >
@@ -411,7 +411,7 @@ export function ReferenceStudio({
                   data-testid={`studio-mode-${id}`}
                   onClick={() => setMode(id)}
                   className={cn(
-                    "rounded-[3px] px-2.5 py-1 text-[12px] font-medium",
+                    "rounded-lg px-2.5 py-1 text-[12px] font-medium",
                     mode === id ? "bg-panel2 text-fg" : "text-muted hover:text-fg",
                   )}
                 >
@@ -848,7 +848,7 @@ function Price({
             <li
               key={s.assetId}
               title={`${i + 1}. ${s.label}`}
-              className="h-9 w-7 overflow-hidden rounded-[2px] border border-line2 bg-[#232326]"
+              className="h-9 w-7 overflow-hidden rounded-md border border-line2 bg-panel2"
             >
               {thumb.get(s.assetId) ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -866,14 +866,14 @@ function Price({
           {quote.notSent > 0 ? ` (${quote.notSent} more did not fit this model)` : ""} · show
         </summary>
         {/* scrolls inside the price footer: open, it never grows taller than the screen it is pinned to */}
-        <div className="mt-2 max-h-[45vh] space-y-2 overflow-y-auto rounded-[3px] border border-line bg-bg p-2">
+        <div className="mt-2 max-h-[45vh] space-y-2 overflow-y-auto rounded-lg border border-line bg-bg p-2">
           {quote.sending.length > 0 ? (
             <ol className="flex flex-wrap gap-2">
               {quote.sending.map((s, i) => (
                 <li key={s.assetId} className="w-20 text-[10.5px] text-muted">
                   {thumb.get(s.assetId) ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={thumb.get(s.assetId)!} alt="" className="mb-0.5 w-full rounded-[2px]" />
+                    <img src={thumb.get(s.assetId)!} alt="" className="mb-0.5 w-full rounded-md" />
                   ) : null}
                   {i + 1}. {s.label}
                 </li>

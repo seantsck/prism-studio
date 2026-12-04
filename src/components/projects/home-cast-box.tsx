@@ -23,7 +23,11 @@ export function HomeCastBox({
   const [tab, setTab] = useState<"character" | "actor">("character");
   return (
     <div className="w-full space-y-2">
-      <div className="flex rounded-full border border-line p-0.5 text-[12px]" role="tablist" aria-label="Create">
+      <div
+        className="flex rounded-full border border-line p-0.5 text-[12px]"
+        role="tablist"
+        aria-label="Create"
+      >
         {(
           [
             ["character", "Character"],
@@ -58,9 +62,15 @@ function NewStoryCharacter({
   projects: Array<{ slug: string; title: string }>;
   actors: Array<{ id: string; name: string }>;
 }) {
-  const field = "w-full rounded-lg border border-line bg-bg/40 px-3 py-1.5 text-[12.5px] placeholder:text-faint";
+  const field =
+    "w-full rounded-lg border border-line bg-bg/40 px-3 py-1.5 text-[12.5px] placeholder:text-faint";
   return (
-    <ActionForm action={createCharacter} successMessage="" className="w-full" data-testid="new-story-character">
+    <ActionForm
+      action={createCharacter}
+      successMessage=""
+      className="w-full"
+      data-testid="new-story-character"
+    >
       <div className="new-subject-card space-y-2 rounded-xl border border-line2 bg-panel/90 p-4 backdrop-blur transition-colors focus-within:border-accent/60">
         <div>
           <div className="text-[14px] font-semibold tracking-tight">Create a character</div>
@@ -101,7 +111,12 @@ function NewStoryCharacter({
             />
             <label className="block">
               <span className="mb-0.5 block text-[11.5px] text-muted">Played by</span>
-              <select name="actorId" className={field} data-testid="new-story-character-actor" defaultValue="">
+              <select
+                name="actorId"
+                className={field}
+                data-testid="new-story-character-actor"
+                defaultValue=""
+              >
                 <option value="">No actor (described in words)</option>
                 {actors.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -126,7 +141,7 @@ function NewStoryCharacter({
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="inline-flex h-8 items-center rounded-full bg-accent px-4 text-[12.5px] font-semibold text-accentfg transition-[filter] hover:brightness-110"
+                className="inline-flex h-8 items-center rounded-full prism-gradient shadow-glow px-4 text-[12.5px] font-semibold text-white transition-[filter] hover:brightness-110"
                 data-testid="new-story-character-create"
               >
                 Create character

@@ -3,16 +3,17 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-1.5 rounded-[3px] border text-[12px] font-medium transition-colors disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap",
+  // the Prism family button: a pill; the main action carries the prism gradient
+  "inline-flex items-center justify-center gap-1.5 rounded-full border font-semibold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-45 disabled:pointer-events-none",
   {
     variants: {
       variant: {
-        primary: "bg-accent text-accentfg border-accent hover:brightness-110",
-        secondary: "bg-panel2 text-fg border-line2 hover:bg-[#1f1f25]",
-        ghost: "border-transparent text-muted hover:text-fg hover:bg-panel2",
-        danger: "border-fail/50 text-fail hover:bg-fail/10",
+        primary: "prism-gradient border-transparent text-white shadow-glow hover:brightness-110",
+        secondary: "border-line bg-panel/60 text-fg hover:border-line2 hover:bg-panel2",
+        ghost: "border-transparent text-muted hover:bg-fg/5 hover:text-fg",
+        danger: "border-transparent bg-fail/15 text-fail hover:bg-fail/25",
       },
-      size: { sm: "h-6 px-2", md: "h-7 px-3" },
+      size: { sm: "h-7 px-3 text-[12px]", md: "h-8 px-4 text-[13px]" },
     },
     defaultVariants: { variant: "secondary", size: "md" },
   },
@@ -49,7 +50,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-[3px] border px-1.5 py-px text-[10.5px] uppercase tracking-wide leading-4",
+        "inline-flex items-center gap-1 rounded-full border px-2 py-px text-[11px] font-medium leading-4",
         TONES[tone],
         className,
       )}
@@ -69,10 +70,10 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex items-end justify-between gap-4 border-b border-line px-6 py-4">
-      <div className="min-w-0">
-        <h1 className="truncate text-[17px] font-semibold tracking-tight">{title}</h1>
-        {subtitle ? <p className="mt-0.5 text-muted">{subtitle}</p> : null}
+    <div className="flex flex-col gap-3 px-6 pb-4 pt-6 sm:flex-row sm:items-end sm:justify-between">
+      <div className="min-w-0 space-y-1">
+        <h1 className="truncate text-[22px] font-semibold tracking-tight">{title}</h1>
+        {subtitle ? <p className="max-w-2xl text-[13.5px] text-muted">{subtitle}</p> : null}
       </div>
       {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
     </div>
@@ -91,14 +92,14 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <section className={cn("border border-line bg-panel rounded-[3px]", className)}>
+    <section className={cn("rounded-card border border-line/70 bg-panel/60 shadow-card", className)}>
       {title ? (
-        <header className="flex items-center justify-between border-b border-line px-3 py-2">
-          <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{title}</h2>
+        <header className="flex items-center justify-between border-b border-line/60 px-4 py-2.5">
+          <h2 className="text-[13px] font-semibold text-fg">{title}</h2>
           {actions}
         </header>
       ) : null}
-      <div className="p-3">{children}</div>
+      <div className="p-4">{children}</div>
     </section>
   );
 }
@@ -124,12 +125,14 @@ export function Field({
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="border border-dashed border-line2 p-6 text-center text-muted">{children}</div>;
+  return (
+    <div className="rounded-card border border-dashed border-line p-6 text-center text-muted">{children}</div>
+  );
 }
 
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="rounded-[2px] border border-line2 px-1 font-mono text-[10px] text-muted">{children}</kbd>
+    <kbd className="rounded-md border border-line2 px-1 font-mono text-[10px] text-muted">{children}</kbd>
   );
 }
 

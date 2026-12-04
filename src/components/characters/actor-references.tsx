@@ -37,7 +37,7 @@ export function ActorReferences({
               data-view={v.view}
               data-state={v.url ? "made" : "missing"}
             >
-              <div className="flex h-28 items-center justify-center overflow-hidden rounded-[3px] border border-line2 bg-[#1b1b1e]">
+              <div className="flex h-28 items-center justify-center overflow-hidden rounded-lg border border-line2 bg-panel">
                 {v.url ? (
                   <ZoomImage
                     src={v.url}

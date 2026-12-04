@@ -322,7 +322,7 @@ export function AllLooksPanel({
             </div>
             <div className="h-1.5 overflow-hidden rounded-full bg-line">
               <div
-                className="h-full bg-accent transition-all duration-500"
+                className="h-full prism-gradient transition-all duration-500"
                 style={{ width: `${Math.round((100 * madeCount) / all.length)}%` }}
               />
             </div>
@@ -407,11 +407,11 @@ export function AllLooksPanel({
                           alt={`${c.name}: ${l.name}`}
                           loading="lazy"
                           wrapperClassName="block w-full"
-                          className="aspect-[2/3] w-full rounded-[3px] border border-line object-cover hover:border-accent/60"
+                          className="aspect-[2/3] w-full rounded-lg border border-line object-cover hover:border-accent/60"
                           caption={`${c.name} · ${l.name}`}
                         />
                       ) : (
-                        <div className="flex aspect-[2/3] items-center justify-center rounded-[3px] border border-dashed border-line2 px-1 text-center text-[10.5px] text-muted">
+                        <div className="flex aspect-[2/3] items-center justify-center rounded-lg border border-dashed border-line2 px-1 text-center text-[10.5px] text-muted">
                           {waitingIds.has(l.id)
                             ? "waiting for a slot"
                             : l.failed

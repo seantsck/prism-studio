@@ -499,7 +499,7 @@ export default async function CharacterPage({
       <div className="grid gap-4 p-6 xl:grid-cols-2">
         {query.merged === "1" ? (
           <p
-            className="rounded-[3px] border border-pass/40 bg-pass/10 px-3 py-2 text-[12.5px] xl:col-span-2"
+            className="rounded-lg border border-pass/40 bg-pass/10 px-3 py-2 text-[12.5px] xl:col-span-2"
             data-testid="merged-note"
             role="status"
           >
@@ -760,7 +760,7 @@ export default async function CharacterPage({
                         data-testid="character-picture"
                         data-asset={i.assetId}
                       >
-                        <div className="h-44 overflow-hidden rounded-[3px] border border-line2 bg-[#1b1b1e]">
+                        <div className="h-44 overflow-hidden rounded-lg border border-line2 bg-panel">
                           {i.url ? (
                             <ZoomImage
                               src={i.url}
@@ -880,8 +880,8 @@ export default async function CharacterPage({
                 <div
                   className={
                     identityLocked
-                      ? "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-pass/40 bg-pass/10 p-3 text-[12.5px]"
-                      : "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-accent/50 bg-accent/5 p-3 text-[12.5px]"
+                      ? "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-pass/40 bg-pass/10 p-3 text-[12.5px]"
+                      : "mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/50 bg-accent/5 p-3 text-[12.5px]"
                   }
                   data-testid="identity-lock-box"
                 >
@@ -934,7 +934,7 @@ export default async function CharacterPage({
                             <ZoomImage
                               src={url}
                               alt={`${c.name}: ${v.label}`}
-                              wrapperClassName="block h-48 w-full rounded-[2px] bg-[#1b1b1e]"
+                              wrapperClassName="block h-48 w-full rounded-md bg-panel"
                               className="h-full w-full object-contain"
                               caption={`${c.name} · ${v.label}${ref?.locked ? " · locked" : ""}`}
                             >
@@ -1010,7 +1010,7 @@ export default async function CharacterPage({
                   {looks.map((l) => (
                     <li
                       key={l.id}
-                      className="flex items-center gap-1.5 rounded-[3px] border border-line px-2 py-1"
+                      className="flex items-center gap-1.5 rounded-lg border border-line px-2 py-1"
                     >
                       {l.name}
                       <Badge tone={l.locked ? "pass" : "warn"}>{l.locked ? "locked" : "open"}</Badge>
@@ -1024,7 +1024,7 @@ export default async function CharacterPage({
 
             <Panel title={`Continuity Locks (${locks.length})`} className="xl:col-span-2">
               <div
-                className="mb-3 space-y-1.5 rounded-[3px] border border-line bg-panel2 p-3 text-[12.5px]"
+                className="mb-3 space-y-1.5 rounded-lg border border-line bg-panel2 p-3 text-[12.5px]"
                 data-testid="cl-explainer"
               >
                 <p className="font-medium">What is a Continuity Lock?</p>

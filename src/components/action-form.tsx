@@ -211,13 +211,13 @@ export function ActionForm({
         <div
           role="alertdialog"
           aria-label="Confirm"
-          className="mt-1.5 flex flex-wrap items-center gap-2 rounded-[3px] border border-accent/60 bg-accent/5 p-2 text-[12px]"
+          className="mt-1.5 flex flex-wrap items-center gap-2 rounded-lg border border-accent/60 bg-accent/5 p-2 text-[12px]"
           data-testid="action-confirm"
         >
           <span className="max-w-[60ch]">{confirmMessage}</span>
           <button
             type="button"
-            className="rounded-[3px] border border-accent bg-accent/20 px-2 py-0.5 text-fg"
+            className="rounded-lg border border-accent bg-accent/20 px-2 py-0.5 text-fg"
             onClick={() => {
               const data = asking;
               setAsking(null);

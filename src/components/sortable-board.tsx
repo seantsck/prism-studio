@@ -35,7 +35,7 @@ function SortableItem({ id, locked, children }: { id: string; locked: boolean; c
         aria-label={locked ? "Locked shot — cannot reorder" : "Drag to reorder"}
         title={locked ? "Locked shots keep their position" : "Drag to reorder"}
         disabled={locked}
-        className="absolute right-1.5 top-1.5 z-10 cursor-grab rounded-[2px] border border-line2 bg-bg/80 px-1 text-[11px] leading-4 text-muted disabled:cursor-not-allowed disabled:opacity-40"
+        className="absolute right-1.5 top-1.5 z-10 cursor-grab rounded-md border border-line2 bg-bg/80 px-1 text-[11px] leading-4 text-muted disabled:cursor-not-allowed disabled:opacity-40"
         {...attributes}
         {...listeners}
       >

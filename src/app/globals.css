@@ -1,20 +1,32 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #0a0a0c;
-  --panel: #111114;
-  --panel-2: #17171b;
-  --line: #26262c;
-  --line-strong: #34343c;
-  --fg: #e7e7ea;
-  --muted: #8d8d97;
-  --faint: #5d5d66;
-  --accent: #d6a24a;
-  --accent-fg: #17120a;
-  --pass: #52b788;
-  --warn: #e0a83a;
-  --fail: #e5604f;
-  --info: #6aa5e0;
+  /* Prism family (Prism Suite / Engine / Command): the same dark tokens, OKLch, blue-black with a violet primary.
+     Studio keeps its own token NAMES (bg, panel, line, accent…) so every page follows without a rewrite. */
+  --bg: oklch(0.16 0.02 270);
+  --panel: oklch(0.21 0.025 270);
+  --panel-2: oklch(0.25 0.03 270);
+  --line: oklch(0.32 0.03 270);
+  --line-strong: oklch(0.39 0.03 270);
+  --fg: oklch(0.97 0.01 270);
+  --muted: oklch(0.7 0.02 270);
+  --faint: oklch(0.55 0.02 270);
+  --accent: oklch(0.72 0.18 295);
+  --accent-fg: oklch(0.98 0.01 295);
+  --pass: oklch(0.78 0.15 150);
+  --warn: oklch(0.82 0.14 85);
+  --fail: oklch(0.68 0.2 25);
+  --info: oklch(0.82 0.14 210);
+  --prism-violet: oklch(0.72 0.18 295);
+  --prism-cyan: oklch(0.82 0.14 210);
+  --prism-magenta: oklch(0.72 0.22 340);
+  --sh-card: 0 1px 0 0 oklch(1 0 0 / 0.04) inset, 0 8px 24px -12px oklch(0 0 0 / 0.6);
+  --sh-glow: 0 0 0 1px oklch(0.72 0.18 295 / 0.3), 0 8px 30px -8px oklch(0.72 0.18 295 / 0.35);
+  --glass-bg: oklch(0.21 0.025 270 / 0.6);
+  --glass-border: oklch(1 0 0 / 0.06);
+  --glow-a: oklch(0.72 0.18 295 / 0.14);
+  --glow-b: oklch(0.82 0.14 210 / 0.1);
+  --glow-c: oklch(0.72 0.22 340 / 0.1);
 }
 
 @theme inline {
@@ -32,22 +44,66 @@
   --color-warn: var(--warn);
   --color-fail: var(--fail);
   --color-info: var(--info);
+  --color-prism-violet: var(--prism-violet);
+  --color-prism-cyan: var(--prism-cyan);
+  --color-prism-magenta: var(--prism-magenta);
+  --radius-card: 1rem;
+  --shadow-card: var(--sh-card);
+  --shadow-glow: var(--sh-glow);
   --font-sans: "Inter", ui-sans-serif, system-ui, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
 }
 
 html,
 body {
-  background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.45;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   color-scheme: dark;
+}
+
+html {
+  background: var(--bg);
+}
+/* transparent: the ambient light (body::before, behind the content) shows through */
+body {
+  background: transparent;
 }
 
 * {
   border-color: var(--line);
+}
+
+/* Ambient prism light behind every page (Prism family). */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60rem 40rem at 12% -10%, var(--glow-a), transparent 60%),
+    radial-gradient(50rem 40rem at 100% 0%, var(--glow-b), transparent 55%),
+    radial-gradient(50rem 50rem at 80% 110%, var(--glow-c), transparent 55%);
+}
+
+@utility prism-gradient {
+  background-image: linear-gradient(135deg, var(--prism-violet), var(--prism-cyan), var(--prism-magenta));
+}
+@utility prism-gradient-text {
+  background-image: linear-gradient(135deg, var(--prism-violet), var(--prism-cyan), var(--prism-magenta));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+@utility glass {
+  background-color: var(--glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--glass-border);
 }
 
 ::selection {
@@ -58,9 +114,9 @@ input,
 textarea,
 select {
   background: var(--bg);
-  border: 1px solid var(--line-strong);
-  border-radius: 3px;
-  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 10px;
   width: 100%;
   color: var(--fg);
   font: inherit;
@@ -69,8 +125,9 @@ select {
 input:focus,
 textarea:focus,
 select:focus {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
+  outline: 2px solid color-mix(in oklch, var(--accent) 45%, transparent);
+  outline-offset: 0;
+  border-color: var(--accent);
 }
 
 input[type="checkbox"],
@@ -98,16 +155,16 @@ details > summary::-webkit-details-marker {
   width: 8px;
 }
 .scroll-thin::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border-radius: 4px;
+  background: var(--line);
+  border-radius: 9999px;
 }
 
 /* Phase 2F: compact controls used by the 3D set editor */
 .btn {
-  @apply inline-flex h-7 items-center justify-center rounded border border-line2 bg-panel px-3 text-xs text-fg hover:bg-panel2 disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex h-7 items-center justify-center rounded-full border border-line bg-panel/60 px-3 text-xs text-fg hover:bg-panel2 disabled:cursor-not-allowed disabled:opacity-50;
 }
 .btn-primary {
-  @apply border-accent bg-accent text-accentfg hover:bg-accent;
+  @apply prism-gradient border-transparent text-white shadow-glow hover:brightness-110;
 }
 
 /* Phase 2G.5: Sequence Board filters (client-local). A filtered-out card's sortable cell is hidden; nothing is stored. */

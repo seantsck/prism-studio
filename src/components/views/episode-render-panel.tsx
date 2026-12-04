@@ -54,7 +54,7 @@ export function RenderPanel({
             aria-label="How far the episode video has got"
           >
             <div
-              className={`h-full transition-[width] duration-700 ${job.state === "failed" ? "bg-fail" : "bg-accent"}`}
+              className={`h-full transition-[width] duration-700 ${job.state === "failed" ? "bg-fail" : "prism-gradient"}`}
               style={{
                 width: `${Math.max(job.state === "waiting" ? 2 : 4, Math.round(job.fraction * 100))}%`,
               }}

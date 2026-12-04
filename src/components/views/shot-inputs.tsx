@@ -53,7 +53,7 @@ export function ShotInputs({ slug, shot, assets }: { slug: string; shot: Shot; a
                 data-role={role}
                 data-asset={assetId}
               >
-                <div className="aspect-[3/4] overflow-hidden rounded-[3px] border border-line2 bg-[#232326]">
+                <div className="aspect-[3/4] overflow-hidden rounded-lg border border-line2 bg-panel2">
                   {a?.type === "image" && assetUrl(a) ? (
                     <ZoomImage
                       src={assetUrl(a)!}

@@ -35,7 +35,7 @@ export function SequenceFilters({
             data-testid={`sequence-filter-${key}`}
             onClick={() => setFilter(key)}
             className={cn(
-              "rounded-[3px] border px-2 py-0.5 text-[11.5px]",
+              "rounded-lg border px-2 py-0.5 text-[11.5px]",
               filter === key ? "border-accent/60 text-accent" : "border-line2 text-muted hover:text-fg",
             )}
           >

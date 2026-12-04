@@ -453,7 +453,7 @@ export function PhotoDropZone({
       />
       <div
         className={cn(
-          "rounded-[3px] border border-dashed transition-colors",
+          "rounded-lg border border-dashed transition-colors",
           roomy ? "px-3 py-5 text-center" : "flex items-start gap-2 px-2.5 py-2",
           dragging && !locked ? "border-accent bg-accent/10" : "border-line2",
         )}
@@ -502,12 +502,12 @@ export function PhotoDropZone({
             {items.map((i) => (
               <li
                 key={i.id}
-                className="flex gap-2 rounded-[3px] border border-line bg-bg p-1.5"
+                className="flex gap-2 rounded-lg border border-line bg-bg p-1.5"
                 data-testid="studio-upload-item"
                 data-state={i.state}
                 data-copy={i.copy ? i.copy.reasons.join(" ") : ""}
               >
-                <div className="h-[50px] w-[40px] shrink-0 overflow-hidden rounded-[2px] bg-[#232326]">
+                <div className="h-[50px] w-[40px] shrink-0 overflow-hidden rounded-md bg-panel2">
                   {i.preview && i.state !== "refused" ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={i.preview} alt="" className="h-full w-full object-cover" />
@@ -557,7 +557,7 @@ export function PhotoDropZone({
                 </div>
                 <button
                   type="button"
-                  className="self-start rounded-[2px] p-0.5 text-muted hover:text-fg disabled:opacity-40"
+                  className="self-start rounded-md p-0.5 text-muted hover:text-fg disabled:opacity-40"
                   onClick={() => remove(i.id)}
                   disabled={busy}
                   aria-label={`Remove ${i.name}`}

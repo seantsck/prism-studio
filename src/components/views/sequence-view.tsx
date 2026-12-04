@@ -94,7 +94,7 @@ function SequenceVisual({
               ? `Shot ${item.shotCode}: no production image`
               : `Shot ${item.shotCode}: ${badge.label} has no stored image`
           }
-          className="flex w-full flex-col items-center justify-center gap-1 bg-[repeating-linear-gradient(135deg,#141417,#141417_10px,#101013_10px,#101013_20px)] text-center"
+          className="flex w-full flex-col items-center justify-center gap-1 bg-[repeating-linear-gradient(135deg,#1b1d29,#1b1d29_10px,#171925_10px,#171925_20px)] text-center"
           style={{ aspectRatio: aspect }}
         >
           <span

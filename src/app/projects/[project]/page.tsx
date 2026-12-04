@@ -55,7 +55,7 @@ export default async function OverviewPage({ params }: { params: Promise<{ proje
           {areas.map((a) => (
             <div
               key={a.id}
-              className="flex flex-col rounded-[3px] border border-line bg-panel p-3"
+              className="flex flex-col rounded-lg border border-line bg-panel p-3"
               data-testid="home-area"
               data-area={a.id}
             >
@@ -67,7 +67,7 @@ export default async function OverviewPage({ params }: { params: Promise<{ proje
                 {a.next ? (
                   <Link
                     href={a.next.href}
-                    className="block rounded-[3px] border border-line2 px-2.5 py-1.5 text-[12px] hover:border-accent"
+                    className="block rounded-lg border border-line2 px-2.5 py-1.5 text-[12px] hover:border-accent"
                     data-testid="home-area-next"
                   >
                     <span className="text-faint">Next: </span>
@@ -84,7 +84,7 @@ export default async function OverviewPage({ params }: { params: Promise<{ proje
         </section>
 
         {next.length > 0 ? (
-          <section className="rounded-[3px] border border-line bg-panel p-3" data-testid="home-next">
+          <section className="rounded-lg border border-line bg-panel p-3" data-testid="home-next">
             <div className="flex items-baseline justify-between">
               <h2 className="text-[13px] font-medium">Next steps</h2>
               <Link href={`/projects/${slug}/checklist`} className="text-[12px] text-accent hover:underline">
@@ -99,7 +99,7 @@ export default async function OverviewPage({ params }: { params: Promise<{ proje
                   <Link
                     href={s.href}
                     className={cn(
-                      "rounded-[3px] px-2 py-0.5 text-[12px]",
+                      "rounded-lg px-2 py-0.5 text-[12px]",
                       i === 0 ? "bg-accent text-accentfg" : "border border-line2 hover:border-muted",
                     )}
                   >

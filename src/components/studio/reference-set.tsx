@@ -137,7 +137,7 @@ export function ReferenceSetPanel({
   };
 
   return (
-    <div className="rounded-[3px] border border-line bg-panel p-3" data-testid="studio-reference-set">
+    <div className="rounded-lg border border-line bg-panel p-3" data-testid="studio-reference-set">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h2 className="text-[13px] font-medium">
           {subject.name}&apos;s reference set{" "}
@@ -169,7 +169,7 @@ export function ReferenceSetPanel({
           >
             <div
               className={cn(
-                "relative flex h-[112px] items-center justify-center overflow-hidden rounded-[3px] border bg-[#232326]",
+                "relative flex h-[112px] items-center justify-center overflow-hidden rounded-lg border bg-panel2",
                 over === v.id
                   ? "border-accent ring-2 ring-accent"
                   : choosing === v.id
@@ -273,7 +273,7 @@ export function ReferenceSetPanel({
                 >
                   <div
                     className={cn(
-                      "relative flex h-[112px] items-center justify-center overflow-hidden rounded-[3px] border bg-[#232326]",
+                      "relative flex h-[112px] items-center justify-center overflow-hidden rounded-lg border bg-panel2",
                       over === key
                         ? "border-accent ring-2 ring-accent"
                         : choosing === key
@@ -345,7 +345,7 @@ export function ReferenceSetPanel({
         </div>
       ) : null}
       {targetLook ? (
-        <div className="mt-2 rounded-[3px] border border-line bg-bg p-2" data-testid="studio-set-picker">
+        <div className="mt-2 rounded-lg border border-line bg-bg p-2" data-testid="studio-set-picker">
           <p className="mb-1.5 text-[11.5px]">
             The picture of <span className="font-medium">{targetLook.name}</span>: click a picture made here.{" "}
             <button type="button" className="text-muted hover:text-fg" onClick={() => setChoosing(null)}>
@@ -362,7 +362,7 @@ export function ReferenceSetPanel({
                     onClick={() => assignLook(targetLook, p)}
                     title={p.label}
                     aria-label={p.label}
-                    className="relative block h-[84px] w-[66px] overflow-hidden rounded-[3px] border border-line2 bg-[#232326] hover:border-accent"
+                    className="relative block h-[84px] w-[66px] overflow-hidden rounded-lg border border-line2 bg-panel2 hover:border-accent"
                     data-testid="studio-set-pick"
                     data-asset={p.assetId}
                   >
@@ -379,7 +379,7 @@ export function ReferenceSetPanel({
           </ul>
         </div>
       ) : target ? (
-        <div className="mt-2 rounded-[3px] border border-line bg-bg p-2" data-testid="studio-set-picker">
+        <div className="mt-2 rounded-lg border border-line bg-bg p-2" data-testid="studio-set-picker">
           <p className="mb-1.5 text-[11.5px]">
             {target.assetId ? "Replace" : "Choose"} the{" "}
             <span className="font-medium">{target.label.toLowerCase()}</span>
@@ -400,7 +400,7 @@ export function ReferenceSetPanel({
                     title={`${p.label} · ${p.originLabel}`}
                     aria-label={`${p.label} (${p.originLabel})`}
                     className={cn(
-                      "relative block h-[84px] w-[66px] overflow-hidden rounded-[3px] border bg-[#232326]",
+                      "relative block h-[84px] w-[66px] overflow-hidden rounded-lg border bg-panel2",
                       p.assetId === target.assetId ? "border-accent" : "border-line2 hover:border-accent",
                     )}
                     data-testid="studio-set-pick"

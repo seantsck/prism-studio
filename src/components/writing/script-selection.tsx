@@ -68,7 +68,7 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   return (
     <button
       type="button"
-      className="inline-flex h-6 items-center rounded-[3px] border border-line2 px-2 text-[12px] text-muted hover:text-fg"
+      className="inline-flex h-6 items-center rounded-lg border border-line2 px-2 text-[12px] text-muted hover:text-fg"
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text);

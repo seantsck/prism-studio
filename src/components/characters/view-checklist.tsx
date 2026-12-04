@@ -368,7 +368,7 @@ export function ViewChecklist({
       {run ? (
         <div
           className={cn(
-            "space-y-1.5 rounded-[3px] border p-2",
+            "space-y-1.5 rounded-lg border p-2",
             runDone ? "border-pass/40 bg-pass/5" : "border-accent/40 bg-accent/5",
           )}
           data-testid="reference-views-run"
@@ -406,7 +406,7 @@ export function ViewChecklist({
               <li
                 key={r.id}
                 className={cn(
-                  "rounded-[3px] border px-1.5 py-0.5",
+                  "rounded-lg border px-1.5 py-0.5",
                   r.status === "finished"
                     ? "border-pass/40 text-pass"
                     : r.status === "failed"
@@ -587,7 +587,7 @@ export function ViewChecklist({
             >
               <div
                 className={cn(
-                  "flex items-center justify-between gap-2 rounded-[3px] border px-2 py-1",
+                  "flex items-center justify-between gap-2 rounded-lg border px-2 py-1",
                   can ? "border-line hover:border-line2" : "border-line",
                   picked && "border-accent/60 bg-accent/5",
                   v.state === "making" && "border-accent/40",
@@ -608,7 +608,7 @@ export function ViewChecklist({
                       <ZoomImage
                         src={v.pictureUrl}
                         alt={`${v.label}${v.state === "in_set" ? " in the set" : ", made"}`}
-                        className="h-10 w-auto max-w-[80px] shrink-0 rounded-[2px] border border-line object-contain"
+                        className="h-10 w-auto max-w-[80px] shrink-0 rounded-md border border-line object-contain"
                         caption={`${v.label}${v.state === "in_set" ? (v.locked ? " · locked in the set" : " · in the set") : " · made"}`}
                         testId="reference-view-picture"
                       >
@@ -642,7 +642,7 @@ export function ViewChecklist({
                           <ZoomImage
                             src={v.newer.url}
                             alt={`New take: ${v.label}`}
-                            className="h-10 w-auto max-w-[80px] rounded-[2px] border border-accent/60 object-contain"
+                            className="h-10 w-auto max-w-[80px] rounded-md border border-accent/60 object-contain"
                             caption={`${v.label} · the new take (use it with the button beside it)`}
                           />
                         ) : null}
@@ -765,7 +765,7 @@ export function ViewChecklist({
                             <ZoomImage
                               src={t.url}
                               alt={`${v.label}, ${t.engine}`}
-                              className="h-16 w-auto max-w-[110px] rounded-[2px] border border-line object-contain hover:border-accent"
+                              className="h-16 w-auto max-w-[110px] rounded-md border border-line object-contain hover:border-accent"
                               caption={`${v.label} · another take (${t.engine})`}
                             >
                               {use}

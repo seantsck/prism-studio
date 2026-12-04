@@ -162,7 +162,7 @@ export default async function ShotSpatialWorkspacePage({
       {header}
       {copiedFrom && copiedParts.length > 0 ? (
         <div
-          className="mx-6 mb-3 rounded-[3px] border border-line2 p-2 text-[12px]"
+          className="mx-6 mb-3 rounded-lg border border-line2 p-2 text-[12px]"
           role="status"
           data-testid="copy-setup-done"
         >
@@ -173,7 +173,7 @@ export default async function ShotSpatialWorkspacePage({
       ) : null}
       {copiedTemplate && copiedParts.length > 0 ? (
         <div
-          className="mx-6 mb-3 rounded-[3px] border border-line2 p-2 text-[12px]"
+          className="mx-6 mb-3 rounded-lg border border-line2 p-2 text-[12px]"
           role="status"
           data-testid="copy-setup-done"
         >

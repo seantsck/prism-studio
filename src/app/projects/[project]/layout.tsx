@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PrismLogo } from "@/components/prism-logo";
 import { notFound } from "next/navigation";
 import { MoreTools, NavLink } from "@/components/nav";
 import { UserMenu } from "@/components/user-menu";
@@ -98,11 +99,11 @@ export default async function ProjectLayout({
 
   return (
     <div className="flex min-h-screen">
-      <aside className="sticky top-0 flex h-screen w-52 shrink-0 flex-col border-r border-line bg-panel">
-        <Link href="/" className="border-b border-line px-4 py-3">
-          <div className="text-[10px] uppercase tracking-[0.2em] text-accent">Prism Studio</div>
+      <aside className="glass sticky top-0 flex h-screen w-56 shrink-0 flex-col border-y-0 border-l-0">
+        <Link href="/" className="px-4 pb-2 pt-4">
+          <PrismLogo />
         </Link>
-        <div className="border-b border-line px-4 py-3">
+        <div className="border-b border-line/60 px-4 pb-3 pt-1">
           <div className="truncate text-[13px] font-medium" title={data.project.title}>
             {data.project.title}
           </div>

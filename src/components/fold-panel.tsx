@@ -32,7 +32,7 @@ export function FoldPanel({
       id={id}
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
-      className={cn("group scroll-mt-4 rounded-[3px] border border-line bg-panel", className)}
+      className={cn("group scroll-mt-4 rounded-lg border border-line bg-panel", className)}
       data-testid={testId}
       data-done={done}
     >

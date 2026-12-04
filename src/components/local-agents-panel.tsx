@@ -231,7 +231,7 @@ function DeviceRow({
         {editing ? (
           <>
             <input
-              className="h-6 rounded-[3px] border border-line2 bg-panel2 px-2 text-[12px]"
+              className="h-6 rounded-lg border border-line2 bg-panel2 px-2 text-[12px]"
               value={label}
               maxLength={64}
               onChange={(e) => setLabel(e.target.value)}

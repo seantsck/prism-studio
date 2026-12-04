@@ -31,7 +31,7 @@ export function EpisodeSwitcher({
             key={e.id}
             href={`${basePath}?ep=${e.slug}`}
             className={cn(
-              "rounded-[3px] border px-2 py-0.5 text-[11.5px]",
+              "rounded-lg border px-2 py-0.5 text-[11.5px]",
               e.id === current.id ? "border-accent/60 text-accent" : "border-line2 text-muted hover:text-fg",
             )}
           >
@@ -125,7 +125,7 @@ export function FramePlaceholder({
   return (
     <div
       className={cn(
-        "relative flex aspect-[2.39/1] items-end overflow-hidden bg-[repeating-linear-gradient(135deg,#141417,#141417_10px,#101013_10px,#101013_20px)] p-2",
+        "relative flex aspect-[2.39/1] items-end overflow-hidden bg-[repeating-linear-gradient(135deg,#1b1d29,#1b1d29_10px,#171925_10px,#171925_20px)] p-2",
         className,
       )}
     >

@@ -115,7 +115,7 @@ export function NewFromReferences({
                 data-testid="canonical-view"
                 data-view={v.view}
               >
-                <div className="h-28 overflow-hidden rounded-[3px] border border-line2 bg-[#1b1b1e]">
+                <div className="h-28 overflow-hidden rounded-lg border border-line2 bg-panel">
                   {v.url ? (
                     <ZoomImage
                       src={v.url}

@@ -398,7 +398,7 @@ export function AllFramesPanel({
     <div
       role="alertdialog"
       aria-label="Confirm"
-      className="flex flex-wrap items-center gap-2 rounded-[3px] border border-accent/60 bg-accent/5 p-2"
+      className="flex flex-wrap items-center gap-2 rounded-lg border border-accent/60 bg-accent/5 p-2"
       data-testid="all-frames-confirm"
     >
       <span className="max-w-[70ch]">{asking.question}</span>
@@ -543,7 +543,7 @@ export function AllFramesPanel({
         </div>
         <div className="h-1.5 overflow-hidden rounded-full bg-line">
           <div
-            className="h-full bg-accent transition-all duration-500"
+            className="h-full prism-gradient transition-all duration-500"
             style={{ width: `${Math.round((100 * madeCount) / all.length)}%` }}
           />
         </div>
@@ -959,7 +959,7 @@ export function AllFramesPanel({
                           testId="all-frames-picture"
                           wrapperClassName="block w-full"
                           className={cn(
-                            "aspect-video w-full rounded-[3px] border object-cover",
+                            "aspect-video w-full rounded-lg border object-cover",
                             s.outdated ? "border-warn" : "border-line group-hover:border-accent/60",
                           )}
                           caption={
@@ -976,7 +976,7 @@ export function AllFramesPanel({
                         >
                           <Link
                             href={s.href}
-                            className="rounded-[3px] border border-line2 px-2 py-1 text-[12px] text-fg hover:bg-panel2"
+                            className="rounded-lg border border-line2 px-2 py-1 text-[12px] text-fg hover:bg-panel2"
                             data-testid="all-frames-open-shot"
                           >
                             Open the shot
@@ -986,7 +986,7 @@ export function AllFramesPanel({
                         <Link
                           href={s.href}
                           className={cn(
-                            "flex aspect-video items-center justify-center rounded-[3px] border border-dashed px-1 text-center text-[10.5px]",
+                            "flex aspect-video items-center justify-center rounded-lg border border-dashed px-1 text-center text-[10.5px]",
                             s.kind === "blocked" || (s.failed && s.kind !== "done")
                               ? "border-warn/60 text-warn"
                               : "border-line2 text-muted",

@@ -97,7 +97,7 @@ export function NewSeries({ premiseMax, cast = [] }: { premiseMax: number; cast?
           </span>
         </div>
       ) : null}
-      <div className="new-series-card rounded-2xl border border-line2 bg-panel/90 shadow-[0_24px_80px_-32px_rgba(214,162,74,0.35)] backdrop-blur transition-colors focus-within:border-accent/60">
+      <div className="new-series-card rounded-2xl border border-line2 bg-panel/90 shadow-[0_24px_80px_-32px_oklch(0.72_0.18_295/0.35)] backdrop-blur transition-colors focus-within:border-accent/60">
         <label htmlFor="new-series-title" className="sr-only">
           Title
         </label>
@@ -200,7 +200,7 @@ export function NewSeries({ premiseMax, cast = [] }: { premiseMax: number; cast?
           )}
           <button
             type="submit"
-            className="ml-auto inline-flex h-9 items-center rounded-full bg-accent px-5 text-[13px] font-semibold text-accentfg transition-[filter] hover:brightness-110 disabled:opacity-40"
+            className="ml-auto inline-flex h-9 items-center rounded-full prism-gradient shadow-glow px-5 text-[13px] font-semibold text-white transition-[filter] hover:brightness-110 disabled:opacity-40"
             disabled={!premise.trim() && !title.trim()}
             data-testid="new-series-create"
           >

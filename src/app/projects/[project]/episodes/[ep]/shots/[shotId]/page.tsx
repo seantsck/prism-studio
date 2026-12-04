@@ -75,7 +75,7 @@ export default async function ShotPrepPage({
       <div className="mx-6 mt-3 flex items-center justify-end gap-2 text-[12px]">
         <Link
           href={`/projects/${slug}/episodes/${episode.slug}/shots/${shotId}/direct`}
-          className="rounded-[3px] border border-line2 px-2 py-0.5 text-accent hover:bg-panel2"
+          className="rounded-lg border border-line2 px-2 py-0.5 text-accent hover:bg-panel2"
           data-testid="direct-with-prism"
         >
           Direct with Prism →

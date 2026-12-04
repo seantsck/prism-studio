@@ -161,7 +161,7 @@ export function RunProgress({
         </span>
       </div>
       <div
-        className="flex h-2.5 w-full overflow-hidden rounded-[2px] bg-panel2"
+        className="flex h-2.5 w-full overflow-hidden rounded-md bg-panel2"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={total}
@@ -169,7 +169,10 @@ export function RunProgress({
         aria-label={`${doing} ${noun}s`}
       >
         <div className="bg-pass transition-[width] duration-500" style={{ width: pct(done) }} />
-        <div className="animate-pulse bg-accent motion-reduce:animate-none" style={{ width: pct(working) }} />
+        <div
+          className="animate-pulse prism-gradient motion-reduce:animate-none"
+          style={{ width: pct(working) }}
+        />
         <div className="bg-accent/35" style={{ width: pct(waiting) }} />
         <div className="bg-fail/70" style={{ width: pct(failed) }} />
       </div>

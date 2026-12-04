@@ -459,7 +459,7 @@ export default async function LocationsPage({
                     </p>
                     <Link
                       href={`/projects/${slug}/locations/${l.id}/3d`}
-                      className="mt-2 inline-flex h-7 items-center rounded border border-accent bg-accent px-3 text-xs text-accentfg"
+                      className="mt-2 inline-flex h-7 items-center rounded border border-transparent prism-gradient shadow-glow px-3 text-xs text-white"
                       data-testid={`open-3d-set-${l.id}`}
                     >
                       Open 3D Set

@@ -59,7 +59,7 @@ export default async function ChecklistPage({
                 href={`/projects/${slug}/checklist?episode=${e.id}`}
                 aria-current={e.id === episode?.id ? "page" : undefined}
                 className={cn(
-                  "rounded-[3px] border px-2 py-1",
+                  "rounded-lg border px-2 py-1",
                   e.id === episode?.id ? "border-accent text-fg" : "border-line2 text-muted hover:text-fg",
                 )}
               >
@@ -73,7 +73,7 @@ export default async function ChecklistPage({
           <p className="text-[13px] text-muted">This project has no Episode yet.</p>
         ) : (
           <>
-            <section className="rounded-[3px] border border-line bg-panel p-4" data-testid="checklist-next">
+            <section className="rounded-lg border border-line bg-panel p-4" data-testid="checklist-next">
               <h2 className="text-[14px] font-medium">
                 Next steps for “{list.episodeTitle}”{" "}
                 <span className="font-normal text-muted">({list.steps.length})</span>
@@ -87,7 +87,7 @@ export default async function ChecklistPage({
                   {list.steps.map((s, i) => (
                     <li
                       key={`${s.title}-${i}`}
-                      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[3px] border border-line bg-bg px-3 py-2"
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-bg px-3 py-2"
                       data-testid="checklist-step"
                       data-area={s.area}
                     >
@@ -100,7 +100,7 @@ export default async function ChecklistPage({
                       <Link
                         href={s.href}
                         className={cn(
-                          "rounded-[3px] px-2.5 py-1 text-[12px] font-medium",
+                          "rounded-lg px-2.5 py-1 text-[12px] font-medium",
                           i === 0
                             ? "bg-accent text-accentfg"
                             : "border border-line2 text-fg hover:border-muted",
@@ -121,7 +121,7 @@ export default async function ChecklistPage({
                 {list.people.map((p) => (
                   <li
                     key={p.characterId}
-                    className="rounded-[3px] border border-line bg-panel p-3 text-[12px]"
+                    className="rounded-lg border border-line bg-panel p-3 text-[12px]"
                     data-testid="checklist-person"
                   >
                     <div className="flex items-baseline justify-between gap-2">
@@ -138,7 +138,7 @@ export default async function ChecklistPage({
                         <li
                           key={v.id}
                           className={cn(
-                            "rounded-[2px] border px-1.5 py-px text-[10.5px]",
+                            "rounded-md border px-1.5 py-px text-[10.5px]",
                             v.filled ? "border-pass/40 text-pass" : "border-line2 text-faint",
                           )}
                         >
@@ -184,7 +184,7 @@ export default async function ChecklistPage({
 
             <section data-testid="checklist-shots">
               <h2 className="mb-2 text-[13px] font-medium">Shots</h2>
-              <ul className="divide-y divide-line rounded-[3px] border border-line bg-panel">
+              <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
                 {list.shots.map((s) => (
                   <li
                     key={s.shotId}

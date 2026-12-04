@@ -152,7 +152,7 @@ export function EpisodeEditView({
         <div className="flex flex-wrap items-center gap-2" data-testid="sequence-actions">
           <a
             href="#edit-player"
-            className="rounded-[3px] border border-accent px-2 py-1 text-[12px] text-accent"
+            className="rounded-lg border border-accent px-2 py-1 text-[12px] text-accent"
             data-testid="play-animatic"
           >
             Play Animatic ↓
