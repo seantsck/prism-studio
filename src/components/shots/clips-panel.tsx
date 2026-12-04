@@ -743,8 +743,8 @@ function FilmProgress({
         {parts.join(" · ")}
         {!finished
           ? typical
-            ? `. A clip usually takes ${roughly(typical)} with this engine; the engine may film them one after another. You can leave this page: what was started keeps going, and what waits its turn is sent while the page is open. Stop filming drops what has not started (never charged) and asks the engine to stop the rest (it may charge for what it has done).`
-            : ". No clip has been filmed with this engine here yet, so there is no time estimate. Keep this page open until every shot has started."
+            ? `. A clip usually takes ${roughly(typical)} with this engine; the engine may film them one after another. You can close this page: the shots waiting their turn are kept by Prism and start on their own. Stop filming drops what has not started (never charged) and asks the engine to stop the rest (it may charge for what it has done).`
+            : ". No clip has been filmed with this engine here yet, so there is no time estimate. You can close this page: the shots waiting their turn are kept by Prism and start on their own."
           : failed || stopped
             ? ". Press Film again to film the failed or stopped ones."
             : ""}
