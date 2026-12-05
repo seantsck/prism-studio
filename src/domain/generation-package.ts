@@ -110,7 +110,17 @@ export interface GenerationPackage {
     };
     episodeTitle: string;
   };
-  style: { visualStyle: string; colorLanguage: string; cinematographyRules: string[]; aspectRatio: string };
+  style: {
+    visualStyle: string;
+    colorLanguage: string;
+    cinematographyRules: string[];
+    aspectRatio: string;
+    /**
+     * Present only for a drawn series (the cast has an art style): the style every picture is drawn in. Absent for a
+     * live-action project, so its packages are exactly what they were before.
+     */
+    drawnStyle?: string;
+  };
   characters: Array<{
     characterId: string;
     name: string;
@@ -447,6 +457,7 @@ export function assembleGenerationPackage(ctx: ShotContext, now: Date = new Date
       colorLanguage: bible.colorLanguage,
       cinematographyRules: bible.cinematographyRules,
       aspectRatio: shot.composition.aspectRatio || bible.aspectRatio,
+      ...(ctx.castArtStyle?.trim() ? { drawnStyle: ctx.castArtStyle.trim() } : {}),
     },
     characters,
     set: location

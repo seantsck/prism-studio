@@ -122,6 +122,37 @@ describe("the Production checklist", () => {
   });
 });
 
+describe("a drawn series", () => {
+  it("asks first to draw a person the cast style does not reach, and says nothing for a live-action cast", () => {
+    const data = seed();
+    const episode = episodeOf(data);
+    const inEpisode = [
+      ...new Set(
+        data.shots
+          .filter((s) => s.episodeId === episode.id)
+          .flatMap((s) => s.characters.map((c) => c.characterId)),
+      ),
+    ];
+    expect(inEpisode.length).toBeGreaterThan(1);
+    const live = productionChecklist(data, episode.id)!;
+    expect(live.steps.some((s) => s.title.includes("series style"))).toBe(false);
+
+    const [undrawnId, ...rest] = inEpisode;
+    for (const c of data.characters) if (rest.includes(c.id)) c.artStyle = "hand-drawn 1990s anime";
+    const undrawn = data.characters.find((c) => c.id === undrawnId)!;
+    const list = productionChecklist(data, episode.id)!;
+    expect(list.steps[0]).toMatchObject({
+      area: "people",
+      title: `Draw ${undrawn.name} in the series style`,
+      href: `/projects/${data.project.slug}/characters/${undrawn.id}`,
+    });
+    expect(list.steps[0]!.detail).toContain("hand-drawn 1990s anime");
+    // the free fix is done in place: draw them in the cast's style
+    expect(list.steps[0]!.drawInStyle).toEqual({ characterId: undrawn.id, style: "hand-drawn 1990s anime" });
+    expect(list.steps.filter((s) => s.title.includes("series style"))).toHaveLength(1);
+  });
+});
+
 describe("Home's four areas", () => {
   it("each says where it stands and the one next thing, in any order", () => {
     const data = seed();
