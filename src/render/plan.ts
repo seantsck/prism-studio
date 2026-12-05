@@ -3,6 +3,14 @@ import type { ManifestMedia, ManifestShotSegment, RenderManifest } from "@/domai
 import type { TitleStyle } from "@/domain/edit/model";
 import { fingerprint } from "@/domain/hash";
 import { AUDIO_SAMPLE_RATE, type RenderProfile } from "./profile";
+import {
+  DUCK_DEPTH,
+  duckRamps,
+  MIX_VERSION,
+  speechStretches,
+  type DuckRamp,
+  type DuckedKind,
+} from "@/domain/edit/mix";
 
 /**
  * Phase 5B-V4 render PLAN: the V3 render manifest → a list of bounded, independently rendered PIECES, in timeline order.
@@ -55,6 +63,11 @@ export interface AudioSource {
    * (relative, so a piece's identity never depends on where it sits in the episode).
    */
   fadeOut?: { endAfterMs: number; fadeMs: number };
+  /**
+   * The mix (docs/render-mix.md): music, backgrounds and effects step down to `depth` while a line plays. Each ramp is
+   * in ms from this fragment's start, worked out from where every line sits on the timeline.
+   */
+  duck?: { depth: number; ramps: DuckRamp[] };
 }
 
 interface PieceBase {
@@ -66,8 +79,13 @@ interface PieceBase {
   startSample: number;
   samples: number;
   audio: AudioSource[];
-  /** deterministic identity of the rendered piece (profile + sources + parameters; never its timeline position) */
+  /**
+   * deterministic identity of the piece's PICTURE (profile + picture sources + parameters; never its timeline position,
+   * never its sound): a change to the sound alone never makes the picture render again
+   */
   cacheKey: string;
+  /** deterministic identity of the piece's SOUND (the audio profile, the mix version, its sounds and length) */
+  soundKey: string;
 }
 
 export interface TitlePiece extends PieceBase {
@@ -250,6 +268,10 @@ export function buildRenderPlan(
     });
   }
   const hasAudio = sounds.length > 0;
+  // speech on the timeline: what the music, backgrounds and effects step down under (docs/render-mix.md)
+  const stretches = speechStretches(
+    sounds.filter((s) => s.kind === "take").map((s) => ({ startMs: s.startMs, endMs: s.endMs })),
+  );
 
   // the pieces' timeline intervals (ms), in order
   type Draft =
@@ -324,6 +346,11 @@ export function buildRenderPlan(
         ...(s.fadeMs && to > s.endMs - s.fadeMs
           ? { fadeOut: { endAfterMs: Math.round((s.endMs - from) * 1000) / 1000, fadeMs: s.fadeMs } }
           : {}),
+        ...((k) => {
+          if (!(k in DUCK_DEPTH)) return {};
+          const ramps = duckRamps(from, to, stretches);
+          return ramps.length ? { duck: { depth: DUCK_DEPTH[k as DuckedKind], ramps } } : {};
+        })(s.kind),
       });
     }
     if (audio.length > MAX_AUDIO_SOURCES_PER_PIECE)
@@ -331,17 +358,23 @@ export function buildRenderPlan(
         "unbounded",
         `A ${(frames / (fps.num / fps.den)).toFixed(2)} s stretch places more than ${MAX_AUDIO_SOURCES_PER_PIECE} sounds at once.`,
       );
-    const base = { index: pieces.length, startFrame, frames, startSample, samples, audio };
     // the sounds of the piece, without the item id (identity is the media and its placement, not the edit item)
     const audioKey = audio.map((a) => ({ ...a, itemId: undefined }));
+    const soundKey = fingerprint({
+      kind: "sound",
+      v: profile.rendererVersion,
+      mix: MIX_VERSION,
+      audio: profile.audio,
+      samples,
+      sounds: audioKey,
+    });
+    const base = { index: pieces.length, startFrame, frames, startSample, samples, audio, soundKey };
     const profileKey = {
       id: profile.id,
       v: profile.rendererVersion,
       fps: profile.fps,
       canvas: profile.canvas,
       video: profile.video,
-      audio: profile.audio,
-      hasAudio,
     };
     if (d.kind === "title") {
       const style = d.seg.layout.style;
@@ -361,7 +394,6 @@ export function buildRenderPlan(
           text: d.seg.text,
           style,
           font: fonts ? fonts[style] : null,
-          audio: audioKey,
         }),
       };
       pieces.push(piece);
@@ -379,7 +411,6 @@ export function buildRenderPlan(
           frames,
           samples,
           picture: { ...pic, itemId: undefined, shotCode: undefined },
-          audio: audioKey,
         }),
       });
     } else {
@@ -397,7 +428,6 @@ export function buildRenderPlan(
           samples,
           from: { ...from, itemId: undefined, shotCode: undefined },
           to: { ...to, itemId: undefined, shotCode: undefined },
-          audio: audioKey,
         }),
       });
     }

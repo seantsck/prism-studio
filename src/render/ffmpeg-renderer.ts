@@ -6,6 +6,7 @@ import type { ResolvedFont } from "./fonts";
 import { BACKGROUND_VOLUME, MUSIC_VOLUME } from "@/domain/edit/music";
 import { SOUND_VOLUME } from "@/domain/edit/playback";
 import type { AudioSource, PictureSource, RenderPiece } from "./plan";
+import { duckExpression, loudnormTarget, parseLoudnormJson } from "@/domain/edit/mix";
 import { AUDIO_SAMPLE_RATE, type RenderProfile } from "./profile";
 
 /**
@@ -290,6 +291,10 @@ export class FfmpegEpisodeRenderer {
                     ? `volume='${v}*min(1,max(0,(${sec(a.fadeOut.endAfterMs)}-t)/${sec(a.fadeOut.fadeMs)}))':eval=frame,`
                     : `volume=${v},`)(a.kind === "music" ? MUSIC_VOLUME : BACKGROUND_VOLUME)
               : "") +
+            // the mix (docs/render-mix.md): under a line the music, backgrounds and effects step down, then come back
+            ((expr) => (expr ? `volume='${expr}':eval=frame,` : ""))(
+              a.duck ? duckExpression(a.duck.ramps, a.duck.depth) : null,
+            ) +
             `adelay=delays=${delay}S:all=1[s${k}]`,
         );
       });
@@ -411,11 +416,15 @@ export class FfmpegEpisodeRenderer {
       "-i",
       "video.ffconcat",
     ];
+    let loudness: string | null = null;
     if (hasAudio) {
       await writeFile(path.join(dir, "audio.ffconcat"), list(pieces.map((x) => x.audio!)), "utf8");
+      loudness = await this.measureLoudness(dir);
       args.push("-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", "audio.ffconcat");
     }
     args.push("-map", "0:v:0", "-c:v", "copy");
+    // the whole episode set to one standard loudness (docs/render-mix.md); silence is left as it is
+    if (loudness) args.push("-af", `${loudness},aresample=${AUDIO_SAMPLE_RATE}`);
     if (hasAudio)
       args.push(
         "-map",
@@ -448,6 +457,42 @@ export class FfmpegEpisodeRenderer {
     const size = (await stat(path.join(dir, out))).size;
     if (size === 0) throw new MediaError("process_failed", "The assembled file is empty.");
     return out;
+  }
+
+  /**
+   * The first loudness pass: measures the joined sound (audio.ffconcat) and returns the second pass's filter, which sets
+   * it to the standard level linearly where it can. null when there is nothing to measure (silence).
+   */
+  private async measureLoudness(dir: string): Promise<string | null> {
+    const { stderr } = await this.run(
+      "ffmpeg",
+      [
+        "-hide_banner",
+        "-nostdin",
+        "-v",
+        "info",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        "concat",
+        "-safe",
+        "1",
+        "-i",
+        "audio.ffconcat",
+        "-af",
+        `${loudnormTarget()}:print_format=json`,
+        "-f",
+        "null",
+        "-",
+      ],
+      dir,
+    );
+    const m = parseLoudnormJson(stderr);
+    if (!m) return null;
+    return (
+      `${loudnormTarget()}:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}` +
+      `:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true`
+    );
   }
 
   async probe(dir: string, file: string): Promise<SegmentProbe> {

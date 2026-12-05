@@ -183,36 +183,45 @@ export class EpisodeRenderWorker {
       let progress: Promise<unknown> = Promise.resolve();
       const runPiece = async (piece: RenderPiece) => {
         const name = `p${String(piece.index).padStart(4, "0")}`;
-        const cached = await this.reuse(render.projectId, piece.cacheKey, plan.hasAudio, dir, name);
-        if (cached) {
+        // the picture and the sound are cached apart: a change to the sound (the mix, an effect, the music) renders
+        // only the sound again, and the picture is reused (docs/render-mix.md)
+        const video = await this.reuseFile(render.projectId, piece.cacheKey, "mp4", dir, `${name}.mp4`);
+        const audio = plan.hasAudio
+          ? await this.reuseFile(render.projectId, piece.soundKey, "wav", dir, `${name}.wav`)
+          : null;
+        if (video && (audio || !plan.hasAudio)) {
           reused++;
-          outs[piece.index] = cached;
+          outs[piece.index] = { video, audio };
         } else {
           await this.deps.beforeRenderPiece?.(piece, render.id);
-          for (const id of usesOf(piece)) await fetchSource(id);
-          const video = await this.renderer.renderPicture(piece, profile, dir, name, local, fonts);
-          const audio = plan.hasAudio ? await this.renderer.renderSound(piece, dir, name, local) : null;
-          const vBytes = await readFile(path.join(dir, video));
-          const aBytes = audio ? await readFile(path.join(dir, audio)) : null;
-          const videoPath = segmentObjectPath(render.projectId, piece.cacheKey, "mp4");
-          const audioPath = aBytes ? segmentObjectPath(render.projectId, piece.cacheKey, "wav") : null;
-          await this.write(videoPath, vBytes, "video/mp4");
-          if (aBytes && audioPath) await this.write(audioPath, aBytes, "audio/wav");
-          await store.putSegment(
-            {
-              projectId: render.projectId,
-              cacheKey: piece.cacheKey,
-              videoPath,
-              videoChecksum: sha256(vBytes),
-              audioPath,
-              audioChecksum: aBytes ? sha256(aBytes) : null,
-              frames: piece.frames,
-              samples: piece.samples,
-            },
-            this.iso(),
-          );
+          const needs = [
+            ...(video ? [] : pictureSourcesOf(piece).map((p) => p.assetId)),
+            ...(plan.hasAudio && !audio ? piece.audio.map((a) => a.assetId) : []),
+          ];
+          for (const id of new Set(needs)) await fetchSource(id);
+          const v =
+            video ??
+            (await this.keep(
+              render.projectId,
+              piece.cacheKey,
+              "mp4",
+              dir,
+              await this.renderer.renderPicture(piece, profile, dir, name, local, fonts),
+              piece,
+            ));
+          const a = !plan.hasAudio
+            ? null
+            : (audio ??
+              (await this.keep(
+                render.projectId,
+                piece.soundKey,
+                "wav",
+                dir,
+                await this.renderer.renderSound(piece, dir, name, local),
+                piece,
+              )));
           rendered++;
-          outs[piece.index] = { video, audio };
+          outs[piece.index] = { video: v, audio: a };
         }
         await pieceDone(piece);
         const done = ++finished;
@@ -497,19 +506,50 @@ export class EpisodeRenderWorker {
     }
   }
 
-  private async reuse(projectId: string, cacheKey: string, hasAudio: boolean, dir: string, name: string) {
+  /**
+   * A cached picture (mp4) or sound (wav) of a piece, written into the temp dir as `file`; null when it is not cached
+   * or does not verify (then its entry is dropped). A cache entry holds ONE file: its `videoPath` (the column's name
+   * predates the split; a sound's entry has a .wav there and no `audioPath`).
+   */
+  private async reuseFile(projectId: string, key: string, ext: "mp4" | "wav", dir: string, file: string) {
     const { store, storage } = this.deps;
-    const entry = await store.getSegment(projectId, cacheKey);
-    if (!entry || (hasAudio && !entry.audioPath)) return null;
-    const v = await storage.get(entry.videoPath);
-    const a = hasAudio && entry.audioPath ? await storage.get(entry.audioPath) : null;
-    if (!v || sha256(v) !== entry.videoChecksum || (hasAudio && (!a || sha256(a) !== entry.audioChecksum))) {
-      await store.dropSegment(projectId, cacheKey);
+    const entry = await store.getSegment(projectId, key);
+    if (!entry || !entry.videoPath.endsWith(`.${ext}`)) return null;
+    const bytes = await storage.get(entry.videoPath);
+    if (!bytes || sha256(bytes) !== entry.videoChecksum) {
+      await store.dropSegment(projectId, key);
       return null;
     }
-    await writeFile(path.join(dir, `${name}.mp4`), v);
-    if (a) await writeFile(path.join(dir, `${name}.wav`), a);
-    return { video: `${name}.mp4`, audio: a ? `${name}.wav` : null };
+    await writeFile(path.join(dir, file), bytes);
+    return file;
+  }
+
+  /** Stores a freshly rendered picture or sound in the cache under its key; returns the file name. */
+  private async keep(
+    projectId: string,
+    key: string,
+    ext: "mp4" | "wav",
+    dir: string,
+    file: string,
+    piece: RenderPiece,
+  ): Promise<string> {
+    const bytes = await readFile(path.join(dir, file));
+    const objectPath = segmentObjectPath(projectId, key, ext);
+    await this.write(objectPath, bytes, ext === "mp4" ? "video/mp4" : "audio/wav");
+    await this.deps.store.putSegment(
+      {
+        projectId,
+        cacheKey: key,
+        videoPath: objectPath,
+        videoChecksum: sha256(bytes),
+        audioPath: null,
+        audioChecksum: null,
+        frames: piece.frames,
+        samples: piece.samples,
+      },
+      this.iso(),
+    );
+    return file;
   }
 }
 

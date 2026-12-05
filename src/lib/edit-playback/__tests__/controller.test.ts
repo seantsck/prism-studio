@@ -11,6 +11,7 @@ import {
   SOUND_VOLUME,
 } from "@/domain/edit/playback";
 import { MUSIC_VOLUME } from "@/domain/edit/music";
+import { DUCK_DEPTH } from "@/domain/edit/mix";
 import { DRIFT_MS, RoughCutController, type MediaPort, type PlaybackSnapshot } from "../controller";
 
 /**
@@ -289,6 +290,20 @@ describe("rough-cut controller (one master clock)", () => {
     expect(port.volume).toBeCloseTo(MUSIC_VOLUME * 0.5, 1);
     advance(600); // past the run: it stops with the scene
     expect(port.disposed).toBe(true);
+  });
+
+  it("the mix: the music steps down while a line plays and comes back after it, as in the render", () => {
+    const withMusic: EpisodeEdit = { ...edit, music: [{ sceneId: "S1", attemptId: "m", assetId: "mus" }] };
+    const scenes: Record<string, string> = { sA: "S1", sB: "S1", sC: "S2", sD: "S2" };
+    const c = make(buildPlaybackPlan(withMusic, { ...media, sceneOf: (id) => scenes[id] ?? null }));
+    c.play();
+    advance(20);
+    const port = audios.find((a) => a.url === "/api/assets/mus")!;
+    expect(port.volume).toBeCloseTo(MUSIC_VOLUME);
+    advance(780); // 0.8 s: the line (0.3–1.3 s) is playing
+    expect(port.volume).toBeCloseTo(MUSIC_VOLUME * DUCK_DEPTH.music, 4);
+    advance(1200); // 2.0 s: past the line and its recovery
+    expect(port.volume).toBeCloseTo(MUSIC_VOLUME, 4);
   });
 
   it("switches deterministically at the trim's end: the video stops, the still holds, no take plays (silence)", () => {
