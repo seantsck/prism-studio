@@ -1,6 +1,7 @@
 import { filmPace } from "@/domain/film-pace";
 import { getRunNotifications } from "./run-notifications";
 import "server-only";
+import { offScreenLines } from "@/domain/animatic";
 import { buildShotContext } from "@/domain/context";
 import { clipLengthFor, spokenLength, type ClipLength } from "@/domain/clip-length";
 import { animationFreshness } from "@/domain/generation/animation";
@@ -135,6 +136,8 @@ export interface EpisodeClipsState {
   paceSeconds: Record<string, number | null>;
   /** shots being filmed or waiting here are in a run the creator will be told about when it's done */
   watched: boolean;
+  /** shots whose lines play while their speaker is not in the shot (the rough cut's warning) */
+  offScreen: Array<{ shotId: string; shotCode: string; speakers: string[] }>;
 }
 
 /** The median of a list of numbers (null for none). */
@@ -274,6 +277,7 @@ export async function episodeClipsState(data: ProjectData, episode: Episode): Pr
       data.project.id,
       active.map((j) => j.attemptId),
     ),
+    offScreen: offScreenLines(data, episode.id),
   };
 }
 

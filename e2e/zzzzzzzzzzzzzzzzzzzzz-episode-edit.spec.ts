@@ -125,7 +125,7 @@ test("lineage, timing and Scene runs are inspectable; the Animatic stays the pla
   await expect(lineage).toContainText(/Take \d+ · /);
   await expect(page.getByTestId("edit-runs").locator("li")).not.toHaveCount(0);
 
-  // the Episode's own Animatic (the project sidebar also has an "Animatic" link)
+  // the Episode's own Rough cut (the project sidebar also has a "Rough cut" link)
   await page.locator(`main a[href="${EP}/animatic"]`).first().click();
   await expect(page).toHaveURL(new RegExp(`${EP}/animatic$`));
   await expect(page.getByRole("link", { name: "Episode Edit" })).toBeVisible();
