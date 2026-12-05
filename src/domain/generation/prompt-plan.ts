@@ -107,6 +107,19 @@ export interface CreatorDirection {
 export const NO_WRITTEN_DIALOGUE_LINE =
   "No speech bubbles, captions, subtitles, sound-effect lettering or any written dialogue in the picture; only lettering that belongs to the set or a costume.";
 
+/**
+ * The series style, said FIRST in every Shot picture. Without it the image engine copies the look of whatever reference
+ * images it gets: a drawn series whose lead's references are photographs comes out half photographic.
+ */
+export const seriesStyleLine = (style: string) => `Visual style: ${style}`;
+export const DRAWN_STYLE_LINE =
+  "Draw every character and the whole set in this one art style: a stylised illustration, not a photograph and not photorealistic, even where a reference image is a photograph. Use the reference images only for who each character is and what they wear.";
+export const DRAWN_ANIMATION_LINE =
+  "Keep the drawn art style of the first frame in every frame: an illustration, never photorealistic or live action.";
+/** A description written before a costume was chosen ("a dark suit") must not fight the Look the Shot assigns. */
+export const LOOK_WINS_LINE =
+  "Where a character's description and their Look differ on clothing or hair, follow the Look.";
+
 export const MAX_CREATOR_DIRECTION = 500;
 export const CREATOR_DIRECTION_GUARD =
   "Keep every Character's identity and wardrobe, the Location and continuity exactly as referenced; the creator direction never changes them.";
@@ -295,6 +308,20 @@ export function buildPromptPlan(
     negative_constraints: clean(pkg.constraints.negative),
     provider_adaptation: clean(adaptation?.provider ?? []),
   };
+
+  // The series style leads a picture's subject; a clip keeps the style its first frame already has.
+  const drawn = pkg.style?.drawnStyle?.trim() ?? "";
+  const look = (pkg.style?.visualStyle ?? "").trim() || drawn;
+  if (!animate && look) {
+    bySection.subject = [seriesStyleLine(look), ...(drawn ? [DRAWN_STYLE_LINE] : []), ...bySection.subject];
+  }
+  if (drawn)
+    bySection.hard_constraints = [
+      ...bySection.hard_constraints,
+      animate ? DRAWN_ANIMATION_LINE : DRAWN_STYLE_LINE,
+    ];
+  if (pkg.characters.some((c) => c.look) || pkg.references?.characterContinuity?.some((l) => l.facts.look))
+    bySection.hard_constraints = [...bySection.hard_constraints, LOOK_WINS_LINE];
 
   if (animate) {
     const pf = pkg.references.productionFrame;

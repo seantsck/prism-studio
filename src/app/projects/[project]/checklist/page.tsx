@@ -5,6 +5,7 @@ import { productionChecklist, type ChecklistArea, type ShotLight } from "@/domai
 import { cn } from "@/lib/utils";
 import { requireProject } from "@/server/repo";
 import { approveCharacter } from "@/server/visual-bible-actions";
+import { setArtStyle } from "@/server/animated-character-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -97,6 +98,16 @@ export default async function ChecklistPage({
                         <span className="block text-[13px]">{s.title}</span>
                         <span className="block text-[11.5px] text-muted">{s.detail}</span>
                       </span>
+                      {s.drawInStyle ? (
+                        <ActionForm action={setArtStyle} className="flex items-center">
+                          <input type="hidden" name="projectSlug" value={slug} />
+                          <input type="hidden" name="characterId" value={s.drawInStyle.characterId} />
+                          <input type="hidden" name="style" value={s.drawInStyle.style} />
+                          <Button type="submit" size="sm" data-testid="checklist-draw-in-style">
+                            Draw in the series style
+                          </Button>
+                        </ActionForm>
+                      ) : null}
                       <Link
                         href={s.href}
                         className={cn(

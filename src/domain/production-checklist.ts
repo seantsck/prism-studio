@@ -4,6 +4,7 @@ import { referenceOrigin } from "./generation/reference-integrity";
 import { locationBibleOf } from "./location-visual-bible";
 import type { Asset, IdentityRef, ProjectData } from "./schemas";
 import { visualRoleOf } from "./visual-bible";
+import { castArtStyle } from "./episode-prep";
 
 /**
  * The Production checklist: for one Episode, what each person, outfit, place and Shot still needs before its frames
@@ -25,6 +26,8 @@ export interface ChecklistStep {
   href: string;
   /** The button's words. */
   action: string;
+  /** A free fix done in place: draw this Character in this art style (new pictures only). */
+  drawInStyle?: { characterId: string; style: string };
 }
 
 export interface ChecklistPerson {
@@ -231,6 +234,20 @@ export function productionChecklist(data: ProjectData, episodeId: string): Produ
 
   // ── the next steps, in the order they have to happen ──
   const steps: ChecklistStep[] = [];
+  // A drawn series: someone the cast style does not reach is drawn from photographs and comes out photo-real.
+  const seriesStyle = castArtStyle(data);
+  for (const p of people) {
+    const c = data.characters.find((x) => x.id === p.characterId);
+    if (seriesStyle && c && !c.artStyle?.trim())
+      steps.push({
+        area: "people",
+        title: `Draw ${p.name} in the series style`,
+        detail: `The rest of the cast is drawn as "${seriesStyle.length > 80 ? `${seriesStyle.slice(0, 79)}…` : seriesStyle}", but ${p.name} has no art style, so their pictures are photographs and they look real next to everyone else. Drawing them in the series style is free; then remake their views on their page (each priced first).`,
+        href: p.characterHref,
+        action: `Open ${p.name}`,
+        drawInStyle: { characterId: p.characterId, style: seriesStyle },
+      });
+  }
   for (const p of people) {
     const hasFront = !!p.views.find((v) => v.id === "front")?.filled;
     if (!hasFront && p.photos === 0)

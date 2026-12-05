@@ -8,6 +8,7 @@ import {
   type ResolvedCharacterAppearance,
 } from "./character-continuity";
 import { computeShotDuration, selectedTake, type ShotDuration } from "./duration";
+import { castArtStyle } from "./episode-prep";
 import {
   resolveShotLocationViews,
   type LocationView,
@@ -102,6 +103,12 @@ export interface ShotContext {
    * reachable through a data-integrity problem; blocks generation). Valid selections live on `characters[]`.
    */
   continuityLockOrphans: ContinuityLockSelectionIssue[];
+  /**
+   * The cast's art style (the most common one, as the creator wrote it, e.g. "hand-drawn 1990s anime"), or null when
+   * the cast is not drawn. A drawn series draws EVERY Shot picture in it, including Characters with no style of their
+   * own and reference images that are photographs. Optional so older hand-built contexts read as "not drawn".
+   */
+  castArtStyle?: string | null;
   assets: Map<string, Asset>;
   duration: ShotDuration;
   /** Script content this shot links to, resolved from shot.scriptSources / audio.dialogueLineIds. */
@@ -200,6 +207,7 @@ export function buildShotContext(data: ProjectData, shotId: string): ShotContext
     selectedLocationView: locationViews.selected,
     locationViewIssue: locationViews.issue,
     continuityLockOrphans: orphanContinuitySelections(data, shot),
+    castArtStyle: castArtStyle(data),
     assets,
     duration: computeShotDuration(shot, lineTakes),
     sourceActions: shot.scriptSources.actionBlockIds
