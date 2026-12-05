@@ -20,7 +20,7 @@ import { createRegistry, providerDisclosure } from "../src/generation/registry";
 import { createOutputSink, SinkConfigError } from "../src/generation/sink";
 import { RunNotifier, sendersFromEnv } from "../src/generation/run-notifier";
 import {
-  PICTURE_CHECK_SECRET_ENV,
+  pictureCheckKey,
   PictureChecker,
   readPictureCheckerConfig,
 } from "../src/generation/picture-checker";
@@ -201,7 +201,7 @@ if (once) {
   const notifier = new RunNotifier(new PostgresRunNotifications(pool, preamble), senders, consoleLogger);
   // picture checks (docs/picture-checks.md): their own OpenAI key (never the Story worker's), off unless switched on
   const checkConfig = readPictureCheckerConfig(process.env);
-  const checkKey = process.env[PICTURE_CHECK_SECRET_ENV]?.trim();
+  const checkKey = pictureCheckKey(process.env);
   console.log(
     `Picture checks:    ${checkConfig.enabled ? (checkKey ? `ON (up to $${checkConfig.maxUsdPerCheck.toFixed(4)} a check)` : "on, but the AI key is MISSING") : "off"}`,
   );

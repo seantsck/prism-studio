@@ -7,7 +7,7 @@ import {
   type OpenAIResponse,
   type OpenAITransport,
 } from "@/continuity/providers/openai/transport";
-import { PictureChecker, readPictureCheckerConfig } from "../picture-checker";
+import { PictureChecker, pictureCheckKey, readPictureCheckerConfig } from "../picture-checker";
 
 const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
 const brief: PictureCheckBrief = {
@@ -191,5 +191,23 @@ describe("the worker's picture checks", () => {
       enabled: true,
       maxUsdPerCheck: 1,
     });
+  });
+});
+
+describe("the picture checks' key", () => {
+  it("uses its own key, else the picture engine's, else none", () => {
+    const own = "sk-test-check-not-real";
+    const image = "sk-test-image-not-real";
+    expect(
+      pictureCheckKey({
+        PRISM_STUDIO_PROVIDER_OPENAI_CHECK_API_KEY: own,
+        PRISM_STUDIO_PROVIDER_OPENAI_IMAGE_API_KEY: image,
+      }),
+    ).toBe(own);
+    expect(pictureCheckKey({ PRISM_STUDIO_PROVIDER_OPENAI_IMAGE_API_KEY: image })).toBe(image);
+    expect(
+      pictureCheckKey({ PRISM_STUDIO_PROVIDER_OPENAI_CHECK_API_KEY: "  ", PRISM_STUDIO_PROVIDER_OPENAI_IMAGE_API_KEY: image }),
+    ).toBe(image);
+    expect(pictureCheckKey({ PRISM_STUDIO_PROVIDER_OPENAI_STORY_API_KEY: "sk-test-story" })).toBeNull();
   });
 });

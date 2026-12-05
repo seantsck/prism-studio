@@ -39,7 +39,7 @@ price.
 | --- | --- |
 | `PRISM_STUDIO_PICTURE_CHECKS=on` | Off by default: every check then fails at once with "Picture checks are switched off on this server." |
 | `PRISM_STUDIO_PICTURE_CHECK_MAX_USD` | Most one check may cost (default 0.02, at most 1). A check estimated above it is refused before anything is sent. |
-| `PRISM_STUDIO_PROVIDER_OPENAI_CHECK_API_KEY` | The checks' own OpenAI key (Sensitive), read only by the generation worker. Not the Story worker's key: the generation worker never reads a Story credential (`phase5b-boundaries` test). The owner may give it the same value. |
+| `PRISM_STUDIO_PROVIDER_OPENAI_CHECK_API_KEY` | The checks' own OpenAI key (Sensitive), read only by the generation worker. Not the Story worker's key: the generation worker never reads a Story credential (`phase5b-boundaries` test). Optional: when unset, the checks use the picture engine's key (`PRISM_STUDIO_PROVIDER_OPENAI_IMAGE_API_KEY`), which the generation worker already holds. |
 
 "Check every new picture on its own" (`picture_check_settings.auto`, per project) asks for checks of new pictures
 when the Shots page is opened after they are made, at most 60 per page read. The creator turns it on having seen the

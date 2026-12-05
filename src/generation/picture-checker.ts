@@ -28,6 +28,13 @@ import type { GenerationLogger } from "./log";
  * worker never reads a Story credential (phase5b-boundaries). The owner may give it the same value.
  */
 export const PICTURE_CHECK_SECRET_ENV = "PRISM_STUDIO_PROVIDER_OPENAI_CHECK_API_KEY";
+/** Without its own key, a check uses the picture engine's OpenAI key, which the generation worker already holds. */
+export const PICTURE_CHECK_FALLBACK_SECRET_ENV = "PRISM_STUDIO_PROVIDER_OPENAI_IMAGE_API_KEY";
+
+/** The key the checks use: their own when set, else the picture engine's; null when neither is set. */
+export function pictureCheckKey(env: Record<string, string | undefined>): string | null {
+  return env[PICTURE_CHECK_SECRET_ENV]?.trim() || env[PICTURE_CHECK_FALLBACK_SECRET_ENV]?.trim() || null;
+}
 
 export interface PictureCheckerConfig {
   /** PRISM_STUDIO_PICTURE_CHECKS=on: off, every check fails at once saying the checks are switched off */
