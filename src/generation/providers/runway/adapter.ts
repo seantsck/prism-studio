@@ -79,6 +79,7 @@ import {
   isClipSound,
   validateClipSound,
 } from "./clip-sound";
+import { ffmpegDialogueTrack, type DialogueTrackBuilder } from "./dialogue-track";
 
 /** Typed against the SDK's own request union: no cast, no hand-written body. */
 type CreateImage = (
@@ -145,6 +146,8 @@ export interface RunwayProviderOptions {
   maxConcurrency?: number;
   /** Tests may inject the deterministic provider-only start-frame transport; production uses FFmpeg. */
   startFrameTransport?: RunwayStartFrameTransport;
+  /** Lip sync (docs/lip-sync.md): lays a shot's takes out on one clip-long track. Tests inject a fake. */
+  dialogueTrack?: DialogueTrackBuilder;
 }
 
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
@@ -164,6 +167,7 @@ export class RunwayProvider implements GenerationProviderAdapter {
   private readonly clientFactory: (apiKey: string) => RunwayClientLike;
   private readonly maxConcurrency: number;
   private readonly startFrameTransport: RunwayStartFrameTransport;
+  private readonly dialogueTrack: DialogueTrackBuilder;
 
   constructor(opts: RunwayProviderOptions = {}) {
     this.env = opts.env ?? process.env;
@@ -171,6 +175,7 @@ export class RunwayProvider implements GenerationProviderAdapter {
       opts.maxConcurrency ??
       Math.min(20, Math.max(1, Number.parseInt(this.env.PRISM_STUDIO_RUNWAY_MAX_CONCURRENCY ?? "", 10) || 1));
     this.startFrameTransport = opts.startFrameTransport ?? ffmpegRunwayStartFrameTransport;
+    this.dialogueTrack = opts.dialogueTrack ?? ffmpegDialogueTrack;
     this.clientFactory =
       opts.clientFactory ??
       ((apiKey) =>
@@ -681,6 +686,35 @@ export class RunwayProvider implements GenerationProviderAdapter {
     return url;
   }
 
+  /**
+   * Lip sync (docs/lip-sync.md): the shot's takes on ONE track as long as the clip, each at the moment it plays, sent
+   * inline. The engine moves the mouths to it; the episode's sound is still the takes themselves.
+   */
+  private async dialogueTrackUri(request: GenerationRequest, ctx: ProviderContext): Promise<string> {
+    const timeline = request.audioTimeline!;
+    const placements = [];
+    for (const p of timeline.placements) {
+      const audio = await ctx.assets.read(p.assetId);
+      if (!audio || !(audio.mime ?? "").toLowerCase().startsWith("audio/"))
+        throw new GenerationProviderError(
+          "invalid_request",
+          "runway_input_unavailable",
+          "A recorded line could not be read from Prism storage.",
+          { retryable: false },
+        );
+      placements.push({ audio, atMs: p.atMs, durationMs: p.durationMs });
+    }
+    const track = await this.dialogueTrack(placements, timeline.durationMs);
+    if (track.bytes.length > RUNWAY_MAX_DATA_URI_BYTES)
+      throw new GenerationProviderError(
+        "invalid_request",
+        "runway_input_too_large",
+        "The shot's lines are too long to send as one track.",
+        { retryable: false },
+      );
+    return `data:${track.mime};base64,${Buffer.from(track.bytes).toString("base64")}`;
+  }
+
   async submit(
     request: GenerationRequest,
     plan: PromptPlan,
@@ -705,7 +739,9 @@ export class RunwayProvider implements GenerationProviderAdapter {
       if (request.startFrameAssetId) uris.first = await this.startFrameUri(model, request, ctx);
       if (request.endFrameAssetId) uris.last = await this.inputUri(request.endFrameAssetId, "image", ctx);
       for (const r of request.references) uris.references.push(await this.inputUri(r.assetId, "image", ctx));
-      for (const a of request.audioAssetIds) uris.audio.push(await this.inputUri(a, "audio", ctx));
+      if (request.audioTimeline?.placements.length)
+        uris.audio.push(await this.dialogueTrackUri(request, ctx));
+      else for (const a of request.audioAssetIds) uris.audio.push(await this.inputUri(a, "audio", ctx));
       const sent = this.videoPrompt(model, request, plan);
       const { endpoint, body } = buildCall(model, request, sent.frozen?.text ?? sent.compiled!.text, uris);
       const created: { id: string } =

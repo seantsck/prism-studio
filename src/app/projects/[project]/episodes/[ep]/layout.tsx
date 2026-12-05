@@ -11,7 +11,7 @@ const TABS = [
   ["breakdown", "Breakdown"],
   ["storyboard", "Storyboard"],
   ["sequence", "Sequence"],
-  ["animatic", "Animatic"],
+  ["animatic", "Rough cut"],
   ["edit", "Edit"],
   ["continuity", "Continuity"],
   ["assets", "Assets"],

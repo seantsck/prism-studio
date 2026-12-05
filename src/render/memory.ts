@@ -194,11 +194,18 @@ export class MemoryRenderService implements EpisodeRenderRepository, RenderWorke
     this.segments.delete(`${projectId}:${cacheKey}`);
   }
 
-  async complete(renderId: string, token: string, asset: Asset, output: RenderOutput, now: string) {
+  async complete(
+    renderId: string,
+    token: string,
+    asset: Asset,
+    output: RenderOutput,
+    now: string,
+    extraAssets: Asset[] = [],
+  ) {
     const r = this.leased(renderId, token);
     if (r.status !== "verifying")
       throw new RenderError("invalid", "A render completes only after verification.");
-    await this.access.insertAsset(r.projectId, asset);
+    for (const a of [asset, ...extraAssets]) await this.access.insertAsset(r.projectId, a);
     Object.assign(r, { status: "completed", output: clone(output), completedAt: now, lease: null });
   }
 

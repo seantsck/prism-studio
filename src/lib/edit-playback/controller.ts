@@ -1,4 +1,5 @@
 import { musicFadeGain } from "@/domain/edit/music";
+import { DUCK_DEPTH, duckGainAt, duckRamps, speechStretches, type DuckRamp } from "@/domain/edit/mix";
 import {
   clampTimeline,
   dissolveMix,
@@ -240,6 +241,18 @@ export class RoughCutController {
     });
   }
 
+  private ramps: DuckRamp[] | null = null;
+  /** Every line's dip on the timeline (absolute ms), worked out once per plan. */
+  private speechRamps(): DuckRamp[] {
+    if (!this.ramps) {
+      const lines = this.plan.placements
+        .filter((p) => !p.sound && !p.music)
+        .map((p) => ({ startMs: p.startMs, endMs: p.endMs }));
+      this.ramps = duckRamps(0, this.plan.totalMs + 60_000, speechStretches(lines));
+    }
+    return this.ramps;
+  }
+
   /** Points every element at where the master clock says it should be. `force` re-seeks unconditionally. */
   private sync(force: boolean) {
     const item = itemAt(this.plan, this.t);
@@ -275,9 +288,17 @@ export class RoughCutController {
         this.audio.set(p.key, entry);
       } else if (force || Math.abs(entry.port.currentTimeMs() - expected) > DRIFT_MS)
         entry.port.seekMs(expected);
-      // music fades out at the end of its run (docs/music.md)
-      if (p.fadeMs && p.volume !== undefined)
-        entry.port.setVolume?.(p.volume * musicFadeGain({ endMs: p.endMs, fadeMs: p.fadeMs }, this.t));
+      // music fades out at the end of its run (docs/music.md), and the music, backgrounds and effects step down while
+      // a line plays, as in the render (docs/render-mix.md)
+      if (p.volume !== undefined && (p.fadeMs || p.music || p.sound)) {
+        const fade = p.fadeMs ? musicFadeGain({ endMs: p.endMs, fadeMs: p.fadeMs }, this.t) : 1;
+        const depth = p.music
+          ? DUCK_DEPTH.music
+          : p.key.startsWith("background:")
+            ? DUCK_DEPTH.background
+            : DUCK_DEPTH.sound;
+        entry.port.setVolume?.(p.volume * fade * duckGainAt(this.speechRamps(), depth, this.t));
+      }
       if (this.playing && !entry.started) {
         entry.started = true;
         const key = p.key;

@@ -33,6 +33,10 @@ export interface RenderRowVM {
     assetId: string;
     url: string;
     downloadUrl: string;
+    /** the smaller download copies (none on a video made before they existed) */
+    copies: Array<{ id: string; label: string; size: string; resolution: string; downloadUrl: string }>;
+    /** bytes of the full file (whether smaller copies would help) */
+    byteSize: number;
     filename: string;
     duration: string;
     durationMs: number;
@@ -185,6 +189,14 @@ export function renderPanelOf(
             assetId: o.assetId,
             url: `/api/assets/${o.assetId}`,
             downloadUrl: `/api/assets/${o.assetId}?download=1`,
+            copies: (o.copies ?? []).map((c) => ({
+              id: c.id,
+              label: c.label,
+              size: mb(c.byteSize),
+              resolution: `${c.height}p`,
+              downloadUrl: `/api/assets/${c.assetId}?download=1`,
+            })),
+            byteSize: o.byteSize,
             filename: o.filename,
             duration: formatDuration(o.durationMs),
             durationMs: o.durationMs,

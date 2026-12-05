@@ -150,6 +150,7 @@ export function ClipsPanel({
   typicalSeconds,
   paceSeconds,
   watched,
+  offScreen = [],
 }: { slug: string; episodeId: string; episodeSlug: string } & EpisodeClipsState) {
   const router = useRouter();
   const [model, setModel] = useState(suggested);
@@ -486,11 +487,21 @@ export function ClipsPanel({
       {approveCount ? (
         <div className="max-w-[80ch] space-y-1.5 border border-line p-2" data-testid="clips-approve-box">
           <p>
-            <span className="font-medium">1. Approve the shots for filming (free).</span>{" "}
+            <span className="font-medium">
+              1. Watch the rough cut, then approve the shots for filming (free).
+            </span>{" "}
             <span className="text-muted">
-              A clip is a shot&apos;s finished take, so Prism asks you to sign off first: approving says each
-              shot&apos;s picture, who is in it and its lines are right. You can still change a shot
-              afterwards.
+              The{" "}
+              <Link
+                className="text-accent hover:underline"
+                href={`/projects/${slug}/animatic?ep=${episodeSlug}`}
+                data-testid="clips-rough-cut"
+              >
+                rough cut
+              </Link>{" "}
+              plays each shot&apos;s picture with its recorded lines at the length it will be filmed: the
+              pacing of the finished episode, before any clip is paid for. Approving says each shot&apos;s
+              picture, who is in it and its lines are right. You can still change a shot afterwards.
             </span>
           </p>
           <Button
@@ -503,6 +514,22 @@ export function ClipsPanel({
             Approve {plural(approveCount, "shot")}
           </Button>
         </div>
+      ) : null}
+
+      {offScreen.length ? (
+        <p className="max-w-[80ch] text-warn" data-testid="clips-offscreen">
+          In {plural(offScreen.length, "shot")} someone speaks who is not in the shot:{" "}
+          {offScreen
+            .slice(0, 12)
+            .map((o) => `${o.shotCode} (${o.speakers.join(", ")})`)
+            .join(", ")}
+          {offScreen.length > 12 ? "…" : ""}. Their voice plays over a picture without them: put them in the
+          shot, or move the line. See the{" "}
+          <Link className="text-accent hover:underline" href={`/projects/${slug}/animatic?ep=${episodeSlug}`}>
+            rough cut
+          </Link>
+          .
+        </p>
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">

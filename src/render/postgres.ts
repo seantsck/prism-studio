@@ -332,20 +332,31 @@ export class PostgresRenderWorkerStore implements RenderWorkerStore {
     );
   }
 
-  async complete(renderId: string, token: string, asset: Asset, output: RenderOutput, now: string) {
+  async complete(
+    renderId: string,
+    token: string,
+    asset: Asset,
+    output: RenderOutput,
+    now: string,
+    extraAssets: Asset[] = [],
+  ) {
     await this.q(async (c) => {
-      const row = flatToRow(asset, COLLECTIONS.assets);
-      const cols = Object.keys(row);
-      await c.query(
-        `insert into assets (${cols.join(", ")}) values (${cols.map((_, i) => `$${i + 1}`).join(", ")})
-         on conflict (id) do nothing`,
-        cols.map((k) => {
-          const v = row[k];
-          return v !== null && typeof v === "object" && !(v instanceof Date) && !Array.isArray(v)
-            ? JSON.stringify(v)
-            : v;
-        }),
-      );
+      // the render's Asset and its download copies', in one transaction with the completion (the insert policy allows
+      // episode_render videos only while the render is still verifying)
+      for (const a of [asset, ...extraAssets]) {
+        const row = flatToRow(a, COLLECTIONS.assets);
+        const cols = Object.keys(row);
+        await c.query(
+          `insert into assets (${cols.join(", ")}) values (${cols.map((_, i) => `$${i + 1}`).join(", ")})
+           on conflict (id) do nothing`,
+          cols.map((k) => {
+            const v = row[k];
+            return v !== null && typeof v === "object" && !(v instanceof Date) && !Array.isArray(v)
+              ? JSON.stringify(v)
+              : v;
+          }),
+        );
+      }
       await this.leased(
         c,
         renderId,
