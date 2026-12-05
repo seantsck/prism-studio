@@ -7,6 +7,7 @@ import { userPrice } from "@/domain/pricing/user-price";
 import type { ProjectData } from "@/domain/schemas";
 import { clipOfShot, SOUND_DESCRIPTION_MAX, soundDescriptionFor, soundLengthFor } from "@/domain/sound";
 import { prepareSound, type SoundWork } from "@/generation/sound-submission";
+import { RUNWAY_CLIP_SOUND } from "@/generation/providers/runway/clip-sound";
 import { runAction, UserFacingError, type ActionResult } from "./action-result";
 import { requireUser } from "./auth";
 import { currentSound, episodeSoundShots, soundsByShot } from "./episode-sounds";
@@ -69,6 +70,8 @@ async function planOf(form: FormData, data: ProjectData) {
   // `again`: the shots named are made again even when they have a sound that fits (Redo)
   const again = str(form, "again") === "1";
   const texts = textsOf(form);
+  // "clip": made from each Shot's clip (Runway video-to-audio, docs/clip-sound.md); else from the words (ElevenLabs)
+  const fromClip = str(form, "engine") === "clip";
   let by: Awaited<ReturnType<typeof soundsByShot>>;
   try {
     by = await soundsByShot(data.project.id);
@@ -86,7 +89,8 @@ async function planOf(form: FormData, data: ProjectData) {
     if (asked.size && !asked.has(shot.id)) continue;
     const views = by.get(shot.id) ?? [];
     if (views.some((v) => v.attempt.status === "queued" || v.attempt.status === "running")) continue;
-    const length = soundLengthFor(clipOfShot(data, shot.id)?.durationMs ?? null);
+    const clip = clipOfShot(data, shot.id);
+    const length = soundLengthFor(clip?.durationMs ?? null);
     if (!length) {
       notFilmed++;
       continue;
@@ -95,9 +99,21 @@ async function planOf(form: FormData, data: ProjectData) {
     const made = current
       ? ((current.view.attempt.request?.durationMs as number | null | undefined) ?? null)
       : null;
-    if (!again && made != null && Math.abs(made - length.ms) <= 100) continue;
+    // a sound that fits is kept, unless it was made the other way (words vs the clip) than asked for now
+    const madeFromClip = current?.view.attempt.model === RUNWAY_CLIP_SOUND;
+    if (!again && made != null && Math.abs(made - length.ms) <= 100 && madeFromClip === fromClip) continue;
     const text = texts[shot.id] || (views[0]?.attempt.prompt ?? "").trim() || soundDescriptionFor(data, shot);
-    const work: SoundWork = { shotId: shot.id, text, durationMs: length.ms };
+    const clipAsset = clip ? data.attempts.find((a) => a.id === clip.attemptId)?.outputAssetId : null;
+    if (fromClip && !clipAsset) {
+      skipped.push({ id: shot.id, why: "its clip's file is missing" });
+      continue;
+    }
+    const work: SoundWork = {
+      shotId: shot.id,
+      text,
+      durationMs: length.ms,
+      ...(fromClip && clipAsset ? { fromClip: { assetId: clipAsset } } : {}),
+    };
     const priced = prepareSound({ data, work, registry, userId: null, idempotencyKey: "price-only", config });
     if (!priced.ok) skipped.push({ id: shot.id, why: priced.reasons[0] ?? "it cannot be made" });
     else todo.push({ id: shot.id, work, usd: priced.estimate.amount ?? 0 });

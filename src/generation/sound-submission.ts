@@ -7,6 +7,8 @@ import type { ProjectData } from "@/domain/schemas";
 import type { GenerationConfig } from "./config";
 import { ELEVENLABS_MODEL_ID, ELEVENLABS_PROVIDER_ID } from "./providers/elevenlabs/config";
 import type { ModelRegistry } from "./registry";
+import { CLIP_SOUND_OPTION, RUNWAY_CLIP_SOUND } from "./providers/runway/clip-sound";
+import { RUNWAY_PROVIDER_ID } from "./providers/runway/config";
 
 /**
  * SOUND on the EXISTING queue (docs/sound.md): an audio attempt whose subject is ONE Shot's sound (its ambience and
@@ -19,7 +21,19 @@ export interface SoundWork {
   text: string;
   /** exactly as long as the shot's clip */
   durationMs: number;
+  /**
+   * Sound from the clip (docs/clip-sound.md): the Shot's clip (its video asset) is sent and the engine makes effects
+   * timed to it; `text` then only guides the kind of sound. Absent: made from the words (ElevenLabs).
+   */
+  fromClip?: { assetId: string };
 }
+
+/** Which engine makes a Shot's sound: from its clip (Runway video-to-audio) or from words (ElevenLabs). */
+export type SoundEngine = "clip" | "words";
+const engineOf = (e: SoundEngine) =>
+  e === "clip"
+    ? { provider: RUNWAY_PROVIDER_ID, modelId: RUNWAY_CLIP_SOUND, name: "Runway" }
+    : { provider: ELEVENLABS_PROVIDER_ID, modelId: ELEVENLABS_MODEL_ID, name: "ElevenLabs" };
 
 export interface PrepareSoundArgs {
   data: ProjectData;
@@ -36,17 +50,21 @@ export type PreparedSound =
   | { ok: false; reasons: string[] };
 
 /** Whether sound can be made on this server right now, and if not, why (a sentence for the creator). */
-export function soundAvailability(registry: ModelRegistry): { ok: true } | { ok: false; reason: string } {
-  const model = registry.model(ELEVENLABS_PROVIDER_ID, ELEVENLABS_MODEL_ID);
+export function soundAvailability(
+  registry: ModelRegistry,
+  engine: SoundEngine = "words",
+): { ok: true } | { ok: false; reason: string } {
+  const e = engineOf(engine);
+  const model = registry.model(e.provider, e.modelId);
   if (!model) return { ok: false, reason: "Sound is not available on this server." };
   const a = registry.availabilityOf(model);
   if (a.available) return { ok: true };
   return {
     ok: false,
     reason: !a.enabled
-      ? "Sound is not switched on for this site yet (ElevenLabs is not enabled)."
+      ? `Sound is not switched on for this site yet (${e.name} is not enabled).`
       : !a.configured
-        ? "Sound is not set up on this server yet (the ElevenLabs key is missing)."
+        ? `Sound is not set up on this server yet (the ${e.name} key is missing).`
         : !a.paidGenerationEnabled
           ? "Paid generation is switched off on this server."
           : "Sound is not available right now.",
@@ -55,10 +73,12 @@ export function soundAvailability(registry: ModelRegistry): { ok: true } | { ok:
 
 export function prepareSound(args: PrepareSoundArgs): PreparedSound {
   const { data, work, registry } = args;
-  const model = registry.model(ELEVENLABS_PROVIDER_ID, ELEVENLABS_MODEL_ID);
-  const adapter = registry.adapter(ELEVENLABS_PROVIDER_ID);
+  const engine: SoundEngine = work.fromClip ? "clip" : "words";
+  const e = engineOf(engine);
+  const model = registry.model(e.provider, e.modelId);
+  const adapter = registry.adapter(e.provider);
   if (!model || !adapter) return { ok: false, reasons: ["Sound is not available on this server."] };
-  const can = soundAvailability(registry);
+  const can = soundAvailability(registry, engine);
   if (!can.ok) return { ok: false, reasons: [can.reason] };
   const shot = data.shots.find((s) => s.id === work.shotId);
   if (!shot) return { ok: false, reasons: ["That shot no longer exists."] };
@@ -80,7 +100,7 @@ export function prepareSound(args: PrepareSoundArgs): PreparedSound {
     startFrameAssetId: null,
     endFrameAssetId: null,
     audioAssetIds: [],
-    providerOptions: {},
+    providerOptions: work.fromClip ? { [CLIP_SOUND_OPTION]: work.fromClip.assetId } : {},
     idempotencyKey: args.idempotencyKey,
   });
   const valid = adapter.validateRequest(request, model);
@@ -97,6 +117,7 @@ export function prepareSound(args: PrepareSoundArgs): PreparedSound {
     shotCode: shot.shotCode,
     text,
     durationMs: request.durationMs,
+    ...(work.fromClip ? { fromClipAssetId: work.fromClip.assetId } : {}),
   };
   const plan: PromptPlan = {
     version: 1,
@@ -121,8 +142,13 @@ export function prepareSound(args: PrepareSoundArgs): PreparedSound {
         negativePrompt: "",
         packageSnapshot: snapshot,
         packageFingerprint: fingerprint(snapshot),
-        modelSettings: { purpose: "shot_sound", intent: "shot_sound", providerOptions: {} },
-        inputAssetIds: [],
+        modelSettings: {
+          purpose: "shot_sound",
+          intent: "shot_sound",
+          providerOptions: request.providerOptions,
+        },
+        // the clip is an input: the worker may read it (and only it) to send it
+        inputAssetIds: work.fromClip ? [work.fromClip.assetId] : [],
         outputAssetId: null,
         costUsd: null,
         durationMs: null,

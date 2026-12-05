@@ -71,6 +71,14 @@ import {
   type FrozenRunwayStartFrameTransport,
   type RunwayStartFrameTransport,
 } from "./start-frame-transport";
+import {
+  clipAssetOf,
+  clipSoundBody,
+  clipSoundModel,
+  estimateClipSound,
+  isClipSound,
+  validateClipSound,
+} from "./clip-sound";
 import { ffmpegDialogueTrack, type DialogueTrackBuilder } from "./dialogue-track";
 
 /** Typed against the SDK's own request union: no cast, no hand-written body. */
@@ -103,6 +111,14 @@ export interface RunwayClientLike {
   imageToVideo: { create: Create };
   /** Still images (SDK 4.22.0): Production Frame candidates. */
   textToImage: { create: CreateImage };
+  /**
+   * The SDK's generic request (docs/clip-sound.md): video-to-audio (`POST /v1/video_to_audio`) is newer than the
+   * pinned SDK's typed resources, so it is called through this. Absent on test fakes that never make sound.
+   */
+  post?: (
+    path: string,
+    opts: { body: Record<string, unknown>; signal?: AbortSignal | null },
+  ) => PromiseLike<unknown>;
   tasks: {
     retrieve(id: string, opts?: { signal?: AbortSignal | null }): PromiseLike<RunwayTask>;
     delete(id: string, opts?: { signal?: AbortSignal | null }): PromiseLike<unknown>;
@@ -186,7 +202,7 @@ export class RunwayProvider implements GenerationProviderAdapter {
   }
 
   listModels(): GenerationModel[] {
-    return runwayModels(this.maxConcurrency);
+    return [...runwayModels(this.maxConcurrency), clipSoundModel(this.maxConcurrency)];
   }
 
   allowedOutputHosts(): string[] {
@@ -339,6 +355,13 @@ export class RunwayProvider implements GenerationProviderAdapter {
   }
 
   compileRequest(request: GenerationRequest, plan: PromptPlan): CompiledRequestSummary {
+    if (isClipSound(request.modelId))
+      return {
+        endpoint: "POST /v1/video_to_audio",
+        fields: { model: request.modelId, duration: (request.durationMs ?? 0) / 1000 },
+        attachments: [{ role: "clip", assetId: clipAssetOf(request) ?? "" }],
+        notes: ["The shot's clip is sent to Runway; it returns the clip's sound effects."],
+      };
     const model = this.cat(request.modelId);
     if (!model) {
       return {
@@ -497,6 +520,10 @@ export class RunwayProvider implements GenerationProviderAdapter {
   }
 
   validateRequest(request: GenerationRequest, model: GenerationModel) {
+    if (isClipSound(model.modelId)) {
+      const errors = validateClipSound(request);
+      return { ok: errors.length === 0, errors };
+    }
     const cat = this.cat(model.modelId);
     if (!cat) return { ok: false, errors: [`Unsupported Runway model ${model.modelId}.`] };
     const errors = isImageCatalogModel(cat)
@@ -522,6 +549,7 @@ export class RunwayProvider implements GenerationProviderAdapter {
   }
 
   estimateCost(request: GenerationRequest, model: GenerationModel): CostEstimate {
+    if (isClipSound(model.modelId)) return estimateClipSound(request);
     const cat = this.cat(model.modelId);
     if (cat && isImageCatalogModel(cat)) {
       const r = estimateImageCredits(cat, this.imagePricingInputs(cat, request));
@@ -692,6 +720,7 @@ export class RunwayProvider implements GenerationProviderAdapter {
     plan: PromptPlan,
     ctx: ProviderContext,
   ): Promise<GenerationSubmission> {
+    if (isClipSound(request.modelId)) return this.submitClipSound(request, ctx);
     const model = this.cat(request.modelId);
     const errors = model
       ? isImageCatalogModel(model)
@@ -732,6 +761,68 @@ export class RunwayProvider implements GenerationProviderAdapter {
     } catch (err) {
       throw mapRunwayError(err);
     }
+  }
+
+  /** Sound from the clip (docs/clip-sound.md): ONE video_to_audio task with the Shot's clip. */
+  private async submitClipSound(
+    request: GenerationRequest,
+    ctx: ProviderContext,
+  ): Promise<GenerationSubmission> {
+    const errors = validateClipSound(request);
+    if (errors.length)
+      throw new GenerationProviderError("invalid_request", "runway_invalid_request", errors[0]!, {
+        retryable: false,
+      });
+    const client = this.client();
+    if (!client.post)
+      throw new GenerationProviderError(
+        "permanent",
+        "runway_no_video_to_audio",
+        "This Runway client cannot make sound from a clip.",
+        { retryable: false },
+      );
+    try {
+      const id = clipAssetOf(request)!;
+      // a clip is bigger than an inline upload: Runway fetches it from a short-lived private link
+      const url = await ctx.assets.signedUrl?.(id, RUNWAY_INPUT_URL_TTL_SECONDS);
+      const videoUri = url ?? (await this.inlineVideo(id, ctx));
+      const created = (await client.post("/v1/video_to_audio", {
+        body: clipSoundBody(request, videoUri),
+        signal: ctx.signal,
+      })) as { id?: string } | null;
+      if (!created?.id)
+        throw new GenerationProviderError("permanent", "runway_no_task_id", "Runway returned no task id.");
+      return {
+        providerJobId: created.id,
+        providerRequestId: null,
+        state: "queued",
+        providerStatus: "PENDING",
+        acceptedAt: ctx.now().toISOString(),
+      };
+    } catch (err) {
+      if (err instanceof GenerationProviderError) throw err;
+      throw mapRunwayError(err);
+    }
+  }
+
+  /** A small clip sent inline when the storage cannot sign a link (local disk). */
+  private async inlineVideo(assetId: string, ctx: ProviderContext): Promise<string> {
+    const asset = await ctx.assets.read(assetId);
+    if (!asset || !(asset.mime ?? "").startsWith("video/"))
+      throw new GenerationProviderError(
+        "invalid_request",
+        "runway_input_unavailable",
+        "The clip could not be read from Prism storage.",
+        { retryable: false },
+      );
+    if (asset.bytes.length > RUNWAY_MAX_DATA_URI_BYTES)
+      throw new GenerationProviderError(
+        "invalid_request",
+        "runway_input_too_large",
+        "The clip is too large to embed and this storage cannot issue a short-lived link.",
+        { retryable: false },
+      );
+    return `data:${asset.mime};base64,${Buffer.from(asset.bytes).toString("base64")}`;
   }
 
   /** Production Frame candidates: ONE text_to_image task that returns ONE image. */
@@ -798,6 +889,60 @@ export class RunwayProvider implements GenerationProviderAdapter {
           "Runway returned an unknown task state.",
         );
     }
+  }
+
+  /** The sound of a succeeded video_to_audio task (docs/clip-sound.md), with safe provenance only. */
+  private soundResult(
+    ref: ProviderJobRef,
+    request: GenerationRequest,
+    url: string,
+    credits: number | null,
+    ctx: ProviderContext,
+  ): GenerationResult {
+    return {
+      outputs: [
+        {
+          role: "primary",
+          position: 0,
+          kind: "audio",
+          filename: `runway-${ref.providerJobId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40)}.wav`,
+          // asked for as wav; the real type is sniffed on ingest
+          mime: null,
+          source: { type: "url", url },
+          reported: { width: null, height: null, durationMs: request.durationMs, fps: null },
+        },
+      ],
+      provenance: {
+        provider: RUNWAY_PROVIDER_ID,
+        model: request.modelId,
+        providerJobId: ref.providerJobId,
+        providerRequestId: null,
+        providerModelVersion: null,
+        seed: request.seed,
+        startedAt: null,
+        completedAt: ctx.now().toISOString(),
+        actualDurationMs: null, // measured from the downloaded file by ingestion, not claimed
+        actualResolution: null,
+        actualFps: null,
+        finishReason: "SUCCEEDED",
+        usedInputs: ["clip"],
+        settings: {
+          model: request.modelId,
+          durationSeconds: (request.durationMs ?? 0) / 1000,
+          outputFormat: "wav",
+        },
+        metadata: { runwayApiVersion: RUNWAY_API_VERSION, credits, pricingVersion: RUNWAY_PRICING_VERSION },
+      },
+      cost:
+        credits == null
+          ? { amount: null, currency: RUNWAY_PRICING.currency, basis: "Runway reported no cost", units: null }
+          : {
+              amount: round4(credits * RUNWAY_PRICING.usdPerCredit),
+              currency: RUNWAY_PRICING.currency,
+              basis: `Runway reported ${credits} credits × $${RUNWAY_PRICING.usdPerCredit}/credit`,
+              units: credits,
+            },
+    };
   }
 
   /** The single still image of a succeeded text_to_image task, with safe provenance only. */
@@ -932,6 +1077,7 @@ export class RunwayProvider implements GenerationProviderAdapter {
       );
     }
     const credits = typeof task.cost?.credits === "number" ? task.cost.credits : null;
+    if (isClipSound(request.modelId)) return this.soundResult(ref, request, url, credits, ctx);
     const cat = this.cat(request.modelId);
     if (cat && isImageCatalogModel(cat)) return this.imageResult(ref, request, cat, task, url, credits, ctx);
     const ratioInfo = cat ? ratioFor(cat, request) : null;

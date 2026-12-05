@@ -25,6 +25,31 @@ const plan: PromptPlan = {
 };
 
 const base = (model: GenerationModel): GenerationRequest => {
+  // a sound-from-the-clip model's own request: one Shot's sound, from its clip (docs/clip-sound.md)
+  if (
+    !model.capabilities.video &&
+    model.capabilities.audio?.soundGeneration &&
+    model.capabilities.references.referenceVideo
+  )
+    return {
+      schemaVersion: 1,
+      modality: "voice",
+      purpose: "shot_sound",
+      provider: model.provider,
+      modelId: model.modelId,
+      prompt: { positive: "Sneakers squeak, the ball bounces", negative: "" },
+      durationMs: 5000,
+      resolution: null,
+      aspectRatio: null,
+      fps: null,
+      seed: null,
+      references: [],
+      startFrameAssetId: null,
+      endFrameAssetId: null,
+      audioAssetIds: [],
+      providerOptions: { prismClipAssetId: "11111111-1111-4111-8111-111111111111" },
+      idempotencyKey: "contract-test-key-0001",
+    };
   const video = model.capabilities.modalities.find((m) => m.endsWith("video"));
   const modality = video ?? model.capabilities.modalities[0]!;
   const v = model.capabilities.video;
@@ -89,7 +114,8 @@ describe.each(adapters)("provider contract: $name", ({ make }) => {
 
   it("validates its own supported request and rejects a modality it cannot do", () => {
     for (const m of adapter.listModels()) {
-      expect(adapter.validateRequest(base(m), m).ok).toBe(true);
+      const v = adapter.validateRequest(base(m), m);
+      expect(v.ok, `${m.modelId}: ${v.errors.join("; ")}`).toBe(true);
       const bad = adapter.validateRequest({ ...base(m), modality: "upscale" }, m);
       expect(bad.ok).toBe(false);
       expect(bad.errors.length).toBeGreaterThan(0);
