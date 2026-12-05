@@ -206,6 +206,52 @@ describe("5B-V4 render plan", () => {
     expect(buildRenderManifest(data(), ojou()).audio).not.toHaveProperty("music");
   });
 
+  it("the mix: music under the line steps down from just before it to just after it; the line itself is untouched", () => {
+    const e = ojou();
+    e.music = [{ sceneId: "sc", attemptId: "m", assetId: "tone" }];
+    const d = data();
+    (d.shots as unknown as Array<{ id: string; sceneId?: string }>).forEach((s) => (s.sceneId = "sc"));
+    const plan = buildRenderPlan(
+      buildRenderManifest(d, e),
+      deliveryProfile(buildRenderManifest(d, e).target),
+      fonts,
+    );
+    const music = plan.pieces.flatMap((p) => p.audio.filter((a) => a.kind === "music"));
+    // the line: 3A starts at 4000 (after the 4 s opening title), the take at +800 for 2800 ms
+    const ducked = music.filter((a) => a.duck);
+    expect(ducked.length).toBeGreaterThan(0);
+    expect(ducked.every((a) => a.duck!.depth === 0.3)).toBe(true);
+    expect(plan.pieces.flatMap((p) => p.audio).filter((a) => a.kind === "take" && a.duck)).toHaveLength(0);
+    // in absolute time, the dip is the same whichever piece carries it
+    const absolute = plan.pieces.flatMap((p) =>
+      p.audio
+        .filter((a) => a.kind === "music" && a.duck)
+        .flatMap((a) =>
+          a.duck!.ramps.map((r) => r.map((x) => Math.round((p.startFrame / 24) * 1000 + a.offsetMs + x))),
+        ),
+    );
+    for (const r of absolute) expect(r).toEqual([4600, 4800, 7600, 8200]);
+  });
+
+  it("the picture and the sound are cached apart: changing only the sound keeps every picture's key", () => {
+    const e = ojou();
+    const d = data();
+    (d.shots as unknown as Array<{ id: string; sceneId?: string }>).forEach((s) => (s.sceneId = "sc"));
+    const before = buildRenderPlan(
+      buildRenderManifest(d, e),
+      deliveryProfile(buildRenderManifest(d, e).target),
+      fonts,
+    );
+    e.music = [{ sceneId: "sc", attemptId: "m", assetId: "tone" }];
+    const after = buildRenderPlan(
+      buildRenderManifest(d, e),
+      deliveryProfile(buildRenderManifest(d, e).target),
+      fonts,
+    );
+    expect(after.pieces.map((p) => p.cacheKey)).toEqual(before.pieces.map((p) => p.cacheKey));
+    expect(after.pieces.map((p) => p.soundKey)).not.toEqual(before.pieces.map((p) => p.soundKey));
+  });
+
   it("backgrounds (0076): a scene's looping piece laid end to end over its run; only the last copy fades", () => {
     const e = ojou();
     e.ambience = [{ sceneId: "sc", attemptId: "b", assetId: "tone", durationMs: 5000 }];
