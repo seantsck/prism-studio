@@ -4,6 +4,7 @@ import { Badge, PageHeader } from "@/components/ui";
 import { buildAnimaticTimeline } from "@/domain/animatic";
 import { formatDuration } from "@/domain/duration";
 import type { Episode, ProjectData } from "@/domain/schemas";
+import { shotPath } from "@/lib/paths";
 import { assetUrl } from "@/lib/utils";
 
 export function AnimaticView({ data, episode }: { data: ProjectData; episode: Episode }) {
@@ -54,16 +55,20 @@ export function AnimaticView({ data, episode }: { data: ProjectData; episode: Ep
 
   const unapproved = clips.filter((c) => !c.frameApproved).length;
   const stale = clips.filter((c) => c.frameFreshness === "stale").length;
+  const pictures = timeline.clips.filter((c) => c.frame?.kind === "picture").length;
+  const offScreen = timeline.clips.filter((c) => c.offScreenSpeakers.length > 0);
+  const slug = data.project.slug;
   return (
     <div>
       <PageHeader
-        title={`Animatic — ${episode.title}`}
+        title={`Rough cut — ${episode.title}`}
         subtitle={
           <>
-            Approved frames + planned durations + selected performances. Audio drives timing wherever a take
-            is attached. A planning projection, never saved: the persisted assembly is the{" "}
+            Each shot&apos;s picture with its recorded lines, at the length it will be filmed. Watch it before
+            filming: the pacing you hear here is the pacing of the finished episode. Nothing is saved or
+            charged; the finished assembly is the{" "}
             <Link
-              href={`/projects/${data.project.slug}/episodes/${episode.slug}/edit`}
+              href={`/projects/${slug}/episodes/${episode.slug}/edit`}
               className="text-accent hover:underline"
             >
               Episode Edit
@@ -79,7 +84,45 @@ export function AnimaticView({ data, episode }: { data: ProjectData; episode: Ep
           </>
         }
       />
-      <div className="p-6">
+      <div className="space-y-4 p-6">
+        {clips.length > 0 ? (
+          <div className="max-w-[90ch] space-y-1.5 text-[12.5px]" data-testid="rough-cut-notes">
+            <p className="text-muted">
+              {pictures} of {clips.length} shots show their picture
+              {pictures < clips.length ? "; the rest show a storyboard frame or nothing yet" : ""}. When the
+              pacing is right, approve the shots for filming on the{" "}
+              <Link
+                className="text-accent hover:underline"
+                href={`/projects/${slug}/film?ep=${episode.slug}`}
+              >
+                Film
+              </Link>{" "}
+              page.
+            </p>
+            {offScreen.length ? (
+              <div className="border border-warn/40 p-2" data-testid="rough-cut-offscreen">
+                <p className="text-warn">
+                  In {offScreen.length} shot{offScreen.length === 1 ? "" : "s"} someone speaks who is not in
+                  the shot. That plays as a voice over the wrong picture: put the speaker in the shot, move
+                  the line to a shot they are in, or keep it on purpose (a voice from off screen).
+                </p>
+                <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
+                  {offScreen.map((c) => (
+                    <li key={c.shotId} data-testid="rough-cut-offscreen-shot">
+                      <Link
+                        className="font-mono text-accent hover:underline"
+                        href={shotPath(slug, episode.slug, c.shotId)}
+                      >
+                        {c.shotCode}
+                      </Link>{" "}
+                      <span className="text-muted">{c.offScreenSpeakers.join(", ")}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {clips.length === 0 ? (
           <div className="border border-dashed border-line2 p-6 text-center text-muted">
             No shots in this episode yet.

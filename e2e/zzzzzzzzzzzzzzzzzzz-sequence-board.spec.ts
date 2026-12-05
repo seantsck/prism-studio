@@ -66,10 +66,11 @@ test("the board: cards in cut order, truthful visual labels, Lock and Location V
     .evaluateAll((els) => els.map((e) => e.textContent?.trim() ?? ""));
 
   await openSequence(page);
-  // nav: Storyboard → Sequence → Animatic
+  // nav: Storyboard → Sequence → Rough cut (the episode's animatic)
   const tabs = await page.locator("nav a").evaluateAll((els) => els.map((e) => e.textContent?.trim()));
-  expect(tabs.indexOf("Sequence")).toBe(tabs.indexOf("Storyboard") + 1);
-  expect(tabs.indexOf("Animatic")).toBe(tabs.indexOf("Sequence") + 1);
+  // (the episode's tabs come after the sidebar, which lists the rough cut under 6 · Film)
+  expect(tabs.lastIndexOf("Sequence")).toBe(tabs.lastIndexOf("Storyboard") + 1);
+  expect(tabs.lastIndexOf("Rough cut")).toBe(tabs.lastIndexOf("Sequence") + 1);
 
   expect(await codes(cards(page))).toEqual(storyboardOrder);
   await expect(page.getByTestId("sequence-summary-shots")).toHaveText(String(storyboardOrder.length));
