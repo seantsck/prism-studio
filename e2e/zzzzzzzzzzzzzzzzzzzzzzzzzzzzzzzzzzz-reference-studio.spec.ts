@@ -4300,6 +4300,33 @@ test("ZZL: every shot of an episode gets its picture: the details a picture need
   await expect(panel.getByTestId("all-frames-message")).toHaveCount(0);
   await expect(make).toHaveText("Nothing to make right now");
 
+  // before filming, the pictures can be checked (docs/picture-checks.md): the price is shown and confirmed first; the
+  // free test checker here finds nothing, so every picture looks right and its tile in Redo pictures says so
+  const checks = page.getByTestId("picture-checks");
+  await expect(checks.getByTestId("checks-summary")).toHaveText(
+    `0 look right · 0 need a look · ${total} not checked`,
+  );
+  await expect(checks.getByTestId("checks-go")).toHaveText(`Check ${total} pictures`);
+  await expect(checks.getByTestId("checks-auto")).not.toBeChecked();
+  await checks.getByTestId("checks-go").click();
+  await expect(checks.getByTestId("checks-confirm")).toContainText(
+    new RegExp(`^Check ${total} pictures for up to \\$\\d+\\.\\d{2}\\?`),
+  );
+  await checks.getByTestId("checks-yes").click();
+  await expect(checks.getByTestId("checks-message")).toHaveText(
+    `Checking ${total} pictures. Results appear here as they come in (the page can be closed).`,
+  );
+  await expect(checks.getByTestId("checks-summary")).toHaveText(
+    `${total} look right · 0 need a look · 0 not checked`,
+    {
+      timeout: 30_000,
+    },
+  );
+  await expect(page.getByTestId("redo-checked")).toHaveCount(total);
+  await expect(page.getByTestId("redo-add-flagged")).toHaveCount(0);
+  await checks.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/picture-checks.png" });
+
   // they are still there after a reload. A picture opens large where it is: the original, not the small preview the
   // tile shows, with the shot's name under it. Escape closes it, and the page is still the Shots page
   await page.reload();

@@ -3,7 +3,11 @@ import { FoldPanel } from "@/components/fold-panel";
 import { ReadinessBadge, ScoreBar } from "@/components/shared";
 import { AllFramesPanel } from "@/components/shots/all-frames-panel";
 import { AllShotsPanel } from "@/components/shots/all-shots-panel";
-import { RedoShotsPanel } from "@/components/shots/redo-shots-panel";
+import { RedoShotsPanel, type TileCheck } from "@/components/shots/redo-shots-panel";
+import { PictureChecksPanel, type PictureChecksSummary } from "@/components/shots/picture-checks-panel";
+import { userPrice } from "@/domain/pricing/user-price";
+import { requireUser } from "@/server/auth";
+import { currentPictures, episodeChecksWithAuto, planChecks } from "@/server/picture-checks";
 import { Badge, Button, PageHeader, Panel, STATUS_TONE } from "@/components/ui";
 import { formatSeconds } from "@/domain/duration";
 import type { Episode, ProjectData } from "@/domain/schemas";
@@ -36,6 +40,7 @@ export async function ShotsView({ data: loaded, episode }: { data: ProjectData; 
   const frames = summaries.length ? await episodeFramesStateOrNull(data, episode) : null;
   const voices = summaries.length ? await episodeVoicesStateOrNull(data, episode) : null;
   const redo = summaries.length ? await episodeRedoStateOrNull(data, episode) : null;
+  const checked = redo && redo.scenes.length ? await pictureChecksOf(data, episode) : null;
   // every scene has its shots and no plan is waiting: the step is done, and the next one is the one in front
   const planned = !!step && step.scenes.length > 0 && step.scenes.every((s) => s.status === "made");
   const shotCount = step ? step.scenes.reduce((n, s) => n + s.shots, 0) : 0;
@@ -76,10 +81,17 @@ export async function ShotsView({ data: loaded, episode }: { data: ProjectData; 
             </p>
           </Panel>
         ) : null}
+        {checked ? (
+          <Panel title="Check pictures before filming">
+            <div id="check-pictures" className="scroll-mt-4">
+              <PictureChecksPanel slug={slug} episodeId={episode.id} summary={checked.summary} />
+            </div>
+          </Panel>
+        ) : null}
         {redo && redo.scenes.length ? (
           <Panel title="Redo pictures">
             <div id="redo-pictures" className="scroll-mt-4">
-              <RedoShotsPanel slug={slug} episodeId={episode.id} {...redo} />
+              <RedoShotsPanel slug={slug} episodeId={episode.id} checks={checked?.tiles ?? {}} {...redo} />
             </div>
           </Panel>
         ) : null}
@@ -228,4 +240,67 @@ export async function ShotsView({ data: loaded, episode }: { data: ProjectData; 
       </div>
     </div>
   );
+}
+
+/** The picture checks of this Episode (docs/picture-checks.md): a summary for the box, one result per picture tile. */
+async function pictureChecksOf(
+  data: ProjectData,
+  episode: Episode,
+): Promise<{ summary: PictureChecksSummary; tiles: Record<string, TileCheck> } | null> {
+  try {
+    const checks = await episodeChecksWithAuto(data, episode);
+    const tiles: Record<string, TileCheck> = {};
+    let lookedRight = 0;
+    let needALook = 0;
+    for (const [shotId, c] of checks.byShot) {
+      tiles[shotId] = { status: c.status, verdict: c.verdict, problems: c.problems };
+      if (c.verdict === "looks_right") lookedRight++;
+      if (c.verdict === "needs_a_look") needALook++;
+    }
+    const pictures = currentPictures(data, episode);
+    const unchecked = new Set(checks.unchecked);
+    const scenes = data.scenes
+      .filter((s) => s.episodeId === episode.id)
+      .sort((a, b) => a.order - b.order)
+      .map((s) => ({
+        id: s.id,
+        number: s.sceneNumber,
+        heading: s.slugline,
+        unchecked: pictures.filter((p) => p.sceneId === s.id && unchecked.has(p.shotId)).length,
+      }))
+      .filter((s) => pictures.some((p) => p.sceneId === s.id));
+    // the most a picture's check can cost, from a few of this Episode's pictures
+    const user = await requireUser();
+    const sample = planChecks(
+      data,
+      episode,
+      pictures.slice(0, 10).map((p) => p.shotId),
+      user.id,
+    );
+    const most = sample.length ? Math.max(...sample.map((p) => p.estimateUsd)) : null;
+    const failedIds = new Set(checks.failed);
+    const lastError =
+      [...checks.byShot]
+        .filter(([id]) => failedIds.has(id))
+        .map(([, c]) => c)
+        .sort((a, b) => (b.checkedAt ?? "").localeCompare(a.checkedAt ?? ""))[0]?.error ?? null;
+    return {
+      summary: {
+        scenes,
+        lookedRight,
+        needALook,
+        unchecked: checks.unchecked.length,
+        failed: checks.failed.length,
+        queued: checks.queued,
+        auto: checks.auto,
+        unavailable: checks.unavailable,
+        perPictureUsd: most == null ? null : userPrice(most),
+        lastError,
+      },
+      tiles,
+    };
+  } catch (err) {
+    console.error("[picture-checks] the check box could not be read", { episodeId: episode.id, err });
+    return null;
+  }
 }

@@ -31,6 +31,8 @@ const GENERATION_SECRETS = [
   "RUNWAYML_API_SECRET",
   "PRISM_STUDIO_WORKER_DB_URL",
   "PRISM_STUDIO_WORKER_SUPABASE_SECRET_KEY",
+  // picture checks (docs/picture-checks.md): the generation worker's own key for them
+  "PRISM_STUDIO_PROVIDER_OPENAI_CHECK_API_KEY",
 ];
 
 describe("Phase 5B security boundary (integrated line)", () => {
