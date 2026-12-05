@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { RENDER_COPY_PRESETS, planCopy, smaller, type RenderCopy, type RenderCopyPreset } from "./copies";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +15,7 @@ import {
   RENDER_LEASE_MS,
   RenderError,
   type ClaimedRender,
+  type EpisodeRender,
   type RenderOutput,
   type RenderStorage,
   type RenderWorkerStore,
@@ -60,6 +62,8 @@ export interface RenderWorkerDeps {
    * pieces in parallel; the output is the same (each piece is its own ffmpeg run, joined in order).
    */
   pieceConcurrency?: number;
+  /** the download sizes made after each render (default RENDER_COPY_PRESETS; tests pass small limits) */
+  copyPresets?: readonly RenderCopyPreset[];
 }
 
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
@@ -179,36 +183,45 @@ export class EpisodeRenderWorker {
       let progress: Promise<unknown> = Promise.resolve();
       const runPiece = async (piece: RenderPiece) => {
         const name = `p${String(piece.index).padStart(4, "0")}`;
-        const cached = await this.reuse(render.projectId, piece.cacheKey, plan.hasAudio, dir, name);
-        if (cached) {
+        // the picture and the sound are cached apart: a change to the sound (the mix, an effect, the music) renders
+        // only the sound again, and the picture is reused (docs/render-mix.md)
+        const video = await this.reuseFile(render.projectId, piece.cacheKey, "mp4", dir, `${name}.mp4`);
+        const audio = plan.hasAudio
+          ? await this.reuseFile(render.projectId, piece.soundKey, "wav", dir, `${name}.wav`)
+          : null;
+        if (video && (audio || !plan.hasAudio)) {
           reused++;
-          outs[piece.index] = cached;
+          outs[piece.index] = { video, audio };
         } else {
           await this.deps.beforeRenderPiece?.(piece, render.id);
-          for (const id of usesOf(piece)) await fetchSource(id);
-          const video = await this.renderer.renderPicture(piece, profile, dir, name, local, fonts);
-          const audio = plan.hasAudio ? await this.renderer.renderSound(piece, dir, name, local) : null;
-          const vBytes = await readFile(path.join(dir, video));
-          const aBytes = audio ? await readFile(path.join(dir, audio)) : null;
-          const videoPath = segmentObjectPath(render.projectId, piece.cacheKey, "mp4");
-          const audioPath = aBytes ? segmentObjectPath(render.projectId, piece.cacheKey, "wav") : null;
-          await this.write(videoPath, vBytes, "video/mp4");
-          if (aBytes && audioPath) await this.write(audioPath, aBytes, "audio/wav");
-          await store.putSegment(
-            {
-              projectId: render.projectId,
-              cacheKey: piece.cacheKey,
-              videoPath,
-              videoChecksum: sha256(vBytes),
-              audioPath,
-              audioChecksum: aBytes ? sha256(aBytes) : null,
-              frames: piece.frames,
-              samples: piece.samples,
-            },
-            this.iso(),
-          );
+          const needs = [
+            ...(video ? [] : pictureSourcesOf(piece).map((p) => p.assetId)),
+            ...(plan.hasAudio && !audio ? piece.audio.map((a) => a.assetId) : []),
+          ];
+          for (const id of new Set(needs)) await fetchSource(id);
+          const v =
+            video ??
+            (await this.keep(
+              render.projectId,
+              piece.cacheKey,
+              "mp4",
+              dir,
+              await this.renderer.renderPicture(piece, profile, dir, name, local, fonts),
+              piece,
+            ));
+          const a = !plan.hasAudio
+            ? null
+            : (audio ??
+              (await this.keep(
+                render.projectId,
+                piece.soundKey,
+                "wav",
+                dir,
+                await this.renderer.renderSound(piece, dir, name, local),
+                piece,
+              )));
           rendered++;
-          outs[piece.index] = { video, audio };
+          outs[piece.index] = { video: v, audio: a };
         }
         await pieceDone(piece);
         const done = ++finished;
@@ -318,7 +331,17 @@ export class EpisodeRenderWorker {
           ? [fonts.film, fonts.plain].map((f) => ({ style: f.style, family: f.family, checksum: f.checksum }))
           : [],
       };
-      await store.complete(render.id, leaseToken, asset, output, now);
+      // download sizes: smaller copies made from the finished file, each checked against its limit
+      const copies = await this.makeCopies(render, leaseToken, dir, final, filename, asset, plan.hasAudio);
+      if (copies.length) output.copies = copies.map((c) => c.copy);
+      await store.complete(
+        render.id,
+        leaseToken,
+        asset,
+        output,
+        now,
+        copies.map((c) => c.asset),
+      );
       this.deps.logger?.(`render ${render.id} completed (${rendered} rendered, ${reused} reused)`);
       return { renderId: render.id, status: "completed", rendered, reused };
     } catch (err) {
@@ -392,6 +415,82 @@ export class EpisodeRenderWorker {
     local.set(assetId, { file, demuxer: kind.demuxer, hasAudio });
   }
 
+  /**
+   * The smaller download copies of a finished episode (src/render/copies.ts). Each is planned from the episode's
+   * length, encoded, and measured: one that comes out over its limit is made again 15% smaller, and dropped (with a
+   * log line) if it is still over. The lease is renewed between copies (each can take minutes). A copy that cannot be
+   * made never fails the render: the full file is the render.
+   */
+  private async makeCopies(
+    render: EpisodeRender,
+    leaseToken: string,
+    dir: string,
+    final: string,
+    filename: string,
+    full: Asset,
+    hasAudio: boolean,
+  ): Promise<Array<{ copy: RenderCopy; asset: Asset }>> {
+    const made: Array<{ copy: RenderCopy; asset: Asset }> = [];
+    for (const preset of this.deps.copyPresets ?? RENDER_COPY_PRESETS) {
+      let plan = planCopy(preset, full.durationMs ?? 0, full.byteSize ?? 0, full.height ?? 0, hasAudio);
+      if (!plan) continue;
+      try {
+        await this.deps.store.progress(render.id, leaseToken, { status: "verifying" }, this.iso());
+        const out = `copy-${preset.id}.mp4`;
+        let size = 0;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          await this.renderer.encodeCopy(dir, final, out, plan);
+          size = (await stat(path.join(dir, out))).size;
+          if (size <= preset.limitBytes) break;
+          plan = smaller(plan);
+        }
+        if (size > preset.limitBytes) {
+          this.deps.logger?.(`render ${render.id}: copy ${preset.id} came out over its limit; not offered`);
+          continue;
+        }
+        const probe = await this.renderer.probe(dir, out);
+        const copyFilename = filename.replace(/\.mp4$/, `-${preset.id}.mp4`);
+        const assetId = derivedAssetId(`episode-render-copy|${render.id}|${preset.id}`);
+        const objectPath = `${render.projectId}/${assetId}/${copyFilename}`;
+        await this.writeFile(objectPath, path.join(dir, out), "video/mp4");
+        const now = this.iso();
+        made.push({
+          copy: {
+            id: preset.id,
+            label: preset.label,
+            assetId,
+            filename: copyFilename,
+            byteSize: size,
+            width: probe.width ?? 0,
+            height: probe.height ?? plan.height,
+            videoKbps: plan.videoKbps,
+          },
+          asset: {
+            ...full,
+            id: assetId,
+            name: copyFilename,
+            originalFilename: copyFilename,
+            objectPath,
+            byteSize: size,
+            checksum: await sha256File(path.join(dir, out)),
+            width: probe.width ?? null,
+            height: probe.height ?? plan.height,
+            tags: ["episode-render", "download-copy"],
+            metadata: { ...full.metadata, copyOf: full.id, copy: preset.id, videoKbps: plan.videoKbps },
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        await rm(path.join(dir, out), { force: true });
+      } catch (err) {
+        this.deps.logger?.(
+          `render ${render.id}: copy ${preset.id} could not be made (${err instanceof Error ? err.message : String(err)})`,
+        );
+      }
+    }
+    return made;
+  }
+
   /** Like write, for a file on disk: streamed when the storage can (the finished episode), else read whole. */
   private async writeFile(objectPath: string, filePath: string, contentType: string): Promise<void> {
     const { storage } = this.deps;
@@ -407,19 +506,50 @@ export class EpisodeRenderWorker {
     }
   }
 
-  private async reuse(projectId: string, cacheKey: string, hasAudio: boolean, dir: string, name: string) {
+  /**
+   * A cached picture (mp4) or sound (wav) of a piece, written into the temp dir as `file`; null when it is not cached
+   * or does not verify (then its entry is dropped). A cache entry holds ONE file: its `videoPath` (the column's name
+   * predates the split; a sound's entry has a .wav there and no `audioPath`).
+   */
+  private async reuseFile(projectId: string, key: string, ext: "mp4" | "wav", dir: string, file: string) {
     const { store, storage } = this.deps;
-    const entry = await store.getSegment(projectId, cacheKey);
-    if (!entry || (hasAudio && !entry.audioPath)) return null;
-    const v = await storage.get(entry.videoPath);
-    const a = hasAudio && entry.audioPath ? await storage.get(entry.audioPath) : null;
-    if (!v || sha256(v) !== entry.videoChecksum || (hasAudio && (!a || sha256(a) !== entry.audioChecksum))) {
-      await store.dropSegment(projectId, cacheKey);
+    const entry = await store.getSegment(projectId, key);
+    if (!entry || !entry.videoPath.endsWith(`.${ext}`)) return null;
+    const bytes = await storage.get(entry.videoPath);
+    if (!bytes || sha256(bytes) !== entry.videoChecksum) {
+      await store.dropSegment(projectId, key);
       return null;
     }
-    await writeFile(path.join(dir, `${name}.mp4`), v);
-    if (a) await writeFile(path.join(dir, `${name}.wav`), a);
-    return { video: `${name}.mp4`, audio: a ? `${name}.wav` : null };
+    await writeFile(path.join(dir, file), bytes);
+    return file;
+  }
+
+  /** Stores a freshly rendered picture or sound in the cache under its key; returns the file name. */
+  private async keep(
+    projectId: string,
+    key: string,
+    ext: "mp4" | "wav",
+    dir: string,
+    file: string,
+    piece: RenderPiece,
+  ): Promise<string> {
+    const bytes = await readFile(path.join(dir, file));
+    const objectPath = segmentObjectPath(projectId, key, ext);
+    await this.write(objectPath, bytes, ext === "mp4" ? "video/mp4" : "audio/wav");
+    await this.deps.store.putSegment(
+      {
+        projectId,
+        cacheKey: key,
+        videoPath: objectPath,
+        videoChecksum: sha256(bytes),
+        audioPath: null,
+        audioChecksum: null,
+        frames: piece.frames,
+        samples: piece.samples,
+      },
+      this.iso(),
+    );
+    return file;
   }
 }
 

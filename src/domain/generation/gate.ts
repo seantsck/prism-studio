@@ -302,9 +302,35 @@ export function buildGenerationRequest(args: {
     startFrameAssetId: c.used.startFrameAssetId,
     endFrameAssetId: c.used.endFrameAssetId,
     audioAssetIds: c.used.audioAssetIds,
+    ...audioTimelineOf(args.pkg, c.used.audioAssetIds, c.used.durationMs),
     providerOptions,
     idempotencyKey: args.idempotencyKey,
   });
+}
+
+/**
+ * Lip sync (docs/lip-sync.md): where each sent take plays in the clip, from the Shot's timing (lead-in, takes, gaps).
+ * Nothing when no audio is sent, or the clip has no length.
+ */
+function audioTimelineOf(
+  pkg: GenerationPackage,
+  sent: readonly string[],
+  durationMs: number | null,
+): { audioTimeline?: NonNullable<GenerationRequest["audioTimeline"]> } {
+  if (!sent.length || !durationMs) return {};
+  const ids = new Set(sent);
+  const placements = pkg.timing.segments.flatMap((s) =>
+    s.kind === "dialogue" && s.audioAssetId && ids.has(s.audioAssetId) && s.startMs < durationMs
+      ? [
+          {
+            assetId: s.audioAssetId,
+            atMs: Math.max(0, s.startMs),
+            durationMs: Math.max(1, Math.min(s.endMs, durationMs) - Math.max(0, s.startMs)),
+          },
+        ]
+      : [],
+  );
+  return placements.length ? { audioTimeline: { durationMs, placements } } : {};
 }
 
 /**

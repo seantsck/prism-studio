@@ -328,10 +328,11 @@ describe("Runway request shapes per model family", () => {
 
   it("the adapter exposes every catalog model and prices through the catalog", () => {
     const provider = new RunwayProvider({ env: {}, clientFactory: () => ({}) as never });
-    // video models first (unchanged), then the Phase 2G.2 still-image models
+    // video models first (unchanged), then the Phase 2G.2 still-image models, then sound from the clip
     expect(provider.listModels().map((m) => m.modelId)).toEqual([
       ...RUNWAY_VIDEO_MODELS.map((m) => m.modelId),
       ...RUNWAY_IMAGE_MODELS.map((m) => m.modelId),
+      "mirelo_sfx_2_0",
     ]);
     expect(runwayModels()).toHaveLength(6 + RUNWAY_IMAGE_MODELS.length);
     const { request, model } = make("veo3.1_fast");

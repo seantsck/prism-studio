@@ -1,3 +1,4 @@
+import { RENDER_COPY_PRESETS } from "@/render/copies";
 import { ActionForm } from "@/components/action-form";
 import { Badge, Button } from "@/components/ui";
 import { requestEpisodeRender, retryEpisodeRender } from "@/server/episode-render-actions";
@@ -115,7 +116,7 @@ export function RenderPanel({
       ) : null}
 
       {[...vm.renders].reverse().find((r) => r.output) ? (
-        <LatestVideo r={[...vm.renders].reverse().find((r) => r.output)!} />
+        <LatestVideo r={[...vm.renders].reverse().find((r) => r.output)!} target={target} />
       ) : null}
 
       <details className="text-[11.5px]" data-testid="render-details">
@@ -159,26 +160,65 @@ export function RenderPanel({
   );
 }
 
-function LatestVideo({ r }: { r: RenderRowVM }) {
+function LatestVideo({ r, target }: { r: RenderRowVM; target: EditTarget }) {
   const o = r.output!;
   return (
-    <div className="space-y-1.5" data-testid="render-latest" data-asset-id={o.assetId}>
-      <video controls preload="metadata" src={o.url} className="w-full max-w-[720px] bg-black">
+    <div className="space-y-2" data-testid="render-latest" data-asset-id={o.assetId}>
+      <video controls preload="metadata" src={o.url} className="w-full max-w-[720px] rounded-lg bg-black">
         <track kind="captions" />
       </video>
-      <div className="flex flex-wrap items-center gap-3 text-[12px]">
-        <a
-          href={o.downloadUrl}
-          download={o.filename}
-          className="inline-flex items-center border border-accent px-2.5 py-1 text-accent hover:bg-accent/10"
-          data-testid="render-latest-download"
-        >
-          Download the episode ({o.size})
-        </a>
-        <span className="text-muted">
-          {o.duration} · {o.resolution}
-          {r.newerRevisionExists ? " · made from an earlier version of the edit" : ""}
-        </span>
+      <div className="space-y-1.5" data-testid="render-downloads">
+        <p className="text-[12px] text-muted">
+          Download ({o.duration}
+          {r.newerRevisionExists ? ", made from an earlier version of the edit" : ""}):
+        </p>
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <a
+            href={o.downloadUrl}
+            download={o.filename}
+            className="inline-flex items-center gap-1.5 rounded-full border border-accent/60 px-3 py-1 text-fg hover:bg-accent/10"
+            data-testid="render-latest-download"
+          >
+            Full quality{" "}
+            <span className="text-muted">
+              {o.resolution} · {o.size}
+            </span>
+          </a>
+          {o.copies.map((c) => (
+            <a
+              key={c.id}
+              href={c.downloadUrl}
+              download
+              className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1 text-fg hover:bg-fg/5"
+              data-testid="render-copy-download"
+              data-copy={c.id}
+            >
+              {c.label}{" "}
+              <span className="text-muted">
+                {c.resolution} · {c.size}
+              </span>
+            </a>
+          ))}
+        </div>
+        {o.copies.length === 0 &&
+        o.byteSize > RENDER_COPY_PRESETS[RENDER_COPY_PRESETS.length - 1]!.limitBytes ? (
+          <ActionForm
+            action={requestEpisodeRender}
+            successMessage=""
+            className="flex flex-wrap items-center gap-2"
+          >
+            <input type="hidden" name="projectSlug" value={target.projectSlug} />
+            <input type="hidden" name="editId" value={target.editId} />
+            <input type="hidden" name="expectedRevision" value={target.revision} />
+            <input type="hidden" name="saveFirst" value="1" />
+            <Button type="submit" size="sm" data-testid="render-make-copies">
+              Make smaller download sizes
+            </Button>
+            <span className="text-[11.5px] text-muted">
+              Under 500 MB, under 400 MB and a small preview. Free; the parts already made are reused.
+            </span>
+          </ActionForm>
+        ) : null}
       </div>
     </div>
   );

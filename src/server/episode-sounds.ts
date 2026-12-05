@@ -6,6 +6,7 @@ import type { Episode, ProjectData, Shot } from "@/domain/schemas";
 import { shotPath } from "@/lib/paths";
 import { previewUrl } from "@/lib/utils";
 import { soundAvailability } from "@/generation/sound-submission";
+import { RUNWAY_CLIP_SOUND } from "@/generation/providers/runway/clip-sound";
 import { getGenerationConfig, getGenerationRepo, getRegistry } from "./generation";
 
 /**
@@ -35,6 +36,8 @@ export interface SoundShot {
     durationMs: number | null;
     /** made for the clip it has now (same length, within a tenth of a second) */
     fits: boolean;
+    /** made from the shot's clip (docs/clip-sound.md), not from words */
+    fromClip: boolean;
   } | null;
   making: boolean;
   /** …on the server's waiting list: the worker starts it as a slot frees up (docs/film-waiting-list.md) */
@@ -46,6 +49,8 @@ export interface EpisodeSoundsState {
   scenes: Array<{ id: string; number: string; heading: string; shots: SoundShot[] }>;
   /** null: sound can be made here; else why not, in a sentence */
   unavailable: string | null;
+  /** why sound from the clip (Runway video-to-audio) cannot be made here right now; null when it can */
+  clipUnavailable: string | null;
   atOnce: number;
   activeInProject: number;
 }
@@ -134,6 +139,7 @@ export async function episodeSoundsState(data: ProjectData, episode: Episode): P
             url: `/api/assets/${current.assetId}`,
             durationMs: durationMs ?? null,
             fits: !!length && durationMs != null && Math.abs(durationMs - length.ms) <= 100,
+            fromClip: current.view.attempt.model === RUNWAY_CLIP_SOUND,
           }
         : null,
       making: views.some(inFlight),
@@ -155,6 +161,7 @@ export async function episodeSoundsState(data: ProjectData, episode: Episode): P
       }))
       .filter((s) => s.shots.length > 0),
     unavailable: can.ok ? null : can.reason,
+    clipUnavailable: ((c) => (c.ok ? null : c.reason))(soundAvailability(getRegistry(), "clip")),
     atOnce: getGenerationConfig().limits.maxActivePerProject,
     activeInProject: active.length,
   };

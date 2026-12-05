@@ -34,14 +34,20 @@ const AREAS = [
   { title: "3 · Places", items: [["/locations", "Locations"]] },
   { title: "4 · Shots", items: [["/shots", "Shots & pictures"]] },
   { title: "5 · Voices", items: [["/voices", "Voices"]] },
-  { title: "6 · Film", items: [["/film", "Clips"]] },
+  {
+    title: "6 · Film",
+    items: [
+      // the rough cut (pictures + recorded lines at their filmed lengths) is watched before anything is filmed
+      ["/animatic", "Rough cut"],
+      ["/film", "Clips"],
+    ],
+  },
   { title: "7 · Sound", items: [["/sound", "Sound & music"]] },
   {
     title: "8 · Watch",
     items: [
       ["/storyboard", "Storyboard"],
       ["/sequence", "Sequence"],
-      ["/animatic", "Animatic"],
       ["/edit", "Edit & render"],
     ],
   },

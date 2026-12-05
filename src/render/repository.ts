@@ -1,3 +1,4 @@
+import type { RenderCopy } from "./copies";
 import type { RenderManifest } from "@/domain/edit/render-manifest";
 import type { Asset } from "@/domain/schemas";
 import type { RenderProfile } from "./profile";
@@ -60,6 +61,8 @@ export interface RenderOutput {
   segmentsRendered: number;
   toolVersion: string;
   fonts: Array<{ style: string; family: string; checksum: string }>;
+  /** smaller download copies (src/render/copies.ts); absent on renders made before them */
+  copies?: RenderCopy[];
 }
 
 export interface EpisodeRender {
@@ -181,6 +184,8 @@ export interface RenderWorkerStore {
     asset: Asset,
     output: RenderOutput,
     now: string,
+    /** the download copies' Assets, inserted with the render's own */
+    extraAssets?: Asset[],
   ): Promise<void>;
   fail(
     renderId: string,
