@@ -693,4 +693,46 @@ describe.skipIf(!HAS_FFMPEG)("5B-V4 Ojou-sama final film (real ffmpeg, mock medi
     expect(last.output!.frames).toBe(before.output!.frames);
     expect(last.output!.durationMs).toBe(before.output!.durationMs);
   }, 240_000);
+
+  it("download sizes: a copy under its limit is made, measured and offered; one the full file already fits is not", async () => {
+    const before = (await renders()).at(-1)!;
+    const limit = Math.floor(before.output!.byteSize * 0.6);
+    expect(await act(requestEpisodeRender, null)).toMatchObject({ ok: true });
+    const run = await worker({
+      copyPresets: [
+        {
+          id: "under-400mb",
+          label: "Under 400 MB",
+          height: 360,
+          limitBytes: limit,
+          maxVideoKbps: 5000,
+          minVideoKbps: 20,
+        },
+        {
+          id: "under-500mb",
+          label: "Under 500 MB",
+          height: 1080,
+          limitBytes: before.output!.byteSize * 2,
+          maxVideoKbps: 8000,
+        },
+      ],
+    }).runOnce();
+    expect(run).toMatchObject({ status: "completed" });
+    const last = (await renders()).at(-1)!;
+    const copies = last.output!.copies!;
+    expect(copies.map((c) => c.id)).toEqual(["under-400mb"]); // the full file already fits the other
+    const copy = copies[0]!;
+    expect(copy.height).toBe(360);
+    expect(copy.byteSize).toBeLessThanOrEqual(limit);
+    const asset = (await raw()).assets.find((a) => a.id === copy.assetId)!;
+    expect(asset).toMatchObject({
+      purpose: "episode_render",
+      type: "video",
+      height: 360,
+      byteSize: copy.byteSize,
+    });
+    const bytes = (await h.sink.get(asset.objectPath!))!;
+    expect(bytes.length).toBe(copy.byteSize);
+    expect(sha256(bytes)).toBe(asset.checksum);
+  }, 240_000);
 });
