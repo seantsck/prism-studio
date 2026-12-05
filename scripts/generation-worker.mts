@@ -19,6 +19,13 @@ import { consoleLogger } from "../src/generation/log";
 import { createRegistry, providerDisclosure } from "../src/generation/registry";
 import { createOutputSink, SinkConfigError } from "../src/generation/sink";
 import { RunNotifier, sendersFromEnv } from "../src/generation/run-notifier";
+import {
+  PICTURE_CHECK_SECRET_ENV,
+  PictureChecker,
+  readPictureCheckerConfig,
+} from "../src/generation/picture-checker";
+import { PostgresPictureChecks } from "../src/data/picture-checks";
+import { SdkOpenAITransport } from "../src/continuity/providers/openai/sdk-transport";
 import { GenerationWorker } from "../src/generation/worker";
 import { PostgresRunNotifications } from "../src/data/run-notifications";
 import { healthPortFrom, startLivenessServer, WorkerLiveness } from "../src/lib/worker-health";
@@ -192,11 +199,25 @@ if (once) {
     `Run notifications: email ${senders.email ? "configured" : "not configured"}, push ${senders.push ? "configured" : "not configured"}`,
   );
   const notifier = new RunNotifier(new PostgresRunNotifications(pool, preamble), senders, consoleLogger);
+  // picture checks (docs/picture-checks.md): their own OpenAI key (never the Story worker's), off unless switched on
+  const checkConfig = readPictureCheckerConfig(process.env);
+  const checkKey = process.env[PICTURE_CHECK_SECRET_ENV]?.trim();
+  console.log(
+    `Picture checks:    ${checkConfig.enabled ? (checkKey ? `ON (up to $${checkConfig.maxUsdPerCheck.toFixed(4)} a check)` : "on, but the AI key is MISSING") : "off"}`,
+  );
+  const checker = new PictureChecker(
+    new PostgresPictureChecks(pool, preamble),
+    (path) => sink.get(path),
+    checkConfig.enabled && checkKey ? new SdkOpenAITransport({ apiKey: checkKey }) : null,
+    checkConfig,
+    consoleLogger,
+  );
   console.log(`worker ${worker.workerId} running; Ctrl+C to stop`);
   await worker.run(controller.signal, (e) => {
     liveness.beat(e);
     // never awaited by the loop: a slow email never holds up generation work
     void notifier.maybeCheck();
+    void checker.maybeCheck();
   });
   await new Promise<void>((resolve) => (health ? health.close(() => resolve()) : resolve()));
 }

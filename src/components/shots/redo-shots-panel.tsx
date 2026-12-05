@@ -9,6 +9,7 @@ import { RunProgress, useRun } from "@/components/images/run-progress";
 import { Button } from "@/components/ui";
 import { ZoomImage } from "@/components/zoom-image";
 import { MAX_REDO_NOTE, shotsByCode } from "@/domain/picture-redo";
+import { redoNoteFrom, wrongPeople, type CheckProblem } from "@/domain/picture-check";
 import { showsOwnerCost, userPrice } from "@/domain/pricing/user-price";
 import { confirmNow } from "@/lib/confirm-now";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,13 @@ interface Choice {
   characterIds: string[];
   note: string;
 }
+/** What the picture check found for a Shot's current picture (docs/picture-checks.md). */
+export interface TileCheck {
+  status: "queued" | "running" | "done" | "failed" | "stopped";
+  verdict: "looks_right" | "needs_a_look" | null;
+  problems: CheckProblem[];
+}
+
 interface Asked {
   items: Array<{ shotId: string; usd: number } & Choice>;
 }
@@ -38,7 +46,8 @@ export function RedoShotsPanel({
   scenes,
   engines,
   suggested,
-}: { slug: string; episodeId: string } & EpisodeRedoState) {
+  checks = {},
+}: { slug: string; episodeId: string; checks?: Record<string, TileCheck> } & EpisodeRedoState) {
   const router = useRouter();
   const shots = scenes.flatMap((s) => s.shots);
   const byId = new Map(shots.map((s) => [s.id, s]));
@@ -195,6 +204,26 @@ export function RedoShotsPanel({
     }
   };
 
+  // the pictures the check flagged, not being redone already: one press puts them all in the list, with what was found
+  const flagged = shots.filter(
+    (s) => checks[s.id]?.verdict === "needs_a_look" && !s.redoing && !s.finishing && !chosen.has(s.id),
+  );
+  const addFlagged = () => {
+    setMessage(null);
+    setChosen((m) => {
+      const next = new Map(m);
+      for (const s of flagged) {
+        const problems = checks[s.id]!.problems;
+        const wrong = new Set(wrongPeople(problems));
+        next.set(s.id, {
+          characterIds: s.cast.filter((p) => wrong.has(p.name)).map((p) => p.id),
+          note: redoNoteFrom(problems, MAX_REDO_NOTE),
+        });
+      }
+      return next;
+    });
+  };
+
   const picked = [...chosen.keys()].map((id) => byId.get(id)).filter((s): s is RedoShot => !!s);
   const engineLabel = engines.find((e) => e.value === model)?.label ?? model;
 
@@ -228,6 +257,11 @@ export function RedoShotsPanel({
         <Button type="button" size="sm" variant="ghost" onClick={addCodes} disabled={!codes.trim()}>
           Add
         </Button>
+        {flagged.length ? (
+          <Button type="button" size="sm" variant="ghost" onClick={addFlagged} data-testid="redo-add-flagged">
+            Add the {plural(flagged.length, "picture")} the check flagged
+          </Button>
+        ) : null}
         {redoing + waitingCount > 0 ? (
           <span className="text-muted" data-testid="redo-progress">
             {plural(redoing, "picture")} being redone
@@ -423,6 +457,7 @@ export function RedoShotsPanel({
                 {scene.shots.map((s) => {
                   const on = chosen.has(s.id);
                   const busy = s.redoing || s.finishing;
+                  const check = checks[s.id];
                   return (
                     <div
                       key={s.id}
@@ -446,6 +481,13 @@ export function RedoShotsPanel({
                               {s.lastNote ? (
                                 <span className="block text-[11px] opacity-80">Last asked: {s.lastNote}</span>
                               ) : null}
+                              {check?.verdict === "needs_a_look" ? (
+                                <span className="block text-[11px] opacity-90">
+                                  Check: {check.problems.map((p) => p.text).join(" ")}
+                                </span>
+                              ) : check?.verdict === "looks_right" ? (
+                                <span className="block text-[11px] opacity-80">Check: looks right.</span>
+                              ) : null}
                             </>
                           }
                         >
@@ -468,7 +510,13 @@ export function RedoShotsPanel({
                         onClick={() => toggle(s.id)}
                         disabled={busy}
                         aria-pressed={on}
-                        title={s.lastNote ? `Last asked: ${s.lastNote}` : `Redo ${s.code}`}
+                        title={
+                          check?.verdict === "needs_a_look"
+                            ? check.problems.map((p) => p.text).join(" ")
+                            : s.lastNote
+                              ? `Last asked: ${s.lastNote}`
+                              : `Redo ${s.code}`
+                        }
                         className="block w-full px-1 py-0.5 text-left font-mono text-[11px] hover:bg-panel2"
                         data-testid="redo-thumb"
                         data-shot={s.code}
@@ -480,7 +528,20 @@ export function RedoShotsPanel({
                           <span className="ml-1 font-sans text-muted">finishing…</span>
                         ) : null}
                         {!busy && s.failed ? <span className="ml-1 font-sans text-fail">failed</span> : null}
-                        {!busy && !s.failed && s.lastNote ? (
+                        {!busy && check?.verdict === "needs_a_look" ? (
+                          <span className="ml-1 font-sans text-warn" data-testid="redo-flagged">
+                            needs a look
+                          </span>
+                        ) : null}
+                        {!busy && check?.verdict === "looks_right" ? (
+                          <span className="ml-1 font-sans text-pass" data-testid="redo-checked">
+                            ✓
+                          </span>
+                        ) : null}
+                        {!busy && (check?.status === "queued" || check?.status === "running") ? (
+                          <span className="ml-1 font-sans text-muted">checking…</span>
+                        ) : null}
+                        {!busy && !s.failed && s.lastNote && !check?.verdict ? (
                           <span className="ml-1 font-sans text-muted" data-testid="redo-done">
                             redone
                           </span>
