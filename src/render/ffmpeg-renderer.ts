@@ -326,6 +326,46 @@ export class FfmpegEpisodeRenderer {
     return out;
   }
 
+  // ───────────────────────── download sizes ─────────────────────────
+
+  /**
+   * A smaller copy of the finished episode (src/render/copies.ts): scaled to `height`, H.264 at an average bitrate the
+   * size limit allows (capped peaks keep it near its target), AAC audio, the moov atom first so it plays while it
+   * downloads. Returns the output file name.
+   */
+  async encodeCopy(
+    dir: string,
+    input: string,
+    out: string,
+    o: { height: number; videoKbps: number; audioKbps: number },
+  ): Promise<string> {
+    const args = [
+      "-hide_banner",
+      "-nostdin",
+      "-i",
+      input,
+      "-vf",
+      `scale=-2:${o.height}:flags=lanczos`,
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-b:v",
+      `${o.videoKbps}k`,
+      "-maxrate",
+      `${o.videoKbps}k`,
+      "-bufsize",
+      `${o.videoKbps * 2}k`,
+      "-pix_fmt",
+      "yuv420p",
+    ];
+    if (o.audioKbps > 0) args.push("-c:a", "aac", "-b:a", `${o.audioKbps}k`);
+    else args.push("-an");
+    args.push("-movflags", "+faststart", "-map_metadata", "-1", "-y", out);
+    await this.run("ffmpeg", args, dir);
+    return out;
+  }
+
   // ───────────────────────── assembly / verification ─────────────────────────
 
   /**
