@@ -359,6 +359,19 @@ export const generationRequestSchema = z.object({
   endFrameAssetId: z.string().nullable(),
   /** Performed audio the model WILL be conditioned on, in script order. */
   audioAssetIds: z.array(id),
+  /**
+   * Lip sync (docs/lip-sync.md): where each of those takes plays in the clip. An adapter that takes reference audio
+   * sends them as ONE track as long as the clip, each take at its place, so mouths move when the words play. Absent
+   * on requests made before this (and when no audio is sent).
+   */
+  audioTimeline: z
+    .object({
+      durationMs: z.number().int().positive(),
+      placements: z.array(
+        z.object({ assetId: id, atMs: z.number().min(0), durationMs: z.number().positive() }),
+      ),
+    })
+    .optional(),
   /** Adapter-specific knobs chosen in the UI/config. Free-form but never secret. */
   providerOptions: z.record(z.string(), z.unknown()),
   idempotencyKey: z.string().min(8),
