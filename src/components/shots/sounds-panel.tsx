@@ -37,10 +37,15 @@ export function SoundsPanel({
   episodeId,
   episodeSlug,
   scenes,
-  unavailable,
+  unavailable: wordsUnavailable,
+  clipUnavailable = null,
 }: { slug: string; episodeId: string; episodeSlug: string } & EpisodeSoundsState) {
   const router = useRouter();
   const [sceneId, setSceneId] = useState("");
+  // how the sounds are made: from each clip (follows the action; docs/clip-sound.md) or from the words below
+  const [engine, setEngine] = useState<"clip" | "words">(clipUnavailable ? "words" : "clip");
+  const unavailable = engine === "clip" ? clipUnavailable : wordsUnavailable;
+  const who = engine === "clip" ? "Runway" : "ElevenLabs";
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -50,11 +55,13 @@ export function SoundsPanel({
   const all = scenes.flatMap((s) => s.shots);
   const inScope = scenes.filter((s) => !sceneId || s.id === sceneId).flatMap((s) => s.shots);
   const filmed = all.filter((s) => s.lengthMs !== null);
+  // a sound that fits counts as made only when it was made the way chosen now
+  const done = (s: SoundShot) => !!s.sound?.fits && s.sound.fromClip === (engine === "clip");
   const withSound = filmed.filter((s) => s.sound?.fits).length;
   // being made, and waiting their turn on the server (docs/film-waiting-list.md): the page only shows them
   const making = all.filter((s) => s.making && !s.waiting).length;
   const waitingCount = all.filter((s) => s.waiting).length;
-  const toMake = inScope.filter((s) => s.lengthMs !== null && !s.making && !s.sound?.fits);
+  const toMake = inScope.filter((s) => s.lengthMs !== null && !s.making && !done(s));
   const active = making + waitingCount > 0 || sending;
   // this run's sounds, in one bar (docs/run-progress.md)
   const soundRun = useRun(`prism-sound-run:${episodeId}`);
@@ -72,6 +79,7 @@ export function SoundsPanel({
     const form = new FormData();
     form.set("projectSlug", slug);
     form.set("episodeId", episodeId);
+    form.set("engine", engine);
     for (const [k, v] of Object.entries(extra)) form.set(k, v);
     return form;
   };
@@ -104,7 +112,7 @@ export function SoundsPanel({
         skipped: q.skipped.map((x) => x.why),
       };
       const answer = confirmNow(
-        `Make the sound of ${plural(a.items.length, "shot")} for ${usd(a.total)}? Charged by ElevenLabs per second of sound.`,
+        `Make the sound of ${plural(a.items.length, "shot")} for ${usd(a.total)}? Charged by ${who} per second of sound.`,
       );
       if (answer === null) setAsking(a);
       else if (answer) start(a);
@@ -169,10 +177,45 @@ export function SoundsPanel({
       <RefreshWhileActive active={active} intervalMs={3000} />
       <p className="max-w-[80ch] text-muted">
         Each filmed shot gets its own sound effects (footsteps, the ball, a door), exactly as long as its
-        clip, from what is written below (Prism starts from the shot&apos;s effects notes and its action;
-        change the words to change the sound). No background and no voices: the scene&apos;s background runs
-        under every shot, and your recorded lines are laid over both in the episode edit.
+        clip: made from the clip itself, or from the words below (Prism starts from the shot&apos;s effects
+        notes and its action). No background and no voices: the scene&apos;s background runs under every shot,
+        and your recorded lines are laid over both in the episode edit.
       </p>
+      <fieldset className="max-w-[80ch] space-y-1" data-testid="sounds-engine">
+        <legend className="sr-only">How the sounds are made</legend>
+        <label className="flex items-start gap-2">
+          <input
+            type="radio"
+            name="sound-engine"
+            className="mt-0.5"
+            checked={engine === "clip"}
+            onChange={() => setEngine("clip")}
+            data-testid="sounds-engine-clip"
+          />
+          <span>
+            From each clip{" "}
+            <span className="text-muted">
+              (best: an AI watches the finished clip and makes its sounds on the action, so a bounce sounds
+              when the ball lands. About 10× the price of words. The words below only steer the kind of
+              sound.)
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input
+            type="radio"
+            name="sound-engine"
+            className="mt-0.5"
+            checked={engine === "words"}
+            onChange={() => setEngine("words")}
+            data-testid="sounds-engine-words"
+          />
+          <span>
+            From the words below{" "}
+            <span className="text-muted">(cheaper; the timing is the engine&apos;s guess)</span>
+          </span>
+        </label>
+      </fieldset>
       {unavailable ? (
         <p className="text-warn" data-testid="sounds-unavailable">
           {unavailable}
@@ -232,7 +275,7 @@ export function SoundsPanel({
         >
           <p>
             Make the sound of {plural(asking.items.length, "shot")} for{" "}
-            <span className="font-medium">{usd(asking.total)}</span>? ElevenLabs charges per second of sound.
+            <span className="font-medium">{usd(asking.total)}</span>? {who} charges per second of sound.
           </p>
           {asking.skipped.length ? (
             <p className="text-muted">Not made: {asking.skipped.slice(0, 3).join(" ")}</p>
