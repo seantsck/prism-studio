@@ -110,6 +110,17 @@ export function animationSource(pkg: GenerationPackage): AnimationSource {
  * Returns the violations (empty = holds). Requests of
  * any other purpose are not this rule's business (empty).
  */
+/**
+ * LIP SYNC ON THE CLIP (docs/lip-sync-dub.md): a redraw of a finished clip's mouths names the clip attempt it was made
+ * from here. It keeps that clip's first frame (the same frozen Production Frame and start frame, checked below), so it
+ * is the one `animate_production_frame` request that is not image-to-video.
+ */
+export const LIP_SYNC_SOURCE_OPTION = "prismLipSyncOfAttemptId";
+const isLipSyncOfClip = (r: Pick<GenerationRequest, "modality" | "providerOptions">) =>
+  r.modality === "lip_sync" &&
+  typeof r.providerOptions?.[LIP_SYNC_SOURCE_OPTION] === "string" &&
+  !!r.providerOptions[LIP_SYNC_SOURCE_OPTION];
+
 export function animationRequestViolations(
   request: Pick<GenerationRequest, "modality" | "startFrameAssetId" | "references" | "providerOptions"> & {
     purpose?: unknown;
@@ -122,7 +133,7 @@ export function animationRequestViolations(
   const out: string[] = [];
   const frozen = (packageSnapshot as { references?: { productionFrame?: { assetId?: unknown } } } | null)
     ?.references?.productionFrame?.assetId;
-  if (request.modality !== "image_to_video")
+  if (request.modality !== "image_to_video" && !isLipSyncOfClip(request))
     out.push(`Animate Production Frame must be image-to-video (was ${request.modality}).`);
   if (!request.startFrameAssetId) out.push("Animate Production Frame has no start frame.");
   if (typeof frozen !== "string" || !frozen)

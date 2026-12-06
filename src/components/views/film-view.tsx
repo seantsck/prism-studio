@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { ClipsPanel } from "@/components/shots/clips-panel";
+import { LipSyncPanel } from "@/components/shots/lipsync-panel";
 import { SplitShotsPanel } from "@/components/shots/split-shots-panel";
 import { StoryLengthsPanel } from "@/components/shots/story-lengths-panel";
 import { PageHeader, Panel } from "@/components/ui";
 import type { Episode, ProjectData } from "@/domain/schemas";
 import { autoUseShotClips, episodeClipsStateOrNull } from "@/server/episode-clips";
 import { autoUseVoices } from "@/server/episode-voices";
+import { lipSyncStateOrNull } from "@/server/lipsync";
 import { shotSplitsStateOrNull } from "@/server/shot-splits";
 import { storyLengthsStateOrNull } from "@/server/story-lengths";
 
@@ -18,6 +20,7 @@ export async function FilmView({ data: loaded, episode }: { data: ProjectData; e
   const clips = shots.length ? await episodeClipsStateOrNull(data, episode) : null;
   const lengths = shots.length ? storyLengthsStateOrNull(data, episode) : null;
   const splits = shots.length ? await shotSplitsStateOrNull(data, episode) : null;
+  const lipSync = shots.length ? lipSyncStateOrNull(data, episode) : null;
   const all = clips ? clips.scenes.flatMap((s) => s.shots) : [];
   const filmed = all.filter((s) => s.clip && !s.clip.outOfDate).length;
   return (
@@ -67,6 +70,13 @@ export async function FilmView({ data: loaded, episode }: { data: ProjectData; e
                 <ClipsPanel slug={slug} episodeId={episode.id} episodeSlug={episode.slug} {...clips} />
               </div>
             </Panel>
+            {lipSync ? (
+              <Panel title="Lip sync on finished clips">
+                <div id="lipsync" className="scroll-mt-4">
+                  <LipSyncPanel slug={slug} episodeId={episode.id} {...lipSync} />
+                </div>
+              </Panel>
+            ) : null}
           </>
         )}
       </div>

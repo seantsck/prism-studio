@@ -25,6 +25,7 @@ import { PhotoroomProvider } from "./providers/photoroom/adapter";
 import { PrismMattingProvider } from "./providers/prism-matting/adapter";
 import { ElevenLabsProvider } from "./providers/elevenlabs/adapter";
 import { FakeElevenLabsTransport } from "./providers/elevenlabs/fake-transport";
+import { SyncLabsProvider } from "./providers/sync/adapter";
 
 /**
  * Server-side model registry: which providers/models exist, what they can do, whether they are enabled and
@@ -156,5 +157,8 @@ export function createRegistry(
       ...(fakeTransport ? { keyless: true, transportFactory: () => fakeTransport } : {}),
     }),
   );
+  // Lip-sync dubbing (docs/lip-sync-dub.md): Sync Labs redraws a finished clip's mouths, paid per second (the worker
+  // owns its key). Off until "sync" is in PRISM_STUDIO_GENERATION_PROVIDERS.
+  adapters.push(new SyncLabsProvider({ env }));
   return new ModelRegistry(adapters, config, env);
 }

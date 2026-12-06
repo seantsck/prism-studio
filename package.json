@@ -38,6 +38,7 @@
     "db:generation": "tsx --env-file=.env.local scripts/db-generation.mts",
     "db:film-waiting": "tsx --env-file=.env.local scripts/db-film-waiting.mts",
     "db:run-notifications": "tsx --env-file=.env.local scripts/db-run-notifications.mts",
+    "db:lipsync": "tsx --env-file=.env.local scripts/db-lipsync.mts",
     "db:picture-checks": "tsx --env-file=.env.local scripts/db-picture-checks.mts",
     "db:generation:cleanup": "tsx --env-file=.env.local scripts/generation-cleanup.mts",
     "worker:db:provision": "tsx --env-file=.env.local scripts/worker-db-provision.mts",
