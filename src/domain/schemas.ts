@@ -601,6 +601,13 @@ const generationPrefsSchema = z.object({
    * card, a still insert), so it is never sent to a video engine. Not part of any freshness part.
    */
   noClip: z.boolean().default(false),
+  /**
+   * The Shot is one part of a long Shot that was split (docs/shot-splits.md): the original's id (part 1 IS the
+   * original), which part, of how many. Kept in the generation JSON (no column, no migration). Not a freshness part.
+   */
+  splitFrom: z
+    .object({ shotId: id, part: z.number().int().min(1), of: z.number().int().min(2) })
+    .optional(),
 });
 
 const scriptSourcesSchema = z.object({

@@ -4,6 +4,7 @@ import { characterAiFields, characterFillInstruction, partSizeOf } from "@/domai
 import { LOCATION_AI_FIELDS, locationFillInstruction, type LocationAiKey } from "@/domain/location-ai";
 import { lookEvidence, looksInstruction } from "@/domain/look-plan";
 import { musicPlanInstruction } from "@/domain/music-plan";
+import { sceneRanges } from "@/domain/story/revisions";
 import { castInstruction, openCastGroups } from "@/domain/supporting-cast";
 import type { Episode, PartSize, ProjectData } from "@/domain/schemas";
 import {
@@ -669,5 +670,55 @@ export function quoteMusicPlan(
     paid: r.model.paid,
     usd: p.usd,
     instruction,
+  };
+}
+
+/**
+ * One request of the shot splitter (src/domain/shot-split.ts): a brainstorm on the Scene (the Scene's script is what
+ * is sent, not the whole Episode), one idea per long Shot. When the Scene cannot be found in the script, the Episode
+ * is the scope instead, as for the music suggestion.
+ */
+export function quoteShotSplit(
+  episode: Episode,
+  sceneId: string,
+  instruction: string,
+  count: number,
+  data: ProjectData,
+  writer?: string | null,
+): QuoteResult & { instruction?: string; scopeKind?: "scene" | "episode" } {
+  const r = resolveWriter(writer);
+  if (!r) return { ok: false, reason: WRITING_AI_OFF };
+  if (!instruction || count === 0) return { ok: false, reason: "These shots cannot be described in one request." };
+  const text = canonical(episode.scriptText);
+  const range = sceneRanges(text, data, episode.id).get(sceneId) ?? null;
+  const scope = range
+    ? scopeOf(text, "scene", range, sceneId)
+    : scopeOf(text, "episode", { start: 0, end: text.length }, null);
+  const p = priceWriting({
+    data,
+    episode,
+    text,
+    scope,
+    mode: "brainstorm",
+    instruction,
+    count,
+    targetText: text.slice(scope.start, scope.end),
+    draftText: null,
+    conversation: [],
+    model: r.model,
+    withPlan: false,
+    withBible: false,
+    bibleText: null,
+  });
+  const refused = over(r.model, p.usd, "Suggesting the splits");
+  if (refused || p.tooLong) return { ok: false, reason: refused ?? "The scene is too long to send." };
+  return {
+    ok: true,
+    model: r.writer.value,
+    label: r.writer.label,
+    paid: r.model.paid,
+    usd: p.usd,
+    instruction,
+    scopeKind: range ? "scene" : "episode",
   };
 }

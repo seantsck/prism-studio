@@ -3,6 +3,7 @@ import { CHARACTER_AI_FIELDS, isCharacterRequest } from "@/domain/character-ai";
 import { LOCATION_AI_FIELDS, isLocationRequest } from "@/domain/location-ai";
 import { isLooksRequest } from "@/domain/look-plan";
 import { isMusicPlanRequest } from "@/domain/music-plan";
+import { isSplitRequest } from "@/domain/shot-split";
 import { isCastRequest } from "@/domain/supporting-cast";
 import type { WritingResult } from "@/domain/story/writing";
 import type { WritingRequest } from "../provider";
@@ -199,6 +200,28 @@ export function fakeWriting(req: WritingRequest): WritingResult {
     };
   }
 
+  // the splits of a scene's long shots: a wide part with no lines, then the lines in order over up to three close
+  // parts (a test pattern, never a real cut)
+  if (req.mode === "brainstorm" && isSplitRequest(req.instruction)) {
+    const blocks = req.instruction.split(/\n(?=Shot \S+ \()/).filter((b) => /^Shot \S+ \(/.test(b));
+    const ideas = blocks.map((b) => {
+      const code = /^Shot (\S+) \(/.exec(b)![1]!;
+      const people = (/^ {2}People: (.*)$/m.exec(b)?.[1] ?? "none").split(", ");
+      const first = people[0] === "none" ? "none" : people[0]!;
+      const refs = [...b.matchAll(/^ {2}(L\d+) /gm)].map((m) => m[1]!);
+      const groups = refs.length ? chunk(refs, Math.ceil(refs.length / Math.min(3, refs.length))) : [[]];
+      const rows = [
+        `Part 1 | wide | People: ${people.join(", ")} | Lines: none | Shows: Test wide view of shot ${code}.`,
+        ...groups.map(
+          (g, i) =>
+            `Part ${i + 2} | close-up | People: ${first} | Lines: ${g.length ? g.join(", ") : "none"} | Shows: Test close part ${i + 2} of shot ${code}.`,
+        ),
+      ];
+      return { title: `Shot ${code}`, detail: rows.join("\n") };
+    });
+    return { message: "Here is a test split plan (a placeholder from the test writer).", alternatives: [], ideas };
+  }
+
   // the looks: one idea per character listed, each with two test looks (a test pattern, never real outfits)
   if (req.mode === "brainstorm" && isLooksRequest(req.instruction)) {
     const names = [...req.instruction.matchAll(/^- (.+?) \((?:lead|supporting|minor part or extra)\)/gm)].map(
@@ -294,3 +317,9 @@ export function fakeWriting(req: WritingRequest): WritingResult {
     ideas: [],
   };
 }
+
+const chunk = <T,>(xs: T[], size: number): T[][] => {
+  const out: T[][] = [];
+  for (let i = 0; i < xs.length; i += size) out.push(xs.slice(i, i + size));
+  return out;
+};
