@@ -33,6 +33,8 @@ const GENERATION_SECRETS = [
   "PRISM_STUDIO_WORKER_SUPABASE_SECRET_KEY",
   // picture checks (docs/picture-checks.md): the generation worker's own key for them
   "PRISM_STUDIO_PROVIDER_OPENAI_CHECK_API_KEY",
+  // lip sync on the clip (docs/lip-sync-dub.md): Sync Labs, worker only
+  "PRISM_STUDIO_PROVIDER_SYNC_API_KEY",
 ];
 
 describe("Phase 5B security boundary (integrated line)", () => {

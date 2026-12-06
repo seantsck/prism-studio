@@ -12,6 +12,7 @@ import { productionFrameFreshness } from "@/domain/production-frame";
 import { selectedTake } from "@/domain/duration";
 import type { Episode, GenerationAttempt, ProjectData, Shot } from "@/domain/schemas";
 import { episodeShots } from "@/domain/shot-ready";
+import { lipSyncSourceOf } from "@/generation/lipsync-submission";
 import { MOCK_FAILURE_SIMULATION_MODELS } from "@/generation/providers/mock";
 import { shotPath } from "@/lib/paths";
 import { previewUrl } from "@/lib/utils";
@@ -309,18 +310,47 @@ export async function episodeClipsStateOrNull(data: ProjectData, episode: Episod
  */
 export async function autoUseShotClips(data: ProjectData, episodeId: string): Promise<ProjectData> {
   const todo: Array<{ attemptId: string }> = [];
+  // lip sync on the clip (docs/lip-sync-dub.md): a finished dub of the Shot's CURRENT clip becomes its clip (the clip
+  // it was made from stays as history); a dub of a clip that is no longer the Shot's clip is never used by itself
+  const dubs: Array<{ attemptId: string }> = [];
   for (const shot of episodeShots(data, episodeId)) {
     const tries = clipTries(data, shot.id);
+    const current = tries.find((a) => a.approved);
+    const dub = tries.find(
+      (a) => a.status === "succeeded" && !!a.outputAssetId && !!current && lipSyncSourceOf(a) === current.id,
+    );
+    if (dub && animationFreshness(buildShotContext(data, shot.id), dub).status === "fresh")
+      dubs.push({ attemptId: dub.id });
     if (tries.some((a) => a.approved) || tries.some(inFlight)) continue;
     const newest = tries[0];
     if (!newest || newest.status !== "succeeded" || !newest.outputAssetId) continue;
     if (animationFreshness(buildShotContext(data, shot.id), newest).status !== "fresh") continue;
     todo.push({ attemptId: newest.id });
   }
-  if (!todo.length) return data;
+  if (!todo.length && !dubs.length) return data;
   const generation = await getGenerationRepo({ startInlineWorker: false });
   const candidates = await getCandidateRepo({ startInlineWorker: false });
   let used = 0;
+  for (const d of dubs) {
+    try {
+      // read again just before writing: the dub must still be of the Shot's current clip
+      const view = await generation.getAttemptView(d.attemptId);
+      if (!view || view.attempt.approved || view.attempt.status !== "succeeded") continue;
+      const shotTries = await generation.listShotAttempts(view.attempt.shotId!);
+      const current = shotTries.find((v) => v.attempt.approved)?.attempt;
+      if (!current || lipSyncSourceOf(view.attempt) !== current.id) continue;
+      await generation.reviewAttempt(d.attemptId, {
+        status: "approved",
+        categories: [],
+        reason: "",
+        notes: view.attempt.notes,
+        now: new Date().toISOString(),
+      });
+      used++;
+    } catch (err) {
+      console.error("[episode-clips] a finished lip sync could not be used", { attemptId: d.attemptId, err });
+    }
+  }
   for (const t of todo) {
     try {
       const made = await candidates.findSetForAttempt(t.attemptId);
